@@ -34,15 +34,16 @@ it.each([1, 10_000])('keeps water geometry near its analytical surface while fol
   const controls = new AstroControls(camera, new Sphere(), document.createElement('canvas'))
   const follow = new CameraController()
   follow.setFollowTarget(node)
-  const manager = { scene, orbitLines: [], settings: { showOrbitLines: false }, factory: { eclipses: { update() {} } } }
+  const sceneManager = new SceneManager(
+    { update() {} } as never,
+    { showOrbitLines: false, showMarkers: false, showClouds: false, cloudQuality: 'low' },
+    scene,
+    { eclipses: { update() {} } } as never
+  )
   const frame = {
     renderClock: { getDelta() { this.elapsedTime += 1 / 60; return 1 / 60 }, elapsedTime: 0 }, stats: null,
     clock, camera: follow, renderCamera: camera, astroControls: controls,
-    sceneManager: {
-      update(ctx: UpdateContext) { SceneManager.prototype.update.call(manager, ctx) },
-      updateView(finalCamera: PerspectiveCamera) { SceneManager.prototype.updateView.call(manager, finalCamera) },
-      updateMarkers() {}
-    },
+    sceneManager,
     sceneObserver: { tick() {} },
     cameraCollision: { translateReferenceFrame() {}, resolve() {}, nearestSurface: () => null },
     scene, labelRenderer: { render() {} }, postprocessing: { render() {} }

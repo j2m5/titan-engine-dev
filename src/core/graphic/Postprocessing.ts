@@ -30,6 +30,7 @@ import { DitheringEffect } from '@/core/graphic/effects/dithering/DitheringEffec
 import { config } from '@/core/framework/config'
 import { screenshotSize, type ScreenshotSize } from '@/core/graphic/screenshot'
 import type { Settings } from '@/core/ports/Settings'
+import type { PrepareOrbitLines } from './passes/OverlayPass'
 
 // Опции эффектов вынесены в константы под контракт-тесты
 // (tests/graphic/PostprocessingContract.spec.ts)
@@ -207,7 +208,8 @@ class Postprocessing {
     private readonly depthVolumeRegistry: DepthVolumeRegistry,
     private readonly lensRegistry: LensRegistry = new LensRegistry(),
     public readonly cloudRuntime?: SceneCloudRuntime,
-    private readonly settings?: Pick<Settings, 'showClouds' | 'cloudQuality'>
+    private readonly settings?: Pick<Settings, 'showClouds' | 'cloudQuality'>,
+    private readonly prepareOrbitLines?: PrepareOrbitLines
   ) {
     this.cloudRuntime?.bindRenderer(this.renderer)
     this.attachContextListeners()
@@ -254,7 +256,8 @@ class Postprocessing {
       atmosphereRegistry: this.atmosphereRegistry,
       depthVolumeRegistry: this.depthVolumeRegistry,
       lensRegistry: this.lensRegistry,
-      atmosphereDebugView
+      atmosphereDebugView,
+      prepareOrbitLines: this.prepareOrbitLines
     }, { effect: atmosphere, pass: atmospherePass })
     this.lensFront = endpoint.lensFront
     this.prefix = endpoint.passes
@@ -287,7 +290,8 @@ class Postprocessing {
           atmosphereRegistry: this.atmosphereRegistry,
           depthVolumeRegistry: this.depthVolumeRegistry,
           lensRegistry: this.lensRegistry,
-          atmosphereDebugView: readAtmosphereDebugView()
+          atmosphereDebugView: readAtmosphereDebugView(),
+          prepareOrbitLines: this.prepareOrbitLines
         })
         const composer = new EffectComposer(this.renderer, {
           depthBuffer: true,

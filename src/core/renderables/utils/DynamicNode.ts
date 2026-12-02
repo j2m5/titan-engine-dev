@@ -3,6 +3,7 @@ import { Acceptable } from '@/core/services/visitors/Acceptable'
 import { IObject3DVisitor } from '@/core/services/visitors/IObject3DVisitor'
 import { RenderableObject3D, ShouldRenderOrbitLine } from '@/core/renderables/types'
 import { Actor } from '@/core/models/Actor'
+import type { Orbit } from '@/core/models/Orbit'
 import { OrbitLine } from '@/core/renderables/utils/OrbitLine'
 import { KeplerianModel } from '@/core/libs/KeplerianModel'
 import { OrientationModel } from '@/core/libs/OrientationModel'
@@ -48,7 +49,28 @@ class DynamicNode extends Group implements Acceptable<IObject3DVisitor>, ShouldR
   public renderable: RenderableObject3D | null = null
   /** Экваториальная рамка: наклонена по полюсу тела, но не вращается — сюда цепляются кольца и атмосферы */
   public equatorialFrame: Group = new Group()
-  declare orbit: OrbitLine
+  private orbitLine: OrbitLine | null = null
+
+  /** Explicit access preserves standalone use without allocating a line for every body. */
+  public get orbit(): OrbitLine {
+    return this.ensureOrbit(this.model.orbit)
+  }
+
+  public get allocatedOrbit(): OrbitLine | null {
+    return this.orbitLine
+  }
+
+  public ensureOrbit(orbit: Orbit | null): OrbitLine {
+    if (!this.orbitLine) {
+      this.orbitLine = new OrbitLine(this.model, orbit)
+    } else {
+      this.orbitLine.syncOrbit(orbit)
+    }
+    // The parent frame owns the path; a detached standalone node owns it until adopted.
+    const owner = this.parent ?? this
+    if (this.orbitLine.parent !== owner) owner.add(this.orbitLine)
+    return this.orbitLine
+  }
 
   private keplerianModel: KeplerianModel
   private orientationModel: OrientationModel
@@ -64,9 +86,6 @@ class DynamicNode extends Group implements Acceptable<IObject3DVisitor>, ShouldR
   }
 
   __setup(): void {
-    this.orbit = new OrbitLine(this.model)
-    this.orbit.parent = this
-
     this.equatorialFrame.name = this.name + 'EquatorialFrame'
     this.equatorialFrame.quaternion.copy(this.orientationModel.getPoleQuaternion())
     this.add(this.equatorialFrame)

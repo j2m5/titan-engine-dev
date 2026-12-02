@@ -1,6 +1,10 @@
 import type { PerspectiveCamera, Scene, WebGLRenderer, WebGLRenderTarget } from 'three'
+import { Vector2 } from 'three'
 import { Pass } from 'postprocessing'
 import { OVERLAY_LAYER } from '@/core/graphic/passes/DepthVolume'
+import { OrbitLine } from '@/core/renderables/utils/OrbitLine'
+
+export type PrepareOrbitLines = (camera: PerspectiveCamera, viewportHeight: number) => boolean
 
 /**
  * OverlayPass — схематичные объекты (линии орбит) поверх готового кадра.
@@ -15,8 +19,9 @@ import { OVERLAY_LAYER } from '@/core/graphic/passes/DepthVolume'
 export class OverlayPass extends Pass {
   private readonly overlayScene: Scene
   private readonly sceneCamera: PerspectiveCamera
+  private readonly drawingSize = new Vector2()
 
-  public constructor(scene: Scene, camera: PerspectiveCamera) {
+  public constructor(scene: Scene, camera: PerspectiveCamera, private readonly prepareOrbitLines?: PrepareOrbitLines) {
     super('OverlayPass')
     this.overlayScene = scene
     this.sceneCamera = camera
@@ -29,10 +34,23 @@ export class OverlayPass extends Pass {
     _outputBuffer?: WebGLRenderTarget | null
   ): void {
     const camera = this.sceneCamera
+    const height = !this.renderToScreen && inputBuffer
+      ? inputBuffer.height
+      : renderer.getDrawingBufferSize(this.drawingSize).y
+    let empty: OrbitLine[] | undefined
+    if (this.prepareOrbitLines) {
+      if (!this.prepareOrbitLines(camera, height)) return
+    } else {
+      empty = []
+      if (!this.prepareStandalone(camera, height, empty)) return
+    }
     const mask = camera.layers.mask
     const shadowMapAutoUpdate = renderer.shadowMap.autoUpdate
 
     try {
+      // Three submits even a zero-length LINE_STRIP. Standalone scenes can
+      // retain these objects while waiting for an orbit to appear in the model.
+      if (empty) for (const line of empty) line.layers.disable(OVERLAY_LAYER)
       camera.layers.set(OVERLAY_LAYER)
       renderer.shadowMap.autoUpdate = false
       renderer.setRenderTarget(this.renderToScreen ? null : inputBuffer)
@@ -40,6 +58,22 @@ export class OverlayPass extends Pass {
     } finally {
       camera.layers.mask = mask
       renderer.shadowMap.autoUpdate = shadowMapAutoUpdate
+      if (empty) for (const line of empty) line.layers.enable(OVERLAY_LAYER)
     }
+  }
+
+  private prepareStandalone(camera: PerspectiveCamera, height: number, empty: OrbitLine[]): boolean {
+    let drawable = false
+    this.overlayScene.traverseVisible((object) => {
+      if (!(object instanceof OrbitLine) || !object.material.visible || !object.layers.isEnabled(OVERLAY_LAYER)) return
+      object.syncOrbit(object.model.orbit)
+      if (object.geometry.drawRange.count > 1) {
+        object.prepareView(camera, height)
+        drawable = true
+      } else {
+        empty.push(object)
+      }
+    })
+    return drawable
   }
 }

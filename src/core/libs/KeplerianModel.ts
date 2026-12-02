@@ -3,7 +3,7 @@ import { Actor } from '@/core/models/Actor'
 import { CIRCLE, G, J2000, SolarMass } from '@/core/constants'
 import { Quaternion, Vector3 } from 'three'
 import { degToRad } from 'three/src/math/MathUtils'
-import { ASTRO_TO_THREE } from '@/core/libs/frames'
+import { ASTRO_TO_THREE, orbitalFrameQuaternion } from '@/core/libs/frames'
 
 export type OrbitalState = {
   position: Vector3
@@ -332,21 +332,7 @@ class KeplerianModel implements TKeplerianModel {
    * сразу даёт координаты в системе Three.js.
    */
   public getOrbitalFrameQuaternion(): Quaternion {
-    const quaternion: Quaternion = new Quaternion()
-
-    const xAxis: Vector3 = new Vector3(1, 0, 0)
-    const zAxis: Vector3 = new Vector3(0, 0, 1)
-
-    const qRaan: Quaternion = new Quaternion().setFromAxisAngle(zAxis, this.__ascendingNode)
-    const qInc: Quaternion = new Quaternion().setFromAxisAngle(xAxis, this.__inclination)
-    const qAop: Quaternion = new Quaternion().setFromAxisAngle(zAxis, this.__argOfPeriapsis)
-
-    // Орбитальная рамка в астрономических координатах
-    quaternion.copy(qRaan).multiply(qInc).multiply(qAop)
-
-    // Конвертация: astronomical Z-up → Three.js Y-up
-    // q_three = q_convert * q_astro
-    return ASTRO_TO_THREE.clone().multiply(quaternion)
+    return orbitalFrameQuaternion(this.__inclination, this.__ascendingNode, this.__argOfPeriapsis)
   }
 
   /**

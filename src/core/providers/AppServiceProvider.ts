@@ -143,7 +143,8 @@ class AppServiceProvider extends ServiceProvider {
           c.get(Tokens.DepthVolumeRegistry),
           c.get(Tokens.LensRegistry),
           c.get(Tokens.SceneCloudRuntime),
-          c.get(Tokens.Settings)
+          c.get(Tokens.Settings),
+          (camera, height) => c.get(Tokens.SceneManager).prepareOrbitLines(camera, height)
         )
     )
 

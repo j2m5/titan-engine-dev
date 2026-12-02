@@ -1,80 +1,144 @@
-import { BufferGeometry, Line, LineBasicMaterial, Vector3 } from 'three'
+import {
+  BufferAttribute,
+  BufferGeometry,
+  DynamicDrawUsage,
+  Line,
+  LineBasicMaterial,
+  PerspectiveCamera,
+  Sphere,
+  Vector3
+} from 'three'
 import { Actor } from '@/core/models/Actor'
-import { KeplerianModel } from '@/core/libs/KeplerianModel'
+import type { Orbit } from '@/core/models/Orbit'
 import { AU, SpaceScale } from '@/core/constants'
-import { Acceptable } from '@/core/services/visitors/Acceptable'
-import { IObject3DVisitor } from '@/core/services/visitors/IObject3DVisitor'
+import type { Acceptable } from '@/core/services/visitors/Acceptable'
+import type { IObject3DVisitor } from '@/core/services/visitors/IObject3DVisitor'
 import { OVERLAY_LAYER } from '@/core/graphic/passes/DepthVolume'
+import { registerRestorableGeometry } from '@/core/lifecycle/retainedSceneGeometry'
+import { OrbitCurve } from './OrbitCurve'
+import { tessellateOrbit } from './orbitTessellation'
 
-/** Display an open hyperbola out to 100 times the larger of |a| and periapsis. */
-const HYPERBOLA_EXTENT_SCALE = 100
+const SCENE_UNITS_PER_AU = AU * SpaceScale
+const CHORD_ERROR_PIXELS = 0.25
 
-class OrbitLine extends Line implements Acceptable<IObject3DVisitor> {
-  public model: Actor
-  declare public geometry: BufferGeometry
-  declare public material: LineBasicMaterial
+class OrbitLine extends Line<BufferGeometry, LineBasicMaterial> implements Acceptable<IObject3DVisitor> {
+  public readonly model: Actor
+  private curve: OrbitCurve | null = null
+  private storage: Float32Array = new Float32Array(0)
+  private readonly bounds = new Sphere()
+  private readonly eye = new Vector3()
+  private readonly origin = new Vector3()
+  private reuseDistance = -1
+  private previousAngularError = 0
+  private previousChordRatio = 0
+  private previousNear = 0
 
-  public constructor(model: Actor) {
-    super()
+  public constructor(model: Actor, orbit: Orbit | null = model.orbit) {
+    super(
+      registerRestorableGeometry(new BufferGeometry()),
+      new LineBasicMaterial({
+        color: model.getAttribute('color', '#ffffff'),
+        depthTest: false
+      })
+    )
     this.model = model
-    this.name = this.model.getAttribute('name', '') + 'OrbitLine'
-
-    this.__setup()
-  }
-
-  __setup(): void {
-    this.geometry = new BufferGeometry().setFromPoints(this.calculatePath())
-    this.material = new LineBasicMaterial({ color: this.model.getAttribute('color', '#ffffff'), depthTest: false })
-
+    this.name = model.getAttribute('name', '') + 'OrbitLine'
     this.userData.type = 'orbit'
-    // Поверх лензированного кадра (OverlayPass): линии орбит линзы не искривляют
     this.layers.set(OVERLAY_LAYER)
-    this.scale.multiplyScalar(AU * SpaceScale)
+    this.scale.setScalar(SCENE_UNITS_PER_AU)
+    this.geometry.setAttribute('position', new BufferAttribute(this.storage, 3))
+    this.geometry.setDrawRange(0, 0)
+    this.syncOrbit(orbit)
   }
 
-  private calculatePath(segments: number = 3600): Vector3[] {
-    const points: Vector3[] = []
-    const keplerianModel: KeplerianModel = new KeplerianModel(this.model)
-
-    if (!keplerianModel.semiMajorAxis) {
-      return points
+  public syncOrbit(orbit: Orbit | null): void {
+    const axis = orbit?.getAttribute('semiMajorAxis', 0)
+    if (!orbit || !axis || !Number.isFinite(axis)) {
+      this.curve = null
+      this.geometry.setDrawRange(0, 0)
+      return
     }
+    if (this.curve?.matches(orbit)) return
 
-    const frame = keplerianModel.getOrbitalFrameQuaternion()
-    if (keplerianModel.isHyperbolic) {
-      const a = -keplerianModel.semiMajorAxis
-      const e = keplerianModel.eccentricity
-      const periapsis = a * (e - 1)
-      const minorAxis = a * Math.sqrt(e - 1) * Math.sqrt(e + 1)
-      // r = |a| * (e*cosh(H) - 1). Bounded H samples one physical branch
-      // without crossing either asymptote or joining the open endpoints.
-      const inverseE = 1 / e
-      const limit = Math.acosh(HYPERBOLA_EXTENT_SCALE * Math.max(inverseE, 1 - inverseE) + inverseE)
-      for (let i = 0; i <= segments; i++) {
-        const h = (2 * i / segments - 1) * limit
-        // cosh(H)-1 = 2*sinh(H/2)^2 avoids cancellation near a parabola.
-        points.push(new Vector3(
-          periapsis - 2 * a * Math.sinh(h / 2) ** 2,
-          minorAxis * Math.sinh(h),
-          0
-        ).applyQuaternion(frame))
-      }
-      return points
+    this.curve = new OrbitCurve(orbit)
+    this.origin.set(0, 0, 0)
+    this.reuseDistance = -1
+    // A view-independent bound for the complete curve. Spare capacity in the
+    // vertex buffer, and changes of LOD, must not affect frustum culling.
+    const first = this.curve.pointAt(0, this.eye)
+    if (this.curve.closed) {
+      this.curve.pointAt(0.5, this.bounds.center)
+      this.bounds.center.lerp(first, 0.5)
+      this.bounds.radius = Math.abs(axis)
+    } else {
+      this.bounds.center.set(0, 0, 0)
+      this.bounds.radius = first.length()
     }
+    this.installPath(tessellateOrbit(this.curve, this.origin, this.storage))
+  }
 
-    for (let i: number = 0; i <= segments; i++) {
-      const trueAnomaly: number = (i / segments) * Math.PI * 2
-      const localPos: Vector3 = keplerianModel.getOwnCoordsByTrueAnomaly(trueAnomaly)
-      const worldPos: Vector3 = localPos.applyQuaternion(frame)
+  /** Adapt to the final render camera and physical target pixels, including screenshots. */
+  public prepareView(camera: PerspectiveCamera, viewportHeight: number): void {
+    if (!this.curve || !(viewportHeight > 0) || !Number.isFinite(viewportHeight)) return
+    camera.getWorldPosition(this.eye)
+    this.parent?.worldToLocal(this.eye)
+    this.eye.multiplyScalar(1 / SCENE_UNITS_PER_AU)
+    const projection = camera.projectionMatrix.elements
+    const tanY = 1 / projection[5]
+    // The projected error grows towards the corners, including off-axis views.
+    const edgeX = (1 + Math.abs(projection[8])) / projection[0]
+    const edgeY = (1 + Math.abs(projection[9])) * tanY
+    const edgeFactor = 1 + edgeX * edgeX + edgeY * edgeY
+    const angularError = (2 * tanY * CHORD_ERROR_PIXELS) / (viewportHeight * edgeFactor)
+    const maxChordRatio = 0.5 / Math.sqrt(edgeFactor)
+    const near = camera.near / (SCENE_UNITS_PER_AU * (this.parent?.matrixWorld.getMaxScaleOnAxis() ?? 1))
+    if (
+      this.reuseDistance >= 0 &&
+      this.eye.distanceToSquared(this.origin) <= this.reuseDistance ** 2 &&
+      angularError >= this.previousAngularError &&
+      angularError < this.previousAngularError * 2 &&
+      maxChordRatio >= this.previousChordRatio &&
+      near === this.previousNear
+    )
+      return
 
-      points.push(worldPos)
+    this.origin.copy(this.eye)
+    const path = tessellateOrbit(this.curve, this.origin, this.storage, { angularError, maxChordRatio, near })
+    this.installPath(path)
+    // Keep a quarter of the measured clearance as a movement allowance. The
+    // quarter-pixel build tolerance therefore stays below half a pixel on reuse.
+    this.reuseDistance = path.clearance * 0.25
+    this.previousAngularError = angularError
+    this.previousChordRatio = maxChordRatio
+    this.previousNear = near
+  }
+
+  private installPath(path: ReturnType<typeof tessellateOrbit>): void {
+    const geometry = this.geometry
+    if (path.positions !== this.storage) {
+      // Three releases the previous attribute on dispose while it is still attached.
+      geometry.dispose()
+      this.storage = path.positions
+      geometry.setAttribute('position', new BufferAttribute(this.storage, 3).setUsage(DynamicDrawUsage))
+    } else {
+      const position = geometry.getAttribute('position') as BufferAttribute
+      position.clearUpdateRanges()
+      position.addUpdateRange(0, path.count * 3)
+      position.needsUpdate = true
     }
-
-    return points
+    geometry.setDrawRange(0, path.count)
+    geometry.boundingBox = null
+    const sphere = (geometry.boundingSphere ??= new Sphere())
+    sphere.copy(this.bounds)
+    sphere.center.sub(this.origin)
+    sphere.radius += (sphere.center.length() + sphere.radius) * 2 ** -22
+    this.position.copy(this.origin).multiplyScalar(SCENE_UNITS_PER_AU)
   }
 
   public accept(visitor: IObject3DVisitor): void {
-    visitor.visitRootNode(this)
+    // Already adopted by the focus frame, or temporarily parented to its body.
+    if (this.parent?.children.includes(this)) visitor.visitNode(this)
+    else visitor.visitRootNode(this)
   }
 }
 

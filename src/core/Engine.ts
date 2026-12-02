@@ -16,6 +16,7 @@ import { clampPixelRatio } from '@/core/graphic/renderingFactories'
 import { resolveCrosshairAnchor } from '@/core/helpers/resolveCrosshairAnchor'
 import type { AsteroidImpostorLibrary } from '@/core/renderables/DetailedRingStreamingSystem/impostors/AsteroidImpostorLibrary'
 import { bindResourceStorageContext } from '@/core/services/ResourceStorage'
+import { releaseSceneGeometryGpuHandles } from '@/core/lifecycle/retainedSceneGeometry'
 import type { NebulaBakeQueue } from '@/core/renderables/Nebula/volume/NebulaBakeQueue'
 
 class Engine {
@@ -30,6 +31,7 @@ class Engine {
   private readonly boundOnFrameRendered: () => void
   private readonly boundOnClick: (event: MouseEvent) => void
   private readonly boundOnWheel: (event: WheelEvent) => void
+  private readonly onSceneContextLost = (): void => releaseSceneGeometryGpuHandles(this.scene)
 
   private readonly raycaster: Raycaster = Engine.createRaycaster()
 
@@ -86,6 +88,7 @@ class Engine {
   public initialize(): void {
     if (this.initialized) return
     this.initialized = true
+    this.canvas.addEventListener('webglcontextlost', this.onSceneContextLost)
     this.canvas.id = 'canvas'
     this.canvas.style.position = 'absolute'
     this.canvas.style.zIndex = '99'
@@ -149,8 +152,8 @@ class Engine {
    * Порядок важен: луп останавливается последним — сначала перестаём быть
    * в сцене, потом перестаём её рисовать.
    *
-   * Снимается только слушатель `wheel`: он регистрируется в `onStart()` и
-   * принадлежит сценарию. Слушатели `resize` и `click` регистрируются в
+   * Слушатели колеса и потери контекста геометрии принадлежат сценарию.
+   * Слушатели `resize` и `click` регистрируются в
    * конструкторе и живут всё время жизни движка-контейнера — их снятие здесь
    * означало бы, что после разборки сценария навсегда пропадают обработка
    * ресайза окна и клик-по-объекту-в-прицел.
@@ -166,6 +169,7 @@ class Engine {
     this.renderer.renderLists.dispose()
 
     this.canvas.removeEventListener('wheel', this.boundOnWheel)
+    this.canvas.removeEventListener('webglcontextlost', this.onSceneContextLost)
 
     this.initialized = false
 

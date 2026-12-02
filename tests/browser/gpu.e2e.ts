@@ -102,6 +102,7 @@ const probes: { title: string; path: string; name: string; args?: unknown[] }[] 
   { title: 'star prominences', path: 'star/prominences', name: 'checkStarProminences' },
   { title: 'stellar bloom', path: 'graphic/stellarBloom', name: 'checkStellarBloom' },
   { title: 'gaia context restoration', path: 'sky/contextRecovery', name: 'checkGaiaContextRecovery' },
+  { title: 'close distant body orbit alignment', path: 'graphic/orbitLine', name: 'checkOrbitLineAlignment' },
   { title: 'bitmap context restoration', path: 'textures/ImageBitmapLifecycle', name: 'checkImageBitmapLifecycle' }
 ]
 

@@ -8,7 +8,7 @@ import { createGravitationalLensPass } from '@/core/graphic/effects/lens/Gravita
 import { SkyLayer } from '@/core/graphic/passes/SkyLayer'
 import { DepthVolumePass } from '@/core/graphic/passes/DepthVolumePass'
 import { BlackHolePass } from '@/core/graphic/passes/BlackHolePass'
-import { OverlayPass } from '@/core/graphic/passes/OverlayPass'
+import { OverlayPass, type PrepareOrbitLines } from '@/core/graphic/passes/OverlayPass'
 import { LensFrontSorter } from '@/core/graphic/passes/LensFrontSorter'
 import { LensFrontSplitPass } from '@/core/graphic/passes/LensFrontSplitPass'
 import { LensFrontPass } from '@/core/graphic/passes/LensFrontPass'
@@ -20,6 +20,7 @@ export interface SceneEndpointContext {
   depthVolumeRegistry: DepthVolumeRegistry
   lensRegistry: LensRegistry
   atmosphereDebugView: number
+  prepareOrbitLines?: PrepareOrbitLines
 }
 export function createSceneEndpointPasses(
   context: SceneEndpointContext,
@@ -48,7 +49,7 @@ export function createSceneEndpointPasses(
     new BlackHolePass(context.camera, context.lensRegistry, skyLayer),
     createGravitationalLensPass(context.camera, context.lensRegistry, skyLayer),
     new LensFrontPass(context.scene, context.camera, lensFront),
-    new OverlayPass(context.scene, context.camera),
+    new OverlayPass(context.scene, context.camera, context.prepareOrbitLines),
     atmosphereStage?.pass ?? new EffectPass(context.camera, atmosphere)
   ]
   return { passes, atmosphere, lensFront }
