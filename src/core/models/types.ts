@@ -482,6 +482,12 @@ export interface IRingRenderingObject {
   dustColor?: number | string
   /** Целевая оптическая толща грейзинг-луча (плотность дымки) */
   dustTauGrazing?: number
+  /** Асимметрия рассеяния в сторону звезды (0..0.95, по умолчанию 0.55) */
+  dustPhaseG?: number
+  /** Доля фазового освещения пыли (0..1, по умолчанию 0) */
+  dustPhaseStrength?: number
+  /** Доля оптической толщи, гасящая фон (0..1, по умолчанию 0) */
+  dustExtinction?: number
   /** Масштабная полутолщина пылевого слоя в км */
   dustScaleHeightKm?: number
   /** Planetshine на камнях: цвет отражённого света планеты-хозяина, 0xRRGGBB или '#rrggbb' */

@@ -62,8 +62,10 @@ describe('RingDustExtinction', () => {
     expect(fs).toContain(EXT_LINE)
     expect(fs).toContain(OUT_LINE)
     expect(fs).not.toContain(ADDITIVE_OUT_LINE)
-    // Вес вклада alpha считается как прежде — поглощение его не трогает
-    expect(fs).toContain('float alpha = (1.0 - exp(-tau)) * gate;')
+    // Вес свечения уже рассчитан для тени и не зависит от поглощения фона.
+    expect(fs).toContain('float nextOpacity = 1.0 - exp(-tau);')
+    expect(fs).toContain('opacity = nextOpacity;')
+    expect(fs).toContain('float alpha = opacity * gate;')
     expect(fs.indexOf(EXT_LINE)).toBeLessThan(fs.indexOf(OUT_LINE))
   })
 

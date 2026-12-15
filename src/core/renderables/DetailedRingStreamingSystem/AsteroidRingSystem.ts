@@ -136,12 +136,12 @@ interface AsteroidRingConfig {
   dustColor: number | string
   /** Масштабная полутолщина пылевого слоя H в км */
   dustScaleHeightKm: number
-  /**
-   * Целевая оптическая толща грейзинг-луча через всё кольцо в средней плоскости.
-   * С аддитивным гало (см. RingDustRaymarchMaterial) задаёт пиковую интенсивность
-   * дымки; калибруется на ширину кольца → плотность масштабно-инвариантна.
-   */
+  /** Оптическая толща луча через ширину кольца в средней плоскости. */
   dustTauGrazing: number
+  /** Асимметрия и сила рассеяния на просвет, доля поглощения фона. */
+  dustPhaseG: number
+  dustPhaseStrength: number
+  dustExtinction: number
   /** Дистанция полного проявления пыли в км (рамп ближней зоны) */
   dustNearFadeKm: number
   /**
@@ -358,6 +358,9 @@ const DEFAULT_CONFIG: Partial<AsteroidRingConfig> = {
   dustColor: 0x9b968c,
   dustScaleHeightKm: 200,
   dustTauGrazing: 0.52,
+  dustPhaseG: 0.55,
+  dustPhaseStrength: 0,
+  dustExtinction: 0,
   dustNearFadeKm: 3000,
   planetshineColor: 0xb8ad9c,
   planetshineStrength: 1.5,
@@ -511,7 +514,7 @@ class AsteroidRingSystem extends Group {
     // `IRenderingObject.data` — это `Record<string, unknown>`, форма утверждается локально
     const renderData = model.renderingObject?.getAttribute('data') as IRingRenderingObject | undefined
 
-    return {
+    const config = {
       ...DEFAULT_CONFIG,
       innerRadiusKm: renderData?.innerRadius ?? 70000,
       outerRadiusKm: renderData?.outerRadius ?? 140000,
@@ -523,6 +526,13 @@ class AsteroidRingSystem extends Group {
       ...AsteroidRingSystem.__modelVisualOverrides(renderData),
       ...configOverrides
     } as AsteroidRingConfig
+    // У g = 1 фазовая функция вырождается при взгляде прямо на звезду.
+    const bounded = (value: number, max: number, fallback = 0) =>
+      Number.isFinite(value) ? Math.min(max, Math.max(0, value)) : fallback
+    config.dustPhaseG = bounded(config.dustPhaseG, 0.95, 0.55)
+    config.dustPhaseStrength = bounded(config.dustPhaseStrength, 1)
+    config.dustExtinction = bounded(config.dustExtinction, 1)
+    return config
   }
 
   /**
@@ -584,6 +594,9 @@ class AsteroidRingSystem extends Group {
     if (data.dustEnabled !== undefined) overrides.dustEnabled = data.dustEnabled
     if (data.dustColor !== undefined) overrides.dustColor = data.dustColor
     if (data.dustTauGrazing !== undefined) overrides.dustTauGrazing = data.dustTauGrazing
+    if (data.dustPhaseG !== undefined) overrides.dustPhaseG = data.dustPhaseG
+    if (data.dustPhaseStrength !== undefined) overrides.dustPhaseStrength = data.dustPhaseStrength
+    if (data.dustExtinction !== undefined) overrides.dustExtinction = data.dustExtinction
     if (data.dustScaleHeightKm !== undefined) overrides.dustScaleHeightKm = data.dustScaleHeightKm
     if (data.planetshineColor !== undefined) overrides.planetshineColor = data.planetshineColor
     if (data.planetshineStrength !== undefined) overrides.planetshineStrength = data.planetshineStrength
@@ -890,6 +903,9 @@ class AsteroidRingSystem extends Group {
         dustScaleHeight,
         dustDensity,
         dustColor: new Color(cfg.dustColor),
+        phaseG: cfg.dustPhaseG,
+        phaseStrength: cfg.dustPhaseStrength,
+        extinction: cfg.dustExtinction,
         anglePower: cfg.dustAnglePower,
         nearFade: dustNearFade,
         maxSteps: cfg.dustMaxSteps,
@@ -901,9 +917,13 @@ class AsteroidRingSystem extends Group {
       })
       this.add(this.dustVolume)
 
+      // DepthVolumePass интегрирует дымку до глубины камня. Второй слой на
+      // самом камне удвоил бы гашение и добавил бы свет с другой фазой.
+      // Без реестра объём не рисуется, оставляем аналитический туман.
+      const volumeOnly = this.dustRegistry !== null && (cfg.dustPhaseStrength > 0 || cfg.dustExtinction > 0)
       this.__applyDustStaticUniforms(
         dustScaleHeight,
-        dustDensity,
+        volumeOnly ? 0 : dustDensity,
         dustNearFade,
         innerRadius,
         outerRadius,
@@ -917,7 +937,9 @@ class AsteroidRingSystem extends Group {
           volume: this.dustVolume,
           // uniforms материалов типизированы как обобщённый bag three.js (IUniform<any>);
           // структура полей гарантирована конструкторами материалов (см. __applyDustStaticUniforms)
-          rockUniforms: [l0Material.uniforms, this.pool.billboardMaterial.uniforms] as unknown as RockDustUniforms[]
+          rockUniforms: volumeOnly
+            ? []
+            : ([l0Material.uniforms, this.pool.billboardMaterial.uniforms] as unknown as RockDustUniforms[])
         })
       }
     } else if (cfg.rockFog) {

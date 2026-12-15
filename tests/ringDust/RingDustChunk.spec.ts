@@ -42,6 +42,13 @@ describe('RingDust GLSL chunk', () => {
     }
   })
 
+  it('bypasses the rock fog integral when the volume alone handles dust', () => {
+    const fog = ringDustFunctions.slice(ringDustFunctions.indexOf('vec3 ringDustApplyFog('))
+    const bypass = fog.indexOf('if (uDustDensity <= 0.0) return baseColor;')
+    expect(bypass).toBeGreaterThan(0)
+    expect(bypass).toBeLessThan(fog.indexOf('ringDustTauRay('))
+  })
+
   it('exposes ringDustPlanetShadow in the raymarch core (shared by volume and rocks)', () => {
     // Тень планеты живёт в ядре → доступна и маршу объёма, и аэроперспективе камней
     expect(ringDustRaymarchFunctions).toContain('ringDustPlanetShadow')

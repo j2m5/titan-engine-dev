@@ -30,8 +30,8 @@ describe('RingDustPhase', () => {
     expect(m.fragmentShader).not.toContain('uDustColorForward')
   })
 
-  it('phaseHG: true — дефайн стоит, вызов фазы внутри марша до litTau += и есть финальный mix', () => {
-    const m = new RingDustRaymarchMaterial(undefined, { phaseHG: true })
+  it('для пояса вокруг звезды фаза рассчитывается в каждой точке марша', () => {
+    const m = new RingDustRaymarchMaterial(undefined, { phaseHG: true, lightAtOrigin: true })
     expect(m.defines.DUST_PHASE_HG).toBe('1')
     const fs = m.fragmentShader
     expect(fs).toContain('ringDustPhaseHG(')
@@ -46,7 +46,7 @@ describe('RingDustPhase', () => {
   })
 
   it('клочья применяются к contrib до накопления фазы (порядок сплайсов)', () => {
-    const fs = new RingDustRaymarchMaterial(undefined, { clumps: true, phaseHG: true }).fragmentShader
+    const fs = new RingDustRaymarchMaterial(undefined, { clumps: true, phaseHG: true, lightAtOrigin: true }).fragmentShader
     const clumpIdx = fs.indexOf('contrib *= mix(1.0 - clumpGain, 1.0 + clumpGain,')
     const phaseIdx = fs.indexOf('phaseTau += contrib * ringDustPhaseHG(cosTheta);')
     expect(clumpIdx).toBeGreaterThan(-1)
@@ -54,12 +54,18 @@ describe('RingDustPhase', () => {
     expect(clumpIdx).toBeLessThan(phaseIdx)
   })
 
-  it('оба сочетания с DUST_LIGHT_AT_ORIGIN компилируют разный источник cosTheta', () => {
+  it('для колец направление света постоянно, поэтому фаза вычисляется один раз после марша', () => {
     const withOrigin = new RingDustRaymarchMaterial(undefined, { lightAtOrigin: true, phaseHG: true }).fragmentShader
     expect(withOrigin).toContain('float cosTheta = dot(rayDir, -p / max(length(p), 1e-6));')
 
     const withoutOrigin = new RingDustRaymarchMaterial(undefined, { phaseHG: true }).fragmentShader
-    expect(withoutOrigin).toContain('float cosTheta = dot(rayDir, uDustLightDirRing);')
+    const main = withoutOrigin.slice(withoutOrigin.indexOf('void main()'))
+    expect(main).not.toContain('phaseTau')
+    expect(main.match(/ringDustPhaseHG\(/g)).toHaveLength(1)
+    const discard = main.indexOf('if (alpha <= 0.0) discard;')
+    expect(discard).toBeGreaterThan(0)
+    expect(main.indexOf('ringDustPhaseHG(')).toBeGreaterThan(discard)
+    expect(main).toContain('dot(rayDir, uDustLightDirRing)')
   })
 
   it('юниформы фазы всегда присутствуют, нейтральны по умолчанию', () => {

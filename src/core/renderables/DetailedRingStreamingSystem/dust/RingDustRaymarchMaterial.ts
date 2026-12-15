@@ -19,7 +19,7 @@ import type { Actor } from '@/core/models/Actor'
 import { resolveLightTint } from '@/core/helpers/lightSource'
 
 /**
- * RingDustRaymarchMaterial — аддитивное пылевое гало кольца (реймарч).
+ * RingDustRaymarchMaterial — объёмное пылевое гало кольца (реймарч).
  *
  * Рендерится на ОХВАТЫВАЮЩЕЙ прокси-сфере (BackSide, radius ≥ outerRadius):
  * фрагмент задаёт ТОЛЬКО направление луча, интервалы интегрирования находятся
@@ -28,8 +28,8 @@ import { resolveLightTint } from '@/core/helpers/lightSource'
  * тонкая шайба (v2.0) с ребра покрывала лишь узкую полосу и давала «брус» из
  * собственных граней; сфера этого артефакта лишена.
  *
- * Блендинг АДДИТИВНЫЙ (порядок прозрачных не важен, гало не даёт «бруса»),
- * depthWrite OFF и depthTest OFF: перекрытие считает сам марш.
+ * По умолчанию гало аддитивное, с поглощением — премультиплированный over.
+ * depthWrite OFF и depthTest OFF, перекрытие считает сам марш.
  *
  * Перекрытие — по ГЛУБИНЕ СЦЕНЫ, а не аппаратным тестом. Один фрагмент прокси
  * несёт интеграл вдоль всего луча, и бинарный тест не умеет «пыль до камня
@@ -49,8 +49,8 @@ import { resolveLightTint } from '@/core/helpers/lightSource'
  *
  * Модель плотности — общая с материалами камней (чанк RingDust).
  *
- * CPU-зеркало цикла марша: tauMarch в tests/ringDust/tauMirror.ts —
- * менять строго синхронно.
+ * CPU-зеркало базового марша без поглощения — tauMarch в tests/ringDust/tauMirror.ts.
+ * Поглощение и освещение колец проверяются в tests/ringDust/backlit.gpu.ts.
  *
  * Клочья (DUST_CLUMPS) — низкочастотный шум плотности только в марше объёма.
  * Замкнутая форма тумана на камнях (ringDustTauRay) не видит ни клочьев, ни
@@ -76,18 +76,16 @@ import { resolveLightTint } from '@/core/helpers/lightSource'
  * Поглощение (extinction) — дымка не только добавляет свет, но и гасит то,
  * что за ней: звезду, её гало и фон (а через них — блик и блум hdr-пасса).
  * Блендинг переключается на премультиплированный over (One, OneMinusSrcAlpha):
- * цвет выдаётся уже умноженным на прежний вес alpha, так что добавленный свет
- * равен haze·litFrac·alpha — байт-в-байт тот же, что у аддитивной модели, — а
- * фон умножается на пропускание 1 − alphaExt, где alphaExt считается по
+ * цвет выдаётся уже умноженным на прежний вес alpha. Добавленный свет равен
+ * haze·litFrac·alpha. Фон умножается на пропускание 1 − alphaExt по
  * τ·uDustExtinction под тем же гейтом (угол, ближнее гашение). При
- * uDustExtinction = 0 результат равен аддитивному. Кольца опцию не ставят и
- * остаются аддитивными с прежним текстом программы.
+ * uDustExtinction = 0 результат равен аддитивному.
  */
 interface RingDustRaymarchOptions {
   /**
    * Светило в начале ring-local (пояс вокруг звезды): прямой лепесток дымки
    * считается по направлению на звезду из каждой точки марша, а не по
-   * uDustLightDirRing. Кольца у планеты — false: текст программы прежний.
+   * uDustLightDirRing. У планетарных колец направление постоянно вдоль луча.
    */
   lightAtOrigin?: boolean
   /**
@@ -106,7 +104,7 @@ interface RingDustRaymarchOptions {
    */
   arcs?: boolean
   /**
-   * Поглощение света за дымкой (пояс): блендинг over вместо аддитивного,
+   * Поглощение света за дымкой, блендинг over вместо аддитивного,
    * пропускание по uDustExtinction. Без флага текст программы и блендинг прежние.
    */
   extinction?: boolean
@@ -155,13 +153,41 @@ class RingDustRaymarchMaterial extends ShaderMaterial {
     // Clumpy system belts normally have neither shadow. Guard both calls before
     // entering their helpers; even disabled uniform branches cost GPU time in
     // this loop. Keep live uniform switching and the plain ring program intact.
-    const shadowContribChunk = options.clumps
+    const densityShadowChunk = options.clumps
       ? `if (uDustPlanetRadius <= 0.0 && uRingBandEnabled < 0.5) {
               litTau += contrib;
             } else {
               litTau += contrib * ringDustPlanetShadow(p) * ringLayerShadow(p);
             }`
       : 'litTau += contrib * ringDustPlanetShadow(p) * ringLayerShadow(p);'
+
+    // У плотных колец вес шага равен приросту непрозрачности. Так ближний
+    // участок ослабляет свет дальнего даже при пересечении центральной дыры.
+    // uDustExtinction регулирует только гашение фона, вес дымки задаёт сама τ.
+    const directionalDust = !options.lightAtOrigin && (options.phaseHG || options.extinction)
+    // В контровом свете даже тонкая кромка видна в HDR. Порог по одной
+    // непрозрачности до расчёта фазы оставляет на небе резкий контур.
+    const gateCutoff = directionalDust ? '0.0' : '0.0005'
+    const alphaDiscard = directionalDust ? 'alpha <= 0.0' : 'alpha < 0.003'
+    const opacityForGate = directionalDust ? 'opacity' : '(1.0 - exp(-tau))'
+    // При 0 < k < 1 свечение насыщается раньше поглощения фона.
+    // Порог пропускания 0.005 равносилен непрозрачности 0.995 при k = 1.
+    const saturation = directionalDust && options.extinction
+      ? 'tau * uDustExtinction > -log(0.005)'
+      : directionalDust ? 'opacity > 0.995' : '1.0 - exp(-tau) > 0.995'
+    const shadowDeclChunk = directionalDust
+      ? `float opacity = 0.0;
+          float litOpacity = 0.0;`
+      : 'float litTau = 0.0; // τ, взвешенный тенью планеты (для цвета, не для alpha)'
+    const shadowContribChunk = directionalDust
+      ? `float nextOpacity = 1.0 - exp(-tau);
+            litOpacity += (nextOpacity - opacity) * ringDustPlanetShadow(p) * ringLayerShadow(p);
+            opacity = nextOpacity;`
+      : densityShadowChunk
+    const litFracChunk = directionalDust
+      ? 'float litFrac = opacity > 0.0 ? litOpacity / opacity : 1.0;'
+      : `// Освещённая доля τ: средняя тень планеты, взвешенная плотностью вдоль луча
+          float litFrac = tau > 0.0 ? litTau / tau : 1.0;`
 
     // Дуги вставляются тем же приёмом: без options.arcs текст фрагментного
     // шейдера остаётся байт-в-байт прежним.
@@ -196,27 +222,25 @@ class RingDustRaymarchMaterial extends ShaderMaterial {
           return (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * g * cosTheta, 1e-4), 1.5);
         }`
       : ''
-    const phaseTauDeclChunk = options.phaseHG
+    const localPhase = options.phaseHG && options.lightAtOrigin
+    const phaseTauDeclChunk = localPhase
       ? `
           #ifdef DUST_PHASE_HG
             float phaseTau = 0.0; // τ, взвешенный фазой HG (среднее по сфере = 1 по построению)
           #endif`
       : ''
-    // Вычисляется рядом с клочьями (contrib уже несёт их множитель) и до
-    // tau/litTau — направление на звезду своё в каждой точке марша при
-    // DUST_LIGHT_AT_ORIGIN, тот же смысл что toStar ниже по коду (не тот же
-    // токен: та переменная объявлена позже своего ifdef-блока)
-    const phaseContribChunk = options.phaseHG
+    // Только у пояса направление на звезду меняется по ходу марша.
+    // Для колец считаем HG один раз на пиксель после отсечения пустых лучей.
+    const phaseContribChunk = localPhase
       ? `
             #ifdef DUST_PHASE_HG
-              #ifdef DUST_LIGHT_AT_ORIGIN
-                float cosTheta = dot(rayDir, -p / max(length(p), 1e-6));
-              #else
-                float cosTheta = dot(rayDir, uDustLightDirRing);
-              #endif
+              float cosTheta = dot(rayDir, -p / max(length(p), 1e-6));
               phaseTau += contrib * ringDustPhaseHG(cosTheta);
             #endif`
       : ''
+    const phaseMean = localPhase
+      ? 'tau > 0.0 ? phaseTau / tau : 1.0'
+      : 'ringDustPhaseHG(clamp(dot(rayDir, uDustLightDirRing), -1.0, 1.0))'
     // Подмешивает фазовую модель к haze из ветки DUST_LIGHT_AT_ORIGIN/else по
     // uDustPhaseStrength: 0 — прежняя дымка, 1 — тон к uDustColorForward,
     // яркость по среднему HG вдоль луча. Средняя по сфере яркость обеих
@@ -227,7 +251,7 @@ class RingDustRaymarchMaterial extends ShaderMaterial {
             // Среднее по сфере прежней модели 0.75 + 0.45·⟨sun⟩, ⟨sun⟩ = ⟨max(cosθ,0)^4⟩ = 0.1
             const float RING_DUST_PHASE_BASE = 0.795;
             // Среднее HG по лучу: 1 нейтрально, >1 форвард (к звезде), <1 назад
-            float phaseMean = tau > 0.0 ? phaseTau / tau : 1.0;
+            float phaseMean = ${phaseMean};
             float forward = clamp((phaseMean - 1.0) / 3.0, 0.0, 1.0);
             vec3 phaseHaze = mix(uDustColor, uDustColorForward, forward) * (phaseMean * RING_DUST_PHASE_BASE);
             #ifdef USE_LIGHT_TINT
@@ -358,7 +382,7 @@ class RingDustRaymarchMaterial extends ShaderMaterial {
           // Фрагмент прокси задаёт только направление луча
           vec3 rayDir = normalize(vRingPos - uDustCamRingPos);
           float gate = ringDustAngleGate(rayDir);
-          if (uDustDebugMode == 0 && gate <= 0.0005) discard;
+          if (uDustDebugMode == 0 && gate <= ${gateCutoff}) discard;
 
           // Пыльные интервалы: внешний цилиндр минус дыра кольца
           vec2 outerIv = ringDustCircleInterval(uDustCamRingPos, rayDir, uDustRingOuter);
@@ -401,7 +425,7 @@ class RingDustRaymarchMaterial extends ShaderMaterial {
           float jitter = fract(52.9829189 * fract(0.06711056 * gl_FragCoord.x + 0.00583715 * gl_FragCoord.y));
 
           float tau = 0.0;
-          float litTau = 0.0; // τ, взвешенный тенью планеты (для цвета, не для alpha)
+          ${shadowDeclChunk}
           #ifdef DUST_LIGHT_AT_ORIGIN
             float sunTau = 0.0; // τ, взвешенный прямым лепестком к звезде в начале координат
           #endif${phaseTauDeclChunk}
@@ -425,12 +449,11 @@ class RingDustRaymarchMaterial extends ShaderMaterial {
             #endif
             marched = float(i) + 1.0;
             // early-exit: насыщение непрозрачности
-            if (1.0 - exp(-tau) > 0.995) break;
+            if (${saturation}) break;
           }
 
-          float alpha = (1.0 - exp(-tau)) * gate;
-          // Освещённая доля τ: средняя тень планеты, взвешенная плотностью вдоль луча
-          float litFrac = tau > 0.0 ? litTau / tau : 1.0;
+          float alpha = ${opacityForGate} * gate;
+          ${litFracChunk}
 
           if (uDustDebugMode != 0) {
             // Диагностика рисуется непрозрачно, поверх всего содержимого объёма
@@ -443,7 +466,7 @@ class RingDustRaymarchMaterial extends ShaderMaterial {
             return;
           }
 
-          if (alpha < 0.003) discard;
+          if (${alphaDiscard}) discard;
           // Аддитивный вклад: премультиплай альфой уже делает блендер
           // (SrcAlpha, One), поэтому цвет отдаём как есть, интенсивность в alpha.
           // Тень планеты затемняет цвет (litFrac), но не непрозрачность (alpha)

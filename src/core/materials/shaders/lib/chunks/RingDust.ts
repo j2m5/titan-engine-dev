@@ -280,6 +280,7 @@ const ringDustClosedFormGlsl = `
 
   // Аэроперспектива для непрозрачной геометрии (камни L0/L1)
   vec3 ringDustApplyFog(vec3 baseColor, vec3 fragRingPos) {
+    if (uDustDensity <= 0.0) return baseColor;
     vec3 delta = fragRingPos - uDustCamRingPos;
     float dist = length(delta);
     if (dist < 1e-6) return baseColor;
