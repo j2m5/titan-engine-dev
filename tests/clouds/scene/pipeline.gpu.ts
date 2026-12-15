@@ -509,10 +509,13 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
             maxMeters: 1000,
             data: new Uint16Array(8).fill(32768)
           })
+          const previousReceiver = registry.receivers(actorId)[0]
           check(factory.upgradePlanetToTerrain(node), 'production terrain/water upgrade')
+          check(registry.entries()[0] === body && body.getSurface() === node.renderable, 'surface swap retains body')
+          const receivers = registry.receivers(actorId)
           check(
-            registry.entries()[0] === body && registry.receivers(actorId).length === 2,
-            'surface swap retains body/source generation'
+            receivers.length === 3 && !receivers.includes(previousReceiver),
+            'terrain, boulders and water replace the sphere cloud receiver'
           )
           report.cases.push('terrain-water-main-composition')
           await settlePrograms()
@@ -619,8 +622,13 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
             )
             report.cases.push('receiver-link-failure-recovery')
           }
-          const originalRender = renderer.render.bind(renderer)
+          // There are no drawable orbits in this fixture. Request the real overlay
+          // for this frame only so the failure lands after its layer/state changes.
+          const manager = container.get(Tokens.SceneManager)
+          const prepareOrbits = manager.prepareOrbitLines
+          const originalRender = renderer.render
           let injected = false
+          manager.prepareOrbitLines = () => true
           renderer.render = (drawScene, drawCamera) => {
             if (
               !injected &&
@@ -631,15 +639,17 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
               injected = true
               throw Error('injected near endpoint failure')
             }
-            originalRender(drawScene, drawCamera)
+            originalRender.call(renderer, drawScene, drawCamera)
           }
           try {
             post.render(0)
           } finally {
             renderer.render = originalRender
+            manager.prepareOrbitLines = prepareOrbits
           }
+          check(injected && String(runtime.error).includes('injected near endpoint failure'), 'overlay error reached')
           check(
-            injected && runtime.diagnostics.reason === 'error' && runtime.diagnostics.effectiveWeight === 0,
+            runtime.diagnostics.reason === 'error' && runtime.diagnostics.effectiveWeight === 0,
             'near failure becomes far fallback'
           )
           check(

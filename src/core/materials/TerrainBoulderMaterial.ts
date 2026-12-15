@@ -100,12 +100,15 @@ export class TerrainBoulderMaterial extends ShaderMaterial {
     }
     return {
       getLightSettings: parent.getLightSettings?.bind(parent),
+      resolveShadowCascadeCount(count) {
+        if (disposed) throw new Error('Boulder cloud receiver is disposed')
+        return parent.resolveShadowCascadeCount(count)
+      },
       getEndpointMaterial: (endpoint, cascadeCount) => {
         if (disposed) throw new Error('Boulder cloud receiver is disposed')
-        const source = parent.getEndpointMaterial(endpoint, cascadeCount)
-        this.sync(endpoint === 'far' ? source : parent.getEndpointMaterial('far'))
+        this.sync(parent.getEndpointMaterial('far'))
         if (endpoint === 'far') return this
-        const cascades = source.defines.SCENE_CLOUD_SHADOW_CASCADE_COUNT
+        const cascades = parent.resolveShadowCascadeCount(cascadeCount)
         const nextSignature = `${sceneCloudProgramSignature(this)};cascades:${cascades}`
         near ??= new ShaderMaterial()
         syncSceneCloudNearMaterial(this, near)

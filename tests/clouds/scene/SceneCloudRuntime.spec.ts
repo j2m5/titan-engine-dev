@@ -56,6 +56,7 @@ function fixture(pending = false) {
     setEndpoint: vi.fn(),
     dispose: vi.fn(),
     retryEndpointMaterial: vi.fn(),
+    resolveShadowCascadeCount: vi.fn(() => 1),
     getEndpointMaterial: vi.fn((endpoint: 'far' | 'near') => (endpoint === 'far' ? owner : near))
   }
   registry.bindReceiver(7, receiver)

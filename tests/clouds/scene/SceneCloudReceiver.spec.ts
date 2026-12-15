@@ -69,6 +69,17 @@ function fixture() {
   return { frame, output, material, receiver: bindSceneCloudReceiver(material, 'sphere') }
 }
 describe('scene cloud receiver endpoints', () => {
+  it('rejects a missing live shadow count even when the previous layout was valid', () => {
+    const f = fixture()
+    try {
+      f.receiver.getEndpointMaterial('near', 2)
+      Reflect.deleteProperty(f.output.shadow!, 'cascadeCount')
+      expect(() => f.receiver.setEndpoint(f.frame, f.output)).toThrow(/cascade count/)
+      expect(f.receiver.resolveShadowCascadeCount()).toBe(2)
+    } finally {
+      f.receiver.dispose()
+    }
+  })
   it('prepares the actual near cascade layout without recompiling the far owner on activation', () => {
     const f = fixture()
     try {

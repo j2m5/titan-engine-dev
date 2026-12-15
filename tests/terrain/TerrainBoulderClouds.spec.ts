@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import {
   Color, Data3DTexture, DataArrayTexture, Matrix4, Mesh, PerspectiveCamera, Quaternion,
   Scene, ShaderMaterial, Texture, Uniform, Vector2, Vector3
@@ -108,6 +108,21 @@ it('shares moving boulder origins, refreshed terrain uniforms and draw hooks wit
   expect(draws).toBe(1)
 })
 
+it('borrows cascade changes without copying the terrain near material again', () => {
+  const f = setup()
+  const terrain = f.surface.sceneCloudReceiver
+  const near = terrain.getEndpointMaterial('near', 3)
+  const copy = vi.spyOn(near, 'copy')
+  const boulders = f.receiver.getEndpointMaterial('near')
+  expect(boulders.defines.SCENE_CLOUD_SHADOW_CASCADE_COUNT).toBe(3)
+  expect(f.receiver.getEndpointMaterial('near', 2)).toBe(boulders)
+  expect(boulders.defines.SCENE_CLOUD_SHADOW_CASCADE_COUNT).toBe(2)
+  expect(() => f.receiver.getEndpointMaterial('near', 5)).toThrow(/cascade count/)
+  terrain.setEndpoint(f.frame, f.output)
+  expect(f.receiver.getEndpointMaterial('near').defines.SCENE_CLOUD_SHADOW_CASCADE_COUNT).toBe(1)
+  expect(copy).not.toHaveBeenCalled()
+})
+
 it('updates cascade programs and retries without recompiling or replacing the far material', () => {
   const f = setup(), farVersion = f.base.version
   const near = f.receiver.getEndpointMaterial('near', 3)
@@ -140,6 +155,7 @@ it('disposes its own near endpoint without disposing the borrowed terrain receiv
   terrainNear.addEventListener('dispose', () => terrainDisposed++)
   f.base.dispose()
   f.base.dispose()
+  expect(() => f.receiver.resolveShadowCascadeCount(3)).toThrow(/disposed/)
   expect(ownDisposed).toBe(1)
   expect(terrainDisposed).toBe(0)
   expect(f.surface.sceneCloudReceiver.getEndpointMaterial('near')).toBe(terrainNear)

@@ -203,8 +203,13 @@ export async function verifySimulationPresentations(
           'Actual endpoint schedule missing ' +
             JSON.stringify({ weight, passBefore, passes, cause: String(runtime.error) })
         )
-      if (frame.draws.filter((draw) => draw.scene).length < (weight === 0 ? 2 : weight === 1 ? 4 : 6))
-        throw Error('Actual scene redraws not observed')
+      // This fixture has no drawable orbits. Each active endpoint draws the scene once.
+      // Volumetric clouds also render opaque and water depth once per presentation.
+      const sceneDraws = frame.draws.filter((draw) => draw.scene).length
+      const colorDraws = weight > 0 && weight < 1 ? 2 : 1
+      const depthDraws = weight > 0 ? 2 : 0
+      if (sceneDraws !== colorDraws + depthDraws)
+        throw Error(`Observed ${sceneDraws} scene draws at cloud weight ${weight}, expected ${colorDraws + depthDraws}`)
       frames.push(frame)
     }
     const capture: Frame = { weight: 1, before: snapshot(), draws: [] }

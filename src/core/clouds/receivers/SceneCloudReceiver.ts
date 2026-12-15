@@ -21,6 +21,8 @@ import type { SceneCloudLightSettings } from './sceneCloudLight'
 
 export interface SceneCloudReceiver {
   getLightSettings?(): SceneCloudLightSettings
+  /** Share the prepared or live shadow layout without acquiring a near material. */
+  resolveShadowCascadeCount(preparedCount?: number): number
   getEndpointMaterial(endpoint: 'far' | 'near', shadowCascadeCount?: number): ShaderMaterial
   retryEndpointMaterial(): void
   setFarMap(
@@ -124,6 +126,11 @@ export function bindSceneCloudReceiver(
     nearSignature = '',
     retryEpoch = 0,
     shadowCascadeCount = 1
+  function setShadowCascadeCount(count: number): void {
+    if (!Number.isInteger(count) || count < 1 || count > 4)
+      throw new Error('Scene cloud cascade count must be 1..4')
+    shadowCascadeCount = count
+  }
   function clearShadow() {
     u.sceneCloudShadowEnabled.value = false
     u.sceneCloudShadowShadowBuffer.value = neutral
@@ -150,15 +157,16 @@ export function bindSceneCloudReceiver(
         sunAngularRadius: u.uAtmoSunAngularRadius?.value ?? 0
       }
     },
+    resolveShadowCascadeCount(preparedCount) {
+      if (disposed) throw new Error('Scene cloud receiver is disposed')
+      if (preparedCount !== undefined) setShadowCascadeCount(preparedCount)
+      return shadowCascadeCount
+    },
     getEndpointMaterial(endpoint, preparedCascadeCount) {
       if (disposed) throw new Error('Scene cloud receiver is disposed')
       currentUniforms()
       if (endpoint === 'far') return material
-      if (preparedCascadeCount !== undefined) {
-        if (!Number.isInteger(preparedCascadeCount) || preparedCascadeCount < 1 || preparedCascadeCount > 4)
-          throw new Error('Scene cloud cascade count must be 1..4')
-        shadowCascadeCount = preparedCascadeCount
-      }
+      if (preparedCascadeCount !== undefined) setShadowCascadeCount(preparedCascadeCount)
       const signature = `${sceneCloudProgramSignature(material)};cascades:${shadowCascadeCount}`
       nearMaterial ??= new ShaderMaterial()
       syncSceneCloudNearMaterial(material, nearMaterial)
@@ -238,9 +246,7 @@ export function bindSceneCloudReceiver(
       if (near && frame && output?.shadow) {
         const shadow = output.shadow,
           count = shadow.cascadeCount
-        if (!Number.isInteger(count) || count < 1 || count > 4)
-          throw new Error('Scene cloud cascade count must be 1..4')
-        shadowCascadeCount = count
+        setShadowCascadeCount(count)
         u.sceneCloudShadowEnabled.value = true
         u.sceneCloudShadowShadowBuffer.value = shadow.map
         u.sceneCloudShadowStbnTexture.value = output.stbn
