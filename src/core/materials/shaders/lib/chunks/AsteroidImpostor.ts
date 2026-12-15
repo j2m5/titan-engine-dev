@@ -234,9 +234,7 @@ const fragmentFunctions = /* glsl */`
     vec3 objectPosition = valid ? origin + direction * (tSum / max(coverage, 1e-5)) : vec3(0.0, 0.0, vAtlasParams.y * 0.25);
     vec3 objectNormal = valid ? normalize(normalSum) : vec3(0.0, 0.0, 1.0);
     vec3 viewPosition = center + inverse(vAtlasViewToObject) * objectPosition;
-    float threshold = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-    if (vFade < 0.0) threshold = 1.0 - threshold;
-    float alpha = coverage * uFade * vDistanceFade;
+    float alpha = billboardAlpha(coverage, true);
     vec3 ringPosition = (inverse(modelViewMatrix) * vec4(viewPosition, 1.0)).xyz + uOriginOffset;
     AsteroidAppearanceProfile profile = AsteroidAppearanceProfile(uRockColor, uSpecularStrength, uSpecularPower, uSpecularTint, uLunarMix, uSurfaceAmbient);
     #ifdef USE_ICE_VARIETY
@@ -246,7 +244,7 @@ const fragmentFunctions = /* glsl */`
     vec3 color = shadeAsteroid(objectPosition * uImpostorPhysicalSize, objectNormal, transpose(vAtlasViewToObject), -viewPosition,
       vLightDirView - viewPosition, vPlanetDirView - viewPosition, vRingNormalView, ringPosition, surfaceSum / max(coverage, 1e-5),
       vInstanceSeed, vEllipse.xyz, vec2(0.0), 0.0, profile);
-    if (!valid || !impostorFinite(viewPosition.z) || viewPosition.z >= 0.0 || alpha < 0.01 || abs(vFade) < threshold) discard;
+    if (!valid || !impostorFinite(viewPosition.z) || viewPosition.z >= 0.0 || alpha < 0.01) discard;
     vec4 clip = projectionMatrix * vec4(viewPosition, 1.0);
     #if defined(USE_LOGARITHMIC_DEPTH_BUFFER)
       if (perspective) gl_FragDepth = log2(1.0 - viewPosition.z) * logDepthBufFC * 0.5;

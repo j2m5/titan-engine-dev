@@ -215,6 +215,7 @@ class BillboardAsteroidMaterial extends ShaderMaterial {
         /** Позиция источника света в world space (по умолчанию — центр системы) */
         uLightPosition: { value: new Vector3(0, 0, 0) },
         uFade: { value: 1.0 },
+        uDustDepthCoverage: { value: false },
         uMaxDistance: { value: 100.0 },
         /** Ambient свет — минимальная освещённость тёмной стороны */
         uAmbient: { value: 0.08 },
@@ -269,6 +270,7 @@ class BillboardAsteroidMaterial extends ShaderMaterial {
 
         uniform vec3 uColor;
         uniform float uFade;
+        uniform bool uDustDepthCoverage;
         uniform float uAmbient;
         uniform float uColorJitter;
         uniform float uLunarMix;
@@ -296,6 +298,22 @@ class BillboardAsteroidMaterial extends ShaderMaterial {
         ${ringDustUniforms}
         ${ringDustFunctions}
         ${asteroidBrdfFunctions}
+
+        // Если глубина обрывает пыль, цвет и глубина должны покрывать одни
+        // и те же пиксели даже на полупрозрачной кромке. Порог и знак фейда
+        // совпадают с L0, чтобы два уровня дополняли друг друга при переходе.
+        float billboardAlpha(float coverage, bool atlas) {
+          float alpha = coverage * uFade * vDistanceFade;
+          float fade = abs(vFade);
+          if (!uDustDepthCoverage && !atlas) return alpha * fade;
+
+          float threshold = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+          if (vFade < 0.0) threshold = 1.0 - threshold;
+          if (!uDustDepthCoverage) return fade < threshold ? 0.0 : alpha;
+
+          float weight = alpha * fade;
+          return weight > 0.0 && weight >= threshold ? 1.0 : 0.0;
+        }
 
         // Радиус силуэта в долях эллипса по углу φ: две плавные гармоники с
         // фазами от сида — лумпистый край, как у rubble-архетипов, без мерцания
@@ -355,9 +373,7 @@ class BillboardAsteroidMaterial extends ShaderMaterial {
           float lighting = uAmbient + diffuse * direct;
 
           // --- Итоговый цвет ---
-          // vFade — плавный fade-in/out сектора; abs, т.к. знак кодирует лишь
-          // направление кросс-фейда (для дизера L0), билборду важна величина.
-          float alpha = edgeAlpha * uFade * vDistanceFade * abs(vFade);
+          float alpha = billboardAlpha(edgeAlpha, false);
           if (alpha < 0.01) discard;
 
           // Идентичность камня: пер-инстансный джиттер яркости, как у L0

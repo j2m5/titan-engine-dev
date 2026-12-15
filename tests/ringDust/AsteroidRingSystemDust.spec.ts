@@ -39,6 +39,7 @@ describe('AsteroidRingSystem dust integration', () => {
       expect(u.uDustExtinction.value).toBe(1)
       expect(u.uDustColor.value.getHex()).toBe(0x7f9db8)
       expect(u.uDustDensity.value * (u.uDustRingOuter.value - u.uDustRingInner.value)).toBeCloseTo(4)
+      expect(pool.billboardMaterial.uniforms.uDustDepthCoverage.value).toBe(true)
       const rocks = [pool.geometryMaterial.uniforms, pool.billboardMaterial.uniforms]
       for (const rock of rocks) {
         expect(rock.uDustDensity.value).toBe(0)
@@ -68,6 +69,7 @@ describe('AsteroidRingSystem dust integration', () => {
         expect(density).toBeGreaterThan(0)
         expect(pool.geometryMaterial.uniforms.uDustDensity.value).toBe(density)
         expect(pool.billboardMaterial.uniforms.uDustDensity.value).toBe(density)
+        expect(pool.billboardMaterial.uniforms.uDustDepthCoverage.value).toBe(false)
       }
     } finally {
       disposeSceneTree(standalone)
@@ -96,6 +98,7 @@ describe('AsteroidRingSystem dust integration', () => {
       expect(poolOf(classic).geometryMaterial.uniforms.uDustDensity.value).toBeGreaterThan(0)
       expect(internalsOf(off).dustVolume).toBeNull()
       expect(poolOf(off).geometryMaterial.uniforms.uDustDensity.value).toBe(0)
+      expect(poolOf(off).billboardMaterial.uniforms.uDustDepthCoverage.value).toBe(false)
     } finally {
       disposeSceneTree(off)
       disposeSceneTree(classic)

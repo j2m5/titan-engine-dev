@@ -20,6 +20,7 @@ const probes: { title: string; path: string; name: string; args?: unknown[] }[] 
   { title: 'dust shadow fast path', path: 'ringDust/shadowFastPath', name: 'checkDustShadowFastPath' },
   { title: 'ring dust analytic program', path: 'ringDust/analyticProgram', name: 'checkRingDustAnalyticProgram' },
   { title: 'backlit ring dust', path: 'ringDust/backlit', name: 'checkRingDustBacklight' },
+  { title: 'ring dust billboard depth', path: 'ringDust/billboardDepth', name: 'checkRingDustBillboardDepth' },
   { title: 'asteroid geometry visibility', path: 'asteroidBelt/geometryVisibility', name: 'checkGeometryVisibility' },
   { title: 'asteroid archetype indexing', path: 'asteroidArchetypes/indexing', name: 'checkArchetypeIndexing' },
   { title: 'lens flare filter symmetry', path: 'graphic/downsampleThreshold', name: 'checkDownsampleThreshold' },

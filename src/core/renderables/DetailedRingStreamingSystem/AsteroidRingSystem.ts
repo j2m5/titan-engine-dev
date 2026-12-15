@@ -921,6 +921,7 @@ class AsteroidRingSystem extends Group {
       // самом камне удвоил бы гашение и добавил бы свет с другой фазой.
       // Без реестра объём не рисуется, оставляем аналитический туман.
       const volumeOnly = this.dustRegistry !== null && (cfg.dustPhaseStrength > 0 || cfg.dustExtinction > 0)
+      this.pool.billboardMaterial.uniforms.uDustDepthCoverage.value = volumeOnly
       this.__applyDustStaticUniforms(
         dustScaleHeight,
         volumeOnly ? 0 : dustDensity,
