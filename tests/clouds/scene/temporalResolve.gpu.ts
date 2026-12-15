@@ -65,6 +65,10 @@ export function checkSceneCloudTemporalResolve(
   }
   const scalar = (value: number): number[] => [value, value, value, value]
   try {
+    material.uniforms.sceneCloudCapture.value = true
+    close(sample(1), [0.8, 0.8, 0.8, 0.5], 'first still phase seeds held pixels without history', 1e-5)
+    close(sample(2), [0.4, 0.4, 0.4, 0.5], 'later still phases retain earlier samples', 1e-5)
+    material.uniforms.sceneCloudCapture.value = false
     close(sample(32), [0.6, 0.6, 0.6, 0.5], 'stationary fresh pixel accumulates valid history', 1e-5)
     currentData[19] = 0.54
     current.needsUpdate = true

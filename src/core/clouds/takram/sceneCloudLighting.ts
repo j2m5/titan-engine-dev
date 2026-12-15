@@ -44,6 +44,7 @@ const installed = new WeakSet<CloudsEffect>()
 
 export interface SceneCloudPatchBinding {
   update(frame: CloudFrame, depth: SceneCloudDepthFrame, atmosphere: AtmosphereEntry): void
+  resetHistory(): void
   dispose(): void
 }
 
@@ -237,8 +238,15 @@ ${sceneReferenceLighting ? sourceUniformsGlsl + sourceTintFunctions + sceneCloud
     sceneCloudSourceDatumKm: { value: 1 },
     sceneCloudSourceSunAngularRadius: { value: 0 }
   }
-  const reprojection = bindSceneCloudReprojection(clouds)
-  const capture = bindSceneCloudCapture(clouds.cloudsPass)
+  // Both passes receive the same monotonically increasing effect frame. Rebase
+  // that public input together, including after several resets before a draw.
+  let frameOrigin: number | undefined = 0
+  const historyFrame = (frame: number): number => {
+    frameOrigin ??= frame - 1
+    return frame - frameOrigin
+  }
+  const reprojection = bindSceneCloudReprojection(clouds, historyFrame)
+  const capture = bindSceneCloudCapture(clouds.cloudsPass, historyFrame)
   const uniforms = {
     sceneCloudViewReprojectionMatrix: reprojection.viewReprojection,
     sceneCloudLogFarFactor: { value: 1 },
@@ -266,6 +274,22 @@ ${sceneReferenceLighting ? sourceUniformsGlsl + sourceTintFunctions + sceneCloud
   installed.add(clouds)
   let disposed = false
   return {
+    resetHistory() {
+      if (disposed) throw new Error('Scene cloud patch binding is disposed')
+      frameOrigin = undefined
+      // Same-size setters invalidate camera and planet reprojection without
+      // reallocating the ping-pong targets. A fresh shadow pass starts at identity.
+      clouds.cloudsPass.setSize(clouds.resolution.width, clouds.resolution.height)
+      const { mapSize, cascadeCount } = clouds.shadow
+      clouds.shadowPass.setSize(mapSize.x, mapSize.y, cascadeCount)
+      for (const matrix of shadowMaterial.uniforms.reprojectionMatrices.value) matrix.identity()
+
+      // Three binds transparent black for null samplers, just like cold history.
+      // The pinned passes rebind their freshly written targets on the first swap.
+      resolveMaterial.uniforms.colorHistoryBuffer.value = null
+      resolveMaterial.uniforms.shadowLengthHistoryBuffer.value = null
+      clouds.shadowPass.resolveMaterial.uniforms.historyBuffer.value = null
+    },
     update(frame, depth, atmosphere) {
       if (disposed) throw new Error('Scene cloud patch binding is disposed')
       capture.enabled.value = frame.sampling === 'complete'

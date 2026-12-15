@@ -314,8 +314,13 @@ export class SceneCloudBackend {
 
   public resetHistory(): void {
     if (this.disposed) throw new Error('Scene cloud backend is disposed')
-    this.releaseEffect()
     this.historyGeneration++
+    if (this.atmosphereGeneration === this.atmosphere.generation) {
+      this.patches.resetHistory()
+      return
+    }
+    // A replacement LUT or atmosphere configuration needs new borrowed bindings.
+    this.releaseEffect()
     this.atmosphereGeneration = this.atmosphere.generation
     this.createEffect()
   }

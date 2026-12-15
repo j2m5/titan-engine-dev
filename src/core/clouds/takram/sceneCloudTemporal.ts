@@ -5,13 +5,14 @@ import { replaceExactlyOnce } from '@/core/clouds/appearance/cloudAppearanceShad
 /** The public effect renders the shadow map once, then publishes the overlay
  * after this pass. Complete a still inside that interval so every ray uses
  * the same camera, scene depth, shadow and simulation time. */
-export function bindSceneCloudCapture(pass: CloudsEffect['cloudsPass']) {
+export function bindSceneCloudCapture(pass: CloudsEffect['cloudsPass'], historyFrame: (frame: number) => number) {
   const enabled = new Uniform(false)
   const uniforms = pass.resolveMaterial.uniforms
   const previousUniform = uniforms.sceneCloudCapture
   const update = pass.update
   uniforms.sceneCloudCapture = enabled
-  pass.update = function (renderer, frame, deltaTime) {
+  pass.update = function (renderer, effectFrame, deltaTime) {
+    const frame = historyFrame(effectFrame)
     update.call(this, renderer, frame, deltaTime)
     if (enabled.value && this.temporalUpscale) {
       // The pinned sparse march samples a different location in each 4×4 tile.
@@ -71,7 +72,8 @@ void resolveCapture(const ivec2 coord, const ivec2 sampleCoord, const bool fresh
   shader = replaceExactlyOnce(
     shader,
     'temporalUpscale(coord, lowResCoord, currentFrame, outputColor, outputShadowLength);',
-    `if (sceneCloudCapture) resolveCapture(coord, lowResCoord, currentFrame, outputColor, outputShadowLength);
+    `// An empty history sampler after reset has no full-size texels to fetch.
+  if (sceneCloudCapture) resolveCapture(coord, lowResCoord, frame == 1 || currentFrame, outputColor, outputShadowLength);
   else temporalUpscale(coord, lowResCoord, currentFrame, outputColor, outputShadowLength);`,
     'scene cloud resolve',
     'sparse capture'

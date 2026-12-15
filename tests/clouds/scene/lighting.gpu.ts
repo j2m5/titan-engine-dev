@@ -858,19 +858,89 @@ void main() {
     report.cases.push('eclipse-direct')
     report.cases.push('scene-reference-real-eclipse')
 
-    // Public history reset recreates the instance and rebinds all borrowed data.
+    // Compare the actual ping-pong outputs before and after a discontinuity,
+    // including the first frame that accumulates a second Bayer sample.
     const resetFrame = frame(origin, endpoint)
     const beforeReset = recreate(resetFrame)
-    render(resetFrame)
+    const readHistory = (pass: CloudsEffect['cloudsPass'] | CloudsEffect['shadowPass']) => {
+      const target = Reflect.get(pass, 'historyRenderTarget') as WebGLRenderTarget
+      check(target.texture === pass.outputBuffer, 'read the published history after the last swap')
+      const previous = renderer.getRenderTarget()
+      try {
+        return Array.from({ length: target.depth }, (_, layer) => {
+          renderer.setRenderTarget(target, layer)
+          const pixels = new Uint16Array(target.width * target.height * 4)
+          renderer.readRenderTargetPixels(target, 0, 0, target.width, target.height, pixels)
+          return pixels
+        })
+      } finally {
+        renderer.setRenderTarget(previous)
+      }
+    }
+    const historySequence = () => {
+      const effect = activeEffect()
+      const sequence: Uint16Array[] = []
+      for (let i = 1; i <= 17; i++) {
+        render(resetFrame)
+        check(effect.cloudsPass.currentMaterial.uniforms.frame.value === i, 'cloud sampling restarts at phase one')
+        check(effect.shadowPass.currentMaterial.uniforms.frame.value === i, 'shadow sampling restarts at phase one')
+        if (i === 1 || i === 2 || i === 17)
+          sequence.push(...readHistory(effect.cloudsPass), ...readHistory(effect.shadowPass))
+      }
+      return sequence
+    }
+    const reference = historySequence()
+    check(
+      reference[0].some((value) => value !== 0),
+      'cold comparison contains visible clouds'
+    )
+    check(
+      reference
+        .slice(1, 1 + beforeReset.shadow.cascadeCount)
+        .some((layer) => layer.some((value, i) => i % 4 === 1 && value !== 0)),
+      'cold comparison contains cloud extinction in shadow maps'
+    )
     check(
       beforeReset.cloudsPass.currentMaterial.uniforms.sceneCloudLogFarFactor.value === Math.log2(camera.far + 1),
       'depth adapter receives original scene far'
     )
+    const oldPose = frame(new Vector3(70000, 0, RADIUS + 6100), endpoint, new Vector3(1, 0, 0))
+    oldPose.planetRotation.setFromAxisAngle(new Vector3(0, 1, 0), 0.6)
+    render(oldPose)
     const generationBefore = lastHistoryGeneration
+    const oldColor = beforeReset.cloudsPass.outputBuffer
+    const oldShadow = beforeReset.shadowPass.outputBuffer
+    const targets = [beforeReset.cloudsPass, beforeReset.shadowPass].map(
+      (pass) => Reflect.get(pass, 'historyRenderTarget') as WebGLRenderTarget
+    )
+    let disposedTargets = 0
+    const retired = () => {
+      disposedTargets++
+    }
+    for (const target of targets) target.addEventListener('dispose', retired)
     backend!.resetHistory()
+    backend!.resetHistory()
+    for (const target of targets) target.removeEventListener('dispose', retired)
     const afterReset = activeEffect()
-    check(afterReset !== beforeReset, 'history reset recreated public effect')
-    afterReset.shadowMaps.mapSize.set(32, 32)
+    check(afterReset === beforeReset, 'history reset retains the initialized effect')
+    check(
+      disposedTargets === 0 &&
+        afterReset.cloudsPass.outputBuffer === oldColor &&
+        afterReset.shadowPass.outputBuffer === oldShadow,
+      'history reset reuses cloud and shadow allocations'
+    )
+    const repeated = historySequence()
+    reference.forEach((pixels, index) => {
+      check(
+        pixels.length === repeated[index].length && pixels.every((value, i) => value === repeated[index][i]),
+        `cold-start color and shadow parity after a jump, buffer ${index}`
+      )
+    })
+    check(lastHistoryGeneration === generationBefore + 2, 'every reset increments output generation')
+    backend!.setSize(57, 41)
+    backend!.setSize(SIZE, SIZE)
+    backend!.resetHistory()
+    check(activeEffect() === beforeReset, 'resize reuses the warmed effect')
     let publicUpdates = 0
     const update = afterReset.update.bind(afterReset)
     afterReset.update = (...args): void => {
@@ -878,7 +948,7 @@ void main() {
       update(...args)
     }
     check(render(resetFrame).every(Number.isFinite), 'reset produced a fresh finite output')
-    check(lastHistoryGeneration === generationBefore + 1, 'history reset increments output generation')
+    check(lastHistoryGeneration === generationBefore + 3, 'resized frame has a new generation')
     check(publicUpdates === 1, 'one public update per backend render')
     prepared.config.layers[0].castsShadow = false
     render(resetFrame)
@@ -896,11 +966,17 @@ void main() {
     }
     check(invalidProjection && publicUpdates === 2, 'nonfinite far-frustum rejected before public update/output')
     check(prepared.config.layers[0].baseAltitudeMeters === 4000, 'datum copy did not mutate prepared source config')
-    check(borrowedDisposals === 0, 'effect recreation did not dispose borrowed preparation or LUTs')
+    check(borrowedDisposals === 0, 'history reset preserves borrowed preparation and LUTs')
+    registry.markReady(entry.actorId)
+    backend!.resetHistory()
+    const rebound = activeEffect()
+    check(rebound !== afterReset, 'a new atmosphere generation rebuilds the effect')
+    rebound.shadowMaps.mapSize.set(32, 32)
+    check(render(resetFrame).every(Number.isFinite), 'new atmosphere generation produces valid output')
     const failedCheck = renderer.debug.checkShaderErrors
-    afterReset.cloudsPass.currentMaterial.fragmentShader =
-      '#error scene_cloud_fixture_compile\n' + afterReset.cloudsPass.currentMaterial.fragmentShader
-    afterReset.cloudsPass.currentMaterial.needsUpdate = true
+    rebound.cloudsPass.currentMaterial.fragmentShader =
+      '#error scene_cloud_fixture_compile\n' + rebound.cloudsPass.currentMaterial.fragmentShader
+    rebound.cloudsPass.currentMaterial.needsUpdate = true
     let failed = false
     const shaderFailureStart = Date.now()
     try {
@@ -923,7 +999,9 @@ void main() {
     check(borrowedDisposals === 0, 'backend disposal preserves borrowed LUTs and prepared data')
     borrowed.forEach((texture) => texture.removeEventListener('dispose', borrowedDisposed))
     report.cases.push(
-      'reset-recreation',
+      'reset-reuse',
+      'reset-cold-parity',
+      'reset-atmosphere-rebind',
       'single-public-update',
       'shader-failure-restoration',
       'borrowed-ownership',

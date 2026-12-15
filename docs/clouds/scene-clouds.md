@@ -957,9 +957,9 @@ also covers early returns, including clear rays and diagnostic views.
 The new target follows the current march resolution, including resize and capture;
 it costs 16 bytes per current-pass pixel. At 1280 x 800 and medium Earth quality,
 that is 224 x 140 x 16 = 501,760 bytes, about 0.48 MiB. The unpack shader joins
-parallel warmup and receives the backend's retry cache suffix. History reset,
-source replacement, failure recovery and disposal release the target and material
-and restore the original compile/cache/render hooks.
+parallel warmup and receives the backend's retry cache suffix. History resets
+keep the target and material. Source replacement, failure recovery and disposal
+release them and restore the original compile/cache/render hooks.
 
 Cold comparisons used fresh Chrome 155 profiles, RTX 5070 Ti / ANGLE D3D11,
 1280 x 800, DPR 1, medium quality, JD 2451545 and the same sunward 70 km Earth
@@ -1165,6 +1165,49 @@ over the Earth map. During a six-degree camera turn, the four measured grain
 changes were +4.7% (Low above), −2.5% (Low inside), −3.4% (Earth Medium)
 and −14.4% (High inside). These are raw-buffer measurements on one device.
 
+### Resetting temporal history (2026-12-15)
+
+Camera jumps and viewport changes now keep the warmed effect and its materials.
+The pinned pass size setters invalidate camera and planet reprojection and keep
+same-size allocations. A real resize can still reallocate storage. The next
+cloud and shadow passes both start at frame 1, even after consecutive resets.
+The shadow matrices start at identity. Empty history samplers supply transparent
+black for the first live resolve, then the normal buffer swap binds fresh data.
+The first phase of a still seeds every tile from the current sample to avoid
+integer fetches outside the empty sampler. All 16 phases still run.
+
+A new atmosphere generation rebuilds the effect to rebind the LUTs. Shader
+failures retain the full recovery path. The native lighting probe compares
+every half-float in the overlay and all shadow layers against a fresh effect
+on frames 1, 2 and 17 after a camera and planet rotation change.
+
+The Low Earth benchmark on AMD / ANGLE D3D11 used 256 × 256 shadow cascades
+and 32 measured resets per case after four warmup resets. The camera switched
+between two opposing views at 256 × 144. The resize case also alternated the
+viewport between 256 × 144 and 320 × 180. Times below are medians in ms.
+The first-frame column includes the reset and a synchronous one-pixel readback.
+
+| Case | Reset before | Reset after | First frame before | First frame after |
+| --- | ---: | ---: | ---: | ---: |
+| Turn | 5.3 | <0.1 | 55.7 | 2.7 |
+| Turn and resize | 4.6 | 0.1 | 56.1 | 4.2 |
+
+Effect recreation fell from 64 of 64 resets to zero. A second run on the final
+code forced recreation by incrementing the atmosphere generation, then repeated
+the benchmark with a stable generation. First-frame medians were 49.5 and 5.7 ms
+for turns, 49.4 and 6.3 ms for turns with resize. These timings describe the
+isolated cloud backend on one device. The timer resolution was 0.1 ms.
+
+### Terrain cloud shadows (2026-12-15)
+
+Boulders now read the terrain receiver's shadow cascade count directly.
+Previously each boulder material request copied the terrain near material
+again to obtain a single shader define. Both receivers still use the same
+prepared count during warmup and the same live count when shadows arrive.
+The native pipeline checks two near-material copies per active receiver,
+one during preparation and one before drawing, including after the switch
+from the Earth sphere to terrain, boulders and water.
+
 ### Planet rotation in temporal history (2026-11-20)
 
 Cloud-hit and shadow-hit motion now follows the planet-fixed feature through
@@ -1213,7 +1256,7 @@ This adds eight bytes per current-pass pixel: about 0.99 MiB at 1920×1080 High
 and 3.96 MiB at 3840×2160 High with 4× temporal upscaling on each axis. Lower
 resolution presets use less memory. The GPU regression exercises the actual
 backend attachment and installed selector at all three qualities, after resize
-and history recreation, including near/far ordering, close distant depths,
+and history reset, including near/far ordering, close distant depths,
 equal-depth ties, clear sky, and distances up to the giant profile's 5e8 m limit.
 It also covers all corners and edges, including a 1×1 current buffer.
 Whole-scene visual/FPS comparison requires the production assets; this fixture

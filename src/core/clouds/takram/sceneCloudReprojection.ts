@@ -5,7 +5,7 @@ import { Matrix4, Quaternion, Uniform } from 'three'
  * transform and no altitude correction). Compose rotation in double precision
  * before uploading, so nearby hits never reconstruct planet-sized GPU positions.
  */
-export function bindSceneCloudReprojection(clouds: CloudsEffect) {
+export function bindSceneCloudReprojection(clouds: CloudsEffect, historyFrame: (frame: number) => number = (n) => n) {
   const material = clouds.cloudsPass.currentMaterial
   const shadow = clouds.shadowPass
   const current = new Quaternion(),
@@ -47,7 +47,7 @@ export function bindSceneCloudReprojection(clouds: CloudsEffect) {
     setCloudSize.apply(this, args)
     cloudHistory = false
   }
-  shadow.update = function (...args) {
+  shadow.update = function (renderer, frame, deltaTime) {
     if (this.temporalPass) {
       const matrices = this.currentMaterial.uniforms.reprojectionMatrices.value
       if (shadowHistory) rotate(previousShadow)
@@ -56,7 +56,7 @@ export function bindSceneCloudReprojection(clouds: CloudsEffect) {
         if (shadowHistory) shadowReprojection.value[i].multiply(transform)
       }
     }
-    updateShadow.apply(this, args)
+    updateShadow.call(this, renderer, historyFrame(frame), deltaTime)
     // Commit only after both real draws succeeded; color history has its own clock.
     shadowHistory = this.temporalPass
     if (shadowHistory) previousShadow.copy(current)
