@@ -1,6 +1,7 @@
 import { CloudShape, CloudShapeDetail } from '@takram/three-clouds'
 import { Data3DTexture, NearestFilter, RedFormat, RepeatWrapping, type BufferGeometry, type Mesh } from 'three'
 import { appendProgramCacheKey } from '@/core/graphic/effects/atmosphere/shaderCompilationScope'
+import { CLOUD_JITTER_SIZE, createCloudJitter } from '../cloudJitter'
 
 /** Pinned 0.7.6 allocates one private plane per procedural texture, but omits it from dispose(). */
 function ownedMesh(texture: CloudShape | CloudShapeDetail, programCacheKey?: string): Mesh<BufferGeometry> {
@@ -43,17 +44,7 @@ export function createCloudTextures(programCacheKey?: string) {
       throw new Error('Unsupported pinned cloud procedural texture: geometry must be instance-owned, not shared')
     releases.push(() => detailGeometry.dispose())
 
-    // Deterministic white-noise jitter for the experiment, not upstream's NVIDIA STBN asset.
-    // The renderer accepts arbitrary noise texture dimensions via textureSize().
-    const noiseBytes = new Uint8Array(64 * 64 * 64)
-    let seed = 0x4a757069
-    for (let i = 0; i < noiseBytes.length; i++) {
-      seed ^= seed << 13
-      seed ^= seed >>> 17
-      seed ^= seed << 5
-      noiseBytes[i] = seed & 255
-    }
-    const noise = new Data3DTexture(noiseBytes, 64, 64, 64)
+    const noise = new Data3DTexture(createCloudJitter(), CLOUD_JITTER_SIZE, CLOUD_JITTER_SIZE, CLOUD_JITTER_SIZE)
     releases.push(() => noise.dispose())
     noise.format = RedFormat
     noise.minFilter = noise.magFilter = NearestFilter

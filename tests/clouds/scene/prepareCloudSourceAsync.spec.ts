@@ -7,6 +7,36 @@ import { prepareCloudSourceAsync } from '@/core/clouds/appearance/prepareCloudSo
 import { createCloudReduction } from '@/core/clouds/appearance/cloudPreparationSteps'
 
 describe('resumable cloud preparation', () => {
+  it('prepares the jitter mask in cancellable slices only on the first cold start', async () => {
+    vi.resetModules()
+    const { prepareCloudSourceAsync: prepareCold } = await import('@/core/clouds/appearance/prepareCloudSourceAsync')
+    const source = new DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1)
+    const prepare = async (control?: AbortController) => {
+      let slices = 0
+      let reduced = false
+      const prepared = await prepareCold(createEarthCloudProfile(), () => source, {
+        signal: control?.signal,
+        measured(stage) {
+          if (stage === 'reduce') reduced = true
+        },
+        yield: async () => {
+          if (reduced && ++slices === 2) control?.abort()
+        },
+        budgetMs: 0
+      })
+      prepared.dispose()
+      return slices
+    }
+    try {
+      await expect(prepare(new AbortController())).rejects.toMatchObject({ name: 'AbortError' })
+      const cold = await prepare()
+      const warm = await prepare()
+      expect(cold).toBeGreaterThan(warm + 1)
+    } finally {
+      source.dispose()
+    }
+  })
+
   it('integrates fractional source pixel weights without quantizing before reduction', () => {
     const job = createCloudReduction(7, 1, 3, 1, (i) => [i / 4 >= 3 ? 1 : 0], 1)
     while (!job.step(1)) {

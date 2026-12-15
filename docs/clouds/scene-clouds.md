@@ -1128,6 +1128,43 @@ WebGL warnings were confined to the existing intentional shader-failure windows;
 there were no unexpected WebGL errors. The final shadow implementation also
 passed independent code review. Testing on other hardware remains deferred.
 
+### Spatiotemporal cloud jitter (2026-12-15)
+
+The shared cloud texture uses a local 64 × 64 × 64 R8 mask. Three periodic
+high-pass and histogram equalization passes redistribute the previous seeded
+white noise. The filter weights spatial neighbors, adjacent shadow frames and
+the 16-frame revisits of a sparse cloud pixel equally. Nearest sampling and
+the existing ray budgets apply to both passes. The scene prepares the mask
+once in cancellable slices. Each GPU owner receives a private copy of the
+cached 256 KiB. Standalone labs can also prepare it synchronously.
+
+On AMD / ANGLE D3D11 the comparison used the production Earth backend with
+a 256 × 144 viewport, 64 × 64 shadow cascades, fixed lighting and 128 warmup
+frames followed by a full 64-frame noise period. Above / inside used a uniform
+weather source and procedural detail. The Earth view used the packaged lab
+cloud map. Both variants used the same quality, pose and march limits.
+Grain estimates the sensitivity of linear overlay luminance to jitter as the
+RMS difference between the original and a (35, 29) cyclic shift of each mask,
+divided by √2. Slow variation is the RMS of four 16-frame per-pixel means
+around their 64-frame mean. Negative values indicate a reduction from white.
+
+| Stationary view | Grain | Slow variation |
+| --- | ---: | ---: |
+| Low above | +5.4% | −5.8% |
+| Low inside | −12.1% | −9.8% |
+| High above | −8.1% | −12.8% |
+| High inside | −17.0% | −10.3% |
+| Earth Low | +5.1% | −9.9% |
+| Earth Medium | −8.6% | −8.5% |
+| Earth High | −6.1% | −10.0% |
+
+Mean opacity moved by less than 0.0002. The mean absolute frame difference
+in luminance ranged from −3.6% to +2.5% relative to white. Repeating Low with
+its full 256 × 256 cascades gave +5.1% grain above, −13.2% inside and +4.6%
+over the Earth map. During a six-degree camera turn, the four measured grain
+changes were +4.7% (Low above), −2.5% (Low inside), −3.4% (Earth Medium)
+and −14.4% (High inside). These are raw-buffer measurements on one device.
+
 ### Planet rotation in temporal history (2026-11-20)
 
 Cloud-hit and shadow-hit motion now follows the planet-fixed feature through

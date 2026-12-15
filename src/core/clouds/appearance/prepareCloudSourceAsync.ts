@@ -9,6 +9,7 @@ import {
   Texture
 } from 'three'
 import type { EnabledCloudConfig } from '../CloudConfig'
+import { prepareCloudJitter } from '../cloudJitter'
 import { assertCloudAppearanceSupport } from './cloudAppearance'
 import { finalizeCloudColor } from './cloudAppearanceTextures'
 import { readCloudImagePixelSteps } from './cloudImagePixels'
@@ -126,6 +127,8 @@ export async function prepareCloudSourceAsync(
   while (!reduction.step(256)) await checkpoint()
   options.measured?.('reduce', performance.now() - reduceStart)
   await checkpoint()
+  const jitter = prepareCloudJitter()
+  while (!jitter.next().done) await checkpoint()
   check()
   const finalizeStart = performance.now()
   const weather = new DataTexture(reduction.output, width, height, RGBAFormat)
