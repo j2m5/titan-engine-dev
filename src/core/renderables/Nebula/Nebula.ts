@@ -1,10 +1,11 @@
-import { Vector2, Vector3, Object3D, PerspectiveCamera, WebGLRenderer } from 'three'
+import { Vector2, Vector3, Object3D, PerspectiveCamera, WebGLRenderer, type Data3DTexture } from 'three'
 import { DeepPartial, NebulaParams, mergeNebulaParams } from '@/core/renderables/Nebula/NebulaParams'
 import { NebulaVolume } from '@/core/renderables/Nebula/volume/NebulaVolume'
 import { ImpostorBaker } from '@/core/renderables/Nebula/volume/ImpostorBaker'
 import { NebulaDensityBaker } from '@/core/renderables/Nebula/volume/NebulaDensityBaker'
 import { NebulaBakeQueue } from '@/core/renderables/Nebula/volume/NebulaBakeQueue'
 import { IMPOSTOR_FRAME_FILL, NebulaView, selectLOD } from '@/core/renderables/Nebula/volume/lod'
+import { tinyDensityTexture } from './volume/tinyDensityTexture'
 import type { DepthVolumeRegistry } from '@/core/services/DepthVolumeRegistry'
 
 const REBAKE_ANGLE = 0.15 // rad (~8.6°): rebake the impostor past this view-dir change
@@ -19,6 +20,7 @@ const IMPOSTOR_RESOLUTION = 512
 class Nebula extends Object3D {
   public readonly params: NebulaParams
   private readonly volume: NebulaVolume
+  private readonly tinyDensity: Data3DTexture | null
   private readonly impostor = new Object3D()
   private readonly view = new NebulaView()
   private impostorWeight = 0
@@ -66,6 +68,8 @@ class Nebula extends Object3D {
     // billboard quad spans the bake frame so the baked sphere maps 1:1 onto it.
     this.impostor.scale.setScalar(this.params.size / IMPOSTOR_FRAME_FILL)
 
+    this.tinyDensity = this.deferBake && this.params.quality.bake3DTexture ? tinyDensityTexture(this.params) : null
+    if (this.tinyDensity) this.volume.material.setBakedDensityTexture(this.tinyDensity)
     if (!this.deferBake) this.ensureBakers()
 
     // optional call: renderer stubs in tests expose a domElement without addEventListener
@@ -147,7 +151,7 @@ class Nebula extends Object3D {
 
   private clearTextures(): void {
     this.impostorWeight = 0
-    this.volume.material.setBakedDensityTexture(null)
+    this.volume.material.setBakedDensityTexture(this.tinyDensity)
     this.volume.material.uniforms.uImpostorMap.value = null
     this.volume.material.uniforms.uLodBlend.value = 1
   }
@@ -161,6 +165,13 @@ class Nebula extends Object3D {
     const q = this.params.quality
     const adaptive = q.adaptive && q.forceLOD === 'auto'
     const radius = this.projectedScreenRadius(camera)
+    // Release on retreat even when flying away with the cloud behind us.
+    // Half the admission radius gives hysteresis around the threshold.
+    const deferred = this.deferBake && radius < q.deferBelowPx * (this.baker ? 0.5 : 1)
+    if (deferred && this.baker) {
+      this.releaseBakers()
+      this.clearTextures()
+    }
     if (adaptive && (!this.visible || !this.view.inView(camera, this._center, this.boundingRadius * this.volume.boundingRadius))) {
       this.volume.visible = false
       if (this.baker?.pending) {
@@ -178,15 +189,7 @@ class Nebula extends Object3D {
     u.uMaxSteps.value = steps
     u.uLightSteps.value = lightSteps
     u.uOpacityScale.value = 1
-    // The procedural path is cheap for a handful of pixels. Release only at
-    // half the admission radius so crossing the threshold cannot thrash.
-    if (this.deferBake && radius < q.deferBelowPx * (this.baker ? 0.5 : 1)) {
-      if (this.baker) {
-        this.releaseBakers()
-        this.clearTextures()
-      }
-      return
-    }
+    if (deferred) return
     const { blend } = selectLOD(radius, q.forceLOD)
     this.desiredBlend = blend
     this.ensureBakers()
@@ -269,6 +272,7 @@ class Nebula extends Object3D {
     this.volume.dispose()
     this.volume.geometry.dispose()
     this.volume.material.dispose()
+    this.tinyDensity?.dispose()
     this.releaseBakers()
   }
 }

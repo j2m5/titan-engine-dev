@@ -111,12 +111,14 @@ export const nebulaRaymarchVertex = `
     // The world-space varying that used to live here was dead — declared in both
     // stages, assigned, never read: the raymarch works off vLocalPos.
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-    // gl_Position.z stays the standard projective value: only near/far CLIPPING of
-    // this large proxy box depends on it (a per-vertex z-remap used to corrupt the
-    // near-plane clip of triangles straddling a camera INSIDE the box). Depth is
-    // neither tested nor written — occlusion is resolved by the marcher against the
-    // scene depth (DepthVolumePass), see the fragment shader.
     gl_Position = projectionMatrix * mvPosition;
+    // Infinite far plane for the raster proxy only. For a standard perspective
+    // matrix, 2 * P[3][2] / (1 - P[2][2]) = -2 * near. This stays linear across
+    // triangles crossing the eye, preserves near clipping and leaves occlusion
+    // to the scene depth sampled by the marcher.
+    if (projectionMatrix[2][3] == -1.0 && projectionMatrix[2][2] <= -1.0) {
+      gl_Position.z = gl_Position.w + 2.0 * projectionMatrix[3][2] / (1.0 - projectionMatrix[2][2]);
+    }
   }
 `
 

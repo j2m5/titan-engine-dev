@@ -51,13 +51,21 @@ describe('Nebula bake lifecycle', () => {
     } finally { nebula.dispose() }
   })
 
-  it('defers tiny fields even on restoration, keeps a live fallback and releases below the hysteresis band', () => {
+  it('defers tiny fields with a reusable 1 KiB texture and releases below the hysteresis band', () => {
     const { renderer, camera, queue, frame, canvas, volumeOf } = setup()
     const nebula = new Nebula(renderer, { size: 1, quality: { adaptive: true, deferBelowPx: 4 } }, null, queue)
+    const material = volumeOf(nebula).material
+    const tiny = material.uniforms.uDensityTex.value
+    const dispose = vi.fn()
     try {
       expect(queue.allocatedBytes).toBe(0)
+      expect(tiny?.image.data.byteLength).toBe(1024)
+      expect(tiny.image.data.some((v: number) => v > 0)).toBe(true)
+      tiny.addEventListener('dispose', dispose)
+      expect(material.defines.NEB_BAKED_ONLY).toBeDefined()
       canvas.dispatchEvent(new Event('webglcontextrestored'))
       frame(nebula)
+      expect(material.uniforms.uDensityTex.value).toBe(tiny)
       expect(queue.pendingCount).toBe(0)
       expect(volumeOf(nebula).visible).toBe(true)
       camera.position.z = 200
@@ -66,12 +74,15 @@ describe('Nebula bake lifecycle', () => {
       camera.position.z = 350
       frame(nebula)
       expect(queue.allocatedBytes).toBeGreaterThan(0)
+      for (let i = 0; i < 32; i++) frame(nebula)
+      expect(material.uniforms.uDensityTex.value).not.toBe(tiny)
       camera.position.z = 1000
       frame(nebula)
       expect(queue.allocatedBytes).toBe(0)
       expect(queue.pendingCount).toBe(0)
-      expect(volumeOf(nebula).material.uniforms.uDensityTex.value).toBeNull()
+      expect(material.uniforms.uDensityTex.value).toBe(tiny)
     } finally { nebula.dispose() }
+    expect(dispose).toHaveBeenCalledTimes(1)
   })
 
   it('skips offscreen impostors without culling a distant object at the edge or beyond far', () => {
@@ -93,6 +104,21 @@ describe('Nebula bake lifecycle', () => {
       frame(nebula)
       expect(queue.pendingCount).toBe(0)
       expect(volumeOf(nebula).visible).toBe(false)
+    } finally { nebula.dispose() }
+  })
+
+  it('releases a deferred field when flying away with the cloud behind the camera', () => {
+    const { renderer, camera, queue, frame, volumeOf } = setup()
+    const nebula = new Nebula(renderer, { size: 1, quality: { adaptive: true, deferBelowPx: 4, bakeResolution: 64 } }, null, queue)
+    try {
+      camera.position.z = 100
+      frame(nebula)
+      expect(queue.allocatedBytes).toBeGreaterThan(0)
+      camera.position.z = -1000
+      frame(nebula)
+      expect(volumeOf(nebula).visible).toBe(false)
+      expect(queue.allocatedBytes).toBe(0)
+      expect(queue.pendingCount).toBe(0)
     } finally { nebula.dispose() }
   })
 
