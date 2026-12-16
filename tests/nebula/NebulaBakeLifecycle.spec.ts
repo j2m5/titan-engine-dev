@@ -19,10 +19,83 @@ function setup(maxTextureBytes = 64 * 1024 ** 2) {
   const create = () => new Nebula(renderer, { size: 1, quality: { bakeResolution: 64 } }, null, queue)
   const volumeOf = (nebula: Nebula) => nebula.children.find(c => c instanceof NebulaVolume) as NebulaVolume
   const frame = (nebula: Nebula) => { nebula.updateView(camera); queue.pumpFrame() }
-  return { canvas, render, queue, camera, create, volumeOf, frame }
+  return { canvas, renderer, render, queue, camera, create, volumeOf, frame }
 }
 
 describe('Nebula bake lifecycle', () => {
+  it('fades in a complete adaptive bake, reduces only live samples in motion and settles at full quality', () => {
+    const { renderer, render, camera, queue, frame, volumeOf } = setup()
+    const nebula = new Nebula(renderer, { size: 1, quality: { adaptive: true, bake3DTexture: false, maxSteps: 96 } }, null, queue)
+    const u = volumeOf(nebula).material.uniforms
+    const steps = () => [u.uMaxSteps.value, u.uLightSteps.value]
+    const tiles: number[][] = []
+    render.mockImplementation(() => { tiles.push(steps()) })
+    try {
+      frame(nebula)
+      camera.position.z *= 0.9
+      for (let i = 0; i < 3; i++) frame(nebula)
+      expect(u.uLodBlend.value).toBeGreaterThan(0)
+      expect(u.uLodBlend.value).toBeLessThan(1)
+      expect(steps()).toEqual([48, 4])
+      expect(tiles).toEqual(Array(16).fill([96, 6]))
+      for (let i = 0; i < 12; i++) frame(nebula)
+      expect(u.uLodBlend.value).toBe(0)
+      expect(steps()).toEqual([96, 6])
+      camera.position.z = 2
+      frame(nebula)
+      expect(steps()).toEqual([48, 4])
+      nebula.params.quality.forceLOD = 'raymarch'
+      frame(nebula)
+      expect(steps()).toEqual([96, 6])
+      expect(u.uLodBlend.value).toBe(1)
+    } finally { nebula.dispose() }
+  })
+
+  it('defers tiny fields even on restoration, keeps a live fallback and releases below the hysteresis band', () => {
+    const { renderer, camera, queue, frame, canvas, volumeOf } = setup()
+    const nebula = new Nebula(renderer, { size: 1, quality: { adaptive: true, deferBelowPx: 4 } }, null, queue)
+    try {
+      expect(queue.allocatedBytes).toBe(0)
+      canvas.dispatchEvent(new Event('webglcontextrestored'))
+      frame(nebula)
+      expect(queue.pendingCount).toBe(0)
+      expect(volumeOf(nebula).visible).toBe(true)
+      camera.position.z = 200
+      frame(nebula)
+      expect(queue.pendingCount).toBe(1)
+      camera.position.z = 350
+      frame(nebula)
+      expect(queue.allocatedBytes).toBeGreaterThan(0)
+      camera.position.z = 1000
+      frame(nebula)
+      expect(queue.allocatedBytes).toBe(0)
+      expect(queue.pendingCount).toBe(0)
+      expect(volumeOf(nebula).material.uniforms.uDensityTex.value).toBeNull()
+    } finally { nebula.dispose() }
+  })
+
+  it('skips offscreen impostors without culling a distant object at the edge or beyond far', () => {
+    const { renderer, camera, queue, frame, volumeOf } = setup()
+    const nebula = new Nebula(renderer, { size: 1, quality: { adaptive: true, bake3DTexture: false } }, null, queue)
+    camera.position.z = 100
+    camera.far = 10
+    camera.updateProjectionMatrix()
+    try {
+      camera.lookAt(0, 0, 200)
+      frame(nebula)
+      expect(queue.pendingCount).toBe(0)
+      camera.lookAt(0, 0, 0)
+      nebula.position.x = 47
+      frame(nebula)
+      expect(queue.pendingCount).toBe(1)
+      expect(volumeOf(nebula).visible).toBe(true)
+      nebula.position.x = 70
+      frame(nebula)
+      expect(queue.pendingCount).toBe(0)
+      expect(volumeOf(nebula).visible).toBe(false)
+    } finally { nebula.dispose() }
+  })
+
   it('keeps the live fallback after an initial bake failure and prepares the other nebula', async () => {
     const { create, volumeOf, render, queue } = setup()
     const first = create(), second = create()

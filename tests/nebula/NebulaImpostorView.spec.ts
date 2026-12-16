@@ -53,6 +53,30 @@ function bakedImpostor(camera: PerspectiveCamera): Object3D {
 }
 
 describe('Импостор туманности: ориентация квада — от камеры запекания', () => {
+  it('uses the live view during a turn, including the last tile of an already obsolete view', () => {
+    const camera = farCamera()
+    const nebula = new Nebula(fakeRenderer, { size: 500, quality: { bake3DTexture: false } })
+    const blend = (nebula.children[0] as NebulaVolume).material.uniforms.uLodBlend
+    try {
+      camera.position.set(0, 0, 1e5)
+      camera.lookAt(0, 0, 0)
+      completeView(nebula, camera)
+      expect(blend.value).toBe(0)
+      camera.position.set(1e5, 0, 0)
+      camera.lookAt(0, 0, 0)
+      nebula.updateView(camera)
+      nebula.bakeQueue.pumpFrame()
+      expect(nebula.bakeQueue.pendingCount).toBe(1)
+      expect(blend.value).toBe(1)
+      camera.position.set(0, 0, -1e5)
+      camera.lookAt(0, 0, 0)
+      completeView(nebula, camera)
+      expect(blend.value).toBe(1)
+      completeView(nebula, camera)
+      expect(blend.value).toBe(0)
+    } finally { nebula.dispose() }
+  })
+
   it('uses the camera world position for the bake and invalidates it when the camera parent moves', () => {
     const parent = new Group()
     const camera = new PerspectiveCamera(50, 1, 0.01, 1e12)
