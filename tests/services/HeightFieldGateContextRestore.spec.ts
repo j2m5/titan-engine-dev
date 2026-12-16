@@ -25,6 +25,7 @@ const MOON_ID: number = 19
 const NOMINAL_HEIGHT: number = 1080
 
 type FactoryStub = {
+  clearPendingUpgrades: ReturnType<typeof vi.fn>
   upgradePlanetToTerrain: ReturnType<typeof vi.fn>
   downgradeTerrainToPlanet: ReturnType<typeof vi.fn>
   resyncSurfaceMaterials: ReturnType<typeof vi.fn>
@@ -58,6 +59,7 @@ function makeStand(swapped: (node: DynamicNode) => boolean): {
 
   const observer = new SceneObserver()
   const factory: FactoryStub = {
+    clearPendingUpgrades: vi.fn(),
     upgradePlanetToTerrain: vi.fn(() => false),
     downgradeTerrainToPlanet: vi.fn(swapped),
     resyncSurfaceMaterials: vi.fn()
@@ -139,13 +141,37 @@ describe('HeightFieldGate: восстановление WebGL-контекста
     expect(downgrade).toBeLessThan(upgrade)
   })
 
+  it('между потерей и восстановлением не строит патчи даже при повторном пересчёте', () => {
+    const { gate, observer, factory, canvas, nodes } = makeStand(() => true)
+    const path = heightPathOf(nodes[0].model)!
+    const map = { width: 4, height: 2, minMeters: 0, maxMeters: 1000, data: new Uint16Array(8) }
+    heightFieldStorage['maps'].set(path, map)
+    observer.data.set(MOON_ID, { actorId: MOON_ID, name: nodes[0].name, distance: 0.0001, position: undefined as never })
+
+    canvas.dispatchEvent(new Event('webglcontextlost'))
+    gate.recompute()
+    canvas.dispatchEvent(new Event('webglcontextlost'))
+    gate.recompute()
+    expect(factory.clearPendingUpgrades).toHaveBeenCalledTimes(1)
+    expect(factory.downgradeTerrainToPlanet).toHaveBeenCalledTimes(nodes.length)
+    expect(factory.upgradePlanetToTerrain).not.toHaveBeenCalled()
+    expect(heightFieldStorage.get(path)).toBe(map)
+
+    restoreContext(canvas)
+    expect(factory.downgradeTerrainToPlanet).toHaveBeenCalledTimes(nodes.length)
+    expect(factory.upgradePlanetToTerrain).toHaveBeenCalledExactlyOnceWith(nodes[0])
+    gate.dispose()
+  })
+
   it('после dispose событие контекста ничего не вызывает', () => {
     const { gate, factory, canvas } = makeStand(() => true)
     const recompute = vi.spyOn(gate, 'recompute')
 
     gate.dispose()
+    canvas.dispatchEvent(new Event('webglcontextlost'))
     restoreContext(canvas)
 
+    expect(factory.clearPendingUpgrades).not.toHaveBeenCalled()
     expect(factory.downgradeTerrainToPlanet).not.toHaveBeenCalled()
     expect(recompute).not.toHaveBeenCalled()
   })

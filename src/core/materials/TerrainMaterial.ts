@@ -11,6 +11,9 @@ import { detailTintNorm } from '@/core/terrain/detailTextureStats'
 import { resolveSteepZoneParams } from '@/core/terrain/steepZoneParams'
 import { resolveFrostParams } from '@/core/terrain/frostParams'
 import { midbandParamsOf } from '@/core/terrain/midbandParams'
+import { impactSeeds, landformAxis, landformGain } from '@/core/terrain/landformField'
+import { ICE_BANDS, iceRegion } from '@/core/terrain/iceRelief'
+import { LANDFORM_ID, isIceLandform } from '@/core/terrain/landformProfiles'
 import { readWaterLevelMeters } from '@/core/terrain/waterLevel'
 import { onTerrainShadowMapReady, terrainShadowMapFor, type TerrainShadowMap } from '@/core/terrain/terrainShadowMap'
 import { resolveTerrainLightParams } from '@/core/terrain/terrainLightParams'
@@ -91,8 +94,34 @@ class TerrainMaterial extends PlanetSurfaceMaterial {
     // Альбедо полосы B от её геометрии: гребни светлее, лощины темнее (ручка
     // пиксельная, в ключ кеша поля высот не входит). Гейт наклона fbm —
     // не юниформ, а доля октав уровня в атрибуте midShade.y.
-    this.uniforms.uMidbandShade = new Uniform(midbandParamsOf(model).midbandShade)
     const bedrock = midbandParamsOf(model)
+    this.uniforms.uMidbandShade = new Uniform(bedrock.midbandShade)
+    const axis = landformAxis(bedrock.landformSeed)
+    const profile = LANDFORM_ID[bedrock.landform]
+    this.uniforms.uLandformAxis = new Uniform(
+      new Vector4(axis.x, axis.y, axis.z, bedrock.bedrockStrength > 0 ? profile : 0)
+    )
+    this.uniforms.uLandformMeters = new Uniform(1 / toThreeJSUnits(0.001))
+    if (bedrock.bedrockStrength > 0 && isIceLandform(bedrock.landform)) {
+      const cross = landformAxis(bedrock.landformSeed, 1)
+      const [a, b] = ICE_BANDS[bedrock.landform]
+      const region = iceRegion(bedrock.landform, bedrock.landformSeed)
+      this.uniforms.uIceAxis = new Uniform(new Vector4(cross.x, cross.y, cross.z, region))
+      this.uniforms.uIcePeriods = new Uniform(new Vector2(a[0], b[0]))
+    }
+    if ((profile === LANDFORM_ID.impact || this.uniforms.uIceAxis) && bedrock.bedrockStrength > 0) {
+      this.uniforms.uImpactSeeds = new Uniform(impactSeeds(bedrock.landformSeed))
+      this.uniforms.uImpactGain = new Uniform(landformGain(bedrock))
+    }
+    // Минералогия относится к самой карте. Копии тела с другим id и
+    // локализованным именем получают ту же отделку выходов породы.
+    const surface = profile === LANDFORM_ID.impact ? heightPathOf(model) : undefined
+    this.uniforms.uImpactMinerals = new Uniform(
+      new Vector2(
+        surface === 'planets/moon/moon_height.raw' ? 1 : 0,
+        surface === 'planets/mercury/mercury_height.raw' ? 1 : 0
+      )
+    )
     this.uniforms.uBedrockShape = new Uniform(
       new Vector4(
         bedrock.bedrockStrength,
@@ -121,7 +150,7 @@ class TerrainMaterial extends PlanetSurfaceMaterial {
   }
 
   /** Плитка ближней тени (NearShadowTile); null — вес 0, вывод шейдера прежний. Текстурой владеет плитка. */
-  public setNearTile(state: NearTileState | null): void {
+  public setNearTile(state: NearTileState | null, coverage = 1): void {
     const u = this.uniforms
     if (!state) {
       u.uNearTile.value = null
@@ -138,7 +167,7 @@ class TerrainMaterial extends PlanetSurfaceMaterial {
     ;(u.uNearTileNorth.value as Vector3).fromArray(state.north)
     u.uNearTileTexelMeters.value = state.texelMeters
     u.uNearTileTexels.value = state.texels
-    u.uNearTileWeight.value = state.altitudeWeight * this.nearShadowStrength
+    u.uNearTileWeight.value = state.altitudeWeight * this.nearShadowStrength * coverage
     // каждый кадр: окно веса едет с камерой между перепечками
     ;(u.uNearCameraXY.value as Vector2).fromArray(state.cameraXY)
   }
@@ -291,6 +320,7 @@ class TerrainMaterial extends PlanetSurfaceMaterial {
     this.uniforms.uMacroFadeRange.value.set(macroFadeEndUnits * DETAIL_FADE_START_RATIO, macroFadeEndUnits)
 
     const macroStrength = planetData.macroStrength ?? 0
+    const icy = USE_TERRAIN_DETAIL && Boolean(this.uniforms.uIceAxis)
 
     // USE_SPECULAR (блик воды по specular-карте) — только у сферы: у рельефа блик даёт водная оболочка
     return {
@@ -303,6 +333,11 @@ class TerrainMaterial extends PlanetSurfaceMaterial {
         }),
       ...(useSlope && { USE_SLOPE: '1' }),
       ...(USE_TERRAIN_DETAIL && { USE_TERRAIN_DETAIL: '1' }),
+      ...(USE_TERRAIN_DETAIL && this.uniforms.uLandformAxis.value.w > 0 && { USE_ROCK_DETAIL: '1' }),
+      ...(icy && { USE_TERRAIN_ICE: '1' }),
+      ...(USE_TERRAIN_DETAIL && useSlope && macroStrength > 0 && !icy && this.uniforms.uImpactSeeds && {
+        USE_TERRAIN_IMPACTS: '1'
+      }),
       ...(USE_TERRAIN_DETAIL && talusConfigured && { USE_TERRAIN_TALUS: '1' }),
       // Shared assets need one sampler even when sampled at different physical scales.
       // This leaves room for atmosphere LUTs and both cloud-shadow samplers on Earth.

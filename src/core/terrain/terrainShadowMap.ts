@@ -84,6 +84,14 @@ export function disposeTerrainShadowMap(map: HeightMapData): boolean {
   return true
 }
 
+/** Сохраняет данные, подписки и незавершённые запросы при потере контекста. */
+export function releaseTerrainShadowGpuHandles(): void {
+  for (const { shadow } of entries.values()) {
+    shadow.texture.dispose()
+    shadow.texture.needsUpdate = true
+  }
+}
+
 export function disposeTerrainShadowMaps(): void {
   for (const entry of entries.values()) entry.shadow.texture.dispose()
   entries.clear()

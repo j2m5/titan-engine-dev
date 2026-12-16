@@ -16,14 +16,14 @@ export type TerrainNodeAddress = { face: number; level: number; i: number; j: nu
 export type TerrainLeaf = TerrainNodeAddress & { visible: boolean; sse: number }
 
 /**
- * Числовой ключ узла: face(3 бита)|level(4)|i(10)|j(10) — 27 бит, SMI.
- * На L10 координаты доходят до 1023. Прежние 8 бит смешивали j=256 с i=1
- * и i=256 с битами уровня, теряя участки в Map/Set. Ключ непрозрачен для
+ * Ключ содержит номер грани и две координаты по level бит. Единица
+ * над старшим разрядом i разделяет уровни. При L12 достаточно 28 бит.
+ * Фиксированные 10 бит смешивали j=1024 с i=1. Ключ непрозрачен для
  * потребителей: родитель/ребёнок определяются по адресу, не декодированием.
  * Числовое представление сохраняет горячие пути без строковых аллокаций.
  */
 export const nodeKeyOf = (face: number, level: number, i: number, j: number): number =>
-  (face << 24) | (level << 20) | (i << 10) | j
+  (face << 25) | (1 << (2 * level)) | (i << level) | j
 
 /** Тот же ключ по адресу; горячие пути считают его из компонент (nodeKeyOf), без промежуточного объекта. */
 export const terrainNodeKey = (a: TerrainNodeAddress): number => nodeKeyOf(a.face, a.level, a.i, a.j)
@@ -32,7 +32,7 @@ export const terrainNodeKey = (a: TerrainNodeAddress): number => nodeKeyOf(a.fac
 export const TERRAIN_QUADTREE_MIN_LEVEL = 1
 
 /**
- * Глубже этого уровня спуск не идёт даже при недостижимом SSE-пороге.
+ * Базовый потолок для воды, льда, малых тел и сетки без геологических форм.
  * У поверхности потолок ДОСТИГАЕТСЯ — это не страховка «на всякий случай»:
  * ближний план держит листья ровно на нём, запас глубины нужен под
  * геометрию средней полосы (её волны короче шага модели, см.
@@ -40,6 +40,13 @@ export const TERRAIN_QUADTREE_MIN_LEVEL = 1
  * калиброваны мельче этого потолка — консервативно, см. `TERRAIN_MODEL_LEVEL`.
  */
 export const TERRAIN_QUADTREE_MAX_LEVEL = 10
+/** Только вокруг камеры на крупных каменистых телах, с целевым шагом около 20 м. */
+export const TERRAIN_LANDFORM_MAX_LEVEL = 12
+
+export function landformDetailLevel(stepAtBaseMeters: number): number {
+  const extra = Math.max(0, Math.round(Math.log2(stepAtBaseMeters / 20)))
+  return Math.min(TERRAIN_LANDFORM_MAX_LEVEL, TERRAIN_QUADTREE_MAX_LEVEL + extra)
+}
 
 /**
  * Частотный состав средней полосы зафиксирован на прежней сетке L8.
@@ -114,6 +121,8 @@ export interface SelectParams {
   splitPixels: number // ручка terrain.sseSplitPixels
   mergeFactor: number // ручка terrain.sseMergeFactor
   currentlySplit: ReadonlySet<number> // ключи узлов (terrainNodeKey), разбитых в прошлом кадре
+  /** Видимые узлы предыдущего кадра, когда нужна поэтапная загрузка при спуске. */
+  isPatchVisible?: (key: number) => boolean
   /**
    * Уровень воды тела, метры (Task 5, water-foundation) — ручка актора, не
    * поля (см. докблок `TerrainHeightField`/`CameraCollision.Collider`).
@@ -173,10 +182,14 @@ function inNearDetailRange(
   const maxRadius = toThreeJSUnits(field.radiusKm + (field.maxMeters + amplitude) / 1000)
   const closestRadius = Math.max(minRadius, Math.min(maxRadius, cameraLocal.dot(nodeDirection)))
   nearDetailCenterScratch.copy(nodeDirection).multiplyScalar(closestRadius)
+  // Последняя ступень покрывает область камней. Предыдущая вступает раньше,
+  // чтобы между двумя ступенями успевал закончиться геоморф.
+  const extent =
+    level < TERRAIN_QUADTREE_MAX_LEVEL
+      ? NEAR_DETAIL_RANGE_KM / 2 ** (level - TERRAIN_RELIEF_MODEL_LEVEL)
+      : (level + 1 === field.maxDetailLevel ? 1.65 : 1.93) * Math.min(1, field.radiusKm / 2000)
   const range =
-    nodePatchHalfDiagonalUnits(field, level) +
-    toThreeJSUnits(NEAR_DETAIL_RANGE_KM / 2 ** (level - TERRAIN_RELIEF_MODEL_LEVEL)) *
-      (alreadySplit ? NEAR_DETAIL_MERGE_FACTOR : 1)
+    nodePatchHalfDiagonalUnits(field, level) + toThreeJSUnits(extent) * (alreadySplit ? NEAR_DETAIL_MERGE_FACTOR : 1)
 
   return cameraLocal.distanceToSquared(nearDetailCenterScratch) <= range * range
 }
@@ -226,10 +239,11 @@ function visitNode(
   j: number,
   params: SelectParams,
   leaves: TerrainLeaf[],
-  split: Set<number>
+  split: Set<number>,
+  limit: number
 ): void {
   if (level < TERRAIN_QUADTREE_MIN_LEVEL) {
-    descend(face, level, i, j, params, leaves, split)
+    descend(face, level, i, j, params, leaves, split, limit)
     return
   }
 
@@ -260,8 +274,14 @@ function visitNode(
   )
   const distanceMeters = (distance / SpaceScale) * 1000
 
+  // Даже при нулевом уклоне DEM вершины должны передавать дно и кромку
+  // узкой чаши. Диапазон выше ограничивает этот вклад окрестностью камеры.
+  const localRelief =
+    level >= TERRAIN_QUADTREE_MAX_LEVEL - 1 && field.maxDetailLevel > TERRAIN_QUADTREE_MAX_LEVEL
+      ? 0.32 * field.vertexStepMeters(level)
+      : 0
   const sse =
-    (field.nodeGeometricErrorMeters(face, level, i, j) * params.screenHeight) /
+    (Math.max(localRelief, field.nodeGeometricErrorMeters(face, level, i, j)) * params.screenHeight) /
     (2 * Math.tan(params.fovYRadians / 2) * distanceMeters)
 
   // из компонент — без промежуточного TerrainNodeAddress: аллокация объекта на
@@ -296,15 +316,14 @@ function visitNode(
   // (merge-порог), иначе поворот камеры схлопывал бы поддерево до L1 и при
   // возврате в кадр требовал полной пересборки (бюджет времени terrain.lod.patchBuildBudgetMs).
   const shouldSplit =
-    level < TERRAIN_QUADTREE_MAX_LEVEL &&
-    nearEnough &&
-    sse > threshold &&
-    (visible || alreadySplit) &&
-    !belowWaterCeiling
+    level < limit && nearEnough && sse > threshold && (visible || alreadySplit) && !belowWaterCeiling
 
   if (shouldSplit) {
     split.add(key)
-    descend(face, level, i, j, params, leaves, split)
+    // В каждой видимой ветви ждём максимум 16 потомков. Это важно и на
+    // грубых уровнях, где сосед по другую сторону грани ещё может быть L1.
+    if (params.isPatchVisible?.(key)) limit = Math.min(limit, level + 2)
+    descend(face, level, i, j, params, leaves, split, limit)
   } else {
     leaves.push({ face, level, i, j, visible, sse })
   }
@@ -317,13 +336,14 @@ function descend(
   j: number,
   params: SelectParams,
   leaves: TerrainLeaf[],
-  split: Set<number>
+  split: Set<number>,
+  limit: number
 ): void {
   const childLevel = level + 1
 
   for (let di = 0; di < 2; di++) {
     for (let dj = 0; dj < 2; dj++) {
-      visitNode(face, childLevel, i * 2 + di, j * 2 + dj, params, leaves, split)
+      visitNode(face, childLevel, i * 2 + di, j * 2 + dj, params, leaves, split, limit)
     }
   }
 }
@@ -334,7 +354,7 @@ function descend(
  * пиксели, превышает порог (с гистерезисом между splitPixels и
  * splitPixels·mergeFactor) и его сфера видна во фрустуме. Уровни ниже
  * TERRAIN_QUADTREE_MIN_LEVEL спускаются безусловно, глубина не превышает
- * TERRAIN_QUADTREE_MAX_LEVEL. Без побочных эффектов, без обращения к сцене —
+ * field.maxDetailLevel. Без побочных эффектов, без обращения к сцене —
  * вызывается каждый кадр отдельно на CPU.
  */
 export function selectTerrainNodes(params: SelectParams): { leaves: TerrainLeaf[]; split: Set<number> } {
@@ -342,7 +362,7 @@ export function selectTerrainNodes(params: SelectParams): { leaves: TerrainLeaf[
   const split = new Set<number>()
 
   for (let face = 0; face < CUBE_FACES; face++) {
-    visitNode(face, 0, 0, 0, params, leaves, split)
+    visitNode(face, 0, 0, 0, params, leaves, split, params.field.maxDetailLevel)
   }
 
   return { leaves, split }
@@ -372,7 +392,7 @@ function descendantsState(
   wanted: ReadonlyMap<number, TerrainNodeAddress>,
   isLive: (key: number) => boolean
 ): DescendantsState {
-  if (level >= TERRAIN_QUADTREE_MAX_LEVEL) return DescendantsState.None
+  if (level >= TERRAIN_LANDFORM_MAX_LEVEL) return DescendantsState.None
 
   let found = false
   const childLevel = level + 1
@@ -414,17 +434,17 @@ export function coverageReady(
   wanted: ReadonlyMap<number, TerrainNodeAddress>,
   isLive: (key: number) => boolean
 ): boolean {
-  const below = descendantsState(x.face, x.level, x.i, x.j, wanted, isLive)
-  if (below === DescendantsState.NotLive) return false
-  if (below === DescendantsState.AllLive) return true
-
+  // Желаемый лист ещё нужен и заведомо не имеет желаемых потомков.
+  if (wanted.size === 0 || wanted.has(terrainNodeKey(x))) return false
+  // При слиянии в wanted есть предок, поддерево пусто. Проверяем его
+  // сразу, чтобы не обходить до 4^12 отсутствующих потомков.
   for (let level = x.level - 1; level >= TERRAIN_QUADTREE_MIN_LEVEL; level--) {
     const delta = x.level - level
     const key = nodeKeyOf(x.face, level, x.i >> delta, x.j >> delta)
     if (wanted.has(key)) return isLive(key)
   }
-
-  return false // связи не нашлось — не должно случаться, но пин безопаснее дыры
+  const below = descendantsState(x.face, x.level, x.i, x.j, wanted, isLive)
+  return below === DescendantsState.AllLive
 }
 
 /** Обход желаемых листьев внутри x спуском по дереву (те же ключи, что видит descendantsState). */
@@ -434,7 +454,7 @@ export function forEachWantedDescendant(
   fn: (key: number) => void
 ): void {
   const walk = (level: number, i: number, j: number): void => {
-    if (level >= TERRAIN_QUADTREE_MAX_LEVEL) return
+    if (level >= TERRAIN_LANDFORM_MAX_LEVEL) return
     const childLevel = level + 1
     for (let di = 0; di < 2; di++) {
       for (let dj = 0; dj < 2; dj++) {

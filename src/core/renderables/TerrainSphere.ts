@@ -1,4 +1,4 @@
-import { type WebGLRenderer, Vector3 } from 'three'
+import { MathUtils, type WebGLRenderer, Vector3 } from 'three'
 import { Actor } from '@/core/models/Actor'
 import { TerrainMaterial } from '@/core/materials/TerrainMaterial'
 import { TerrainHeightField } from '@/core/terrain/TerrainHeightField'
@@ -13,10 +13,13 @@ import type { IPlanetRenderingObject } from '@/core/models/types'
 import type { UpdateContext } from '@/core/UpdateContext'
 import { requestTerrainShadowMap } from '@/core/terrain/terrainShadowMap'
 import { NearShadowTile } from '@/core/terrain/NearShadowTile'
+import { nearEdgeWeight } from '@/core/terrain/terrainNearShadowMath'
 import { config } from '@/core/framework/config'
 import { TerrainBoulders } from '@/core/terrain/TerrainBoulders'
 import { resolveBoulderDensity } from '@/core/terrain/boulderScatter'
 import { terrainDataOf } from '@/core/terrain/terrainClassPresets'
+
+const NEAR_SHADOW_FADE_SECONDS = 0.35
 
 /**
  * Fail-fast на разрыв DI-цепочки (стиль сообщения — как `requireRenderingData`):
@@ -63,6 +66,7 @@ class TerrainSphere extends TerrainPatchGroup {
 
   /** Плитка ближней тени у камеры: владеет текстурой, материал только читает. */
   private readonly nearTile: NearShadowTile
+  private nearCoverage = 1
   private readonly boulders: TerrainBoulders | null
 
   public constructor(
@@ -135,7 +139,7 @@ class TerrainSphere extends TerrainPatchGroup {
     this.getWorldPosition(this.selfWorldScratch)
     this.sharedMaterial.syncSunTint()
     this.sharedMaterial.syncTerrainShadow(this.selfWorldScratch)
-    this.syncNearTile()
+    this.syncNearTile(ctx.delta)
   }
 
   /** Скрытое тело плитку не держит: текстура освобождена, ответ в полёте устареет. */
@@ -145,10 +149,11 @@ class TerrainSphere extends TerrainPatchGroup {
   }
 
   protected override onSurfaceUpdated(ctx: UpdateContext, cameraLocal: Vector3): void {
-    this.boulders?.update(this.surfacePatches, cameraLocal, ctx.elapsed)
+    this.boulders?.update(this.surfacePatches, cameraLocal, ctx.elapsed, ctx.camera)
   }
 
   public override dispose(): void {
+    if (this.disposed) return
     this.boulders?.dispose()
     this.nearTile.dispose()
     this.sharedMaterial.setNearTile(null)
@@ -157,11 +162,12 @@ class TerrainSphere extends TerrainPatchGroup {
 
   private releaseNearTile(): void {
     this.nearTile.release()
+    this.nearCoverage = 0
     this.sharedMaterial.setNearTile(null)
   }
 
   /** Камера в системе тела (тело вращается); matrixWorld свеж — getWorldPosition выше его обновил. */
-  private syncNearTile(): void {
+  private syncNearTile(delta: number): void {
     // без воркера слой выключен: синхронный бейк 512² фризит главный поток
     if (!this.sharedMaterial.nearShadowActive || !this.builder.offThread) {
       this.releaseNearTile()
@@ -169,7 +175,19 @@ class TerrainSphere extends TerrainPatchGroup {
       return
     }
     const cameraLocal = this.worldToLocal(this.cameraLocalScratch.copy(this.surfaceCameraWorldScratch))
-    this.sharedMaterial.setNearTile(this.nearTile.update(cameraLocal))
+    const tile = this.nearTile.update(cameraLocal)
+    if (!tile) {
+      this.nearCoverage = 0
+      this.sharedMaterial.setNearTile(null)
+      return
+    }
+
+    // A fast descent can outrun the worker by several tile widths. Fade back
+    // in only after losing coverage. Overlapping swaps keep their full weight.
+    const edge = nearEdgeWeight(tile.cameraXY[0], tile.cameraXY[1], 0.5 * tile.texels * tile.texelMeters)
+    const step = MathUtils.clamp(delta, 0, 1 / 30) / NEAR_SHADOW_FADE_SECONDS
+    this.nearCoverage = Math.min(edge, this.nearCoverage + step)
+    this.sharedMaterial.setNearTile(tile, MathUtils.smoothstep(this.nearCoverage, 0, 1))
   }
 }
 

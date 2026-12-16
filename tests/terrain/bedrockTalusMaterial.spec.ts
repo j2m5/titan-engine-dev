@@ -5,6 +5,10 @@ import { Actor } from '@/core/models/Actor'
 import { resourceStorage } from '@/core/services/ResourceStorage'
 import { heightFieldStorage } from '@/core/services/HeightFieldStorage'
 import { TALUS_DETAIL_PATHS } from '@/core/terrain/steepDetailPaths'
+import { talusDetailFor } from '@/core/terrain/talusDetail'
+import { landformAxis } from '@/core/terrain/landformField'
+import { midbandParamsOf } from '@/core/terrain/midbandParams'
+import { toThreeJSUnits } from '@/core/helpers/scaling'
 
 beforeEach(() => {
   for (const name of ['', 'default.png', 'night.jpg']) {
@@ -22,9 +26,71 @@ afterEach(() => {
 
 describe('bedrock talus material controls', () => {
   it.each([
+    [19, 1, 0],
+    [5, 0, 1],
+    [8, 0, 0],
+    [21, 0, 0]
+  ])('selects ejecta rays and bright hollow deposits from the mapped surface on body %i', (id, rays, hollows) => {
+    const material = new TerrainMaterial(Actor.find(id)!)
+    try {
+      expect(material.uniforms.uImpactMinerals?.value.toArray()).toEqual([rays, hollows])
+    } finally {
+      material.dispose()
+    }
+  })
+
+  it.each([
+    [19, 1],
+    [8, 2],
+    [20, 3],
+    [7, 4],
+    [21, 5],
+    [156, 5],
+    [14, 6],
+    [25, 7],
+    [23, 8],
+    [22, 9],
+    [36, 10]
+  ])('binds the physical direction and surface profile on body %i', (id, profile) => {
+    const body = Actor.find(id)!
+    const material = new TerrainMaterial(body)
+    try {
+      const axis = material.uniforms.uLandformAxis?.value
+      expect(axis?.w).toBe(profile)
+      const wind = landformAxis(midbandParamsOf(body).landformSeed)
+      expect(wind.length()).toBeCloseTo(1)
+      expect(axis.toArray().slice(0, 3)).toEqual(wind.toArray())
+      // The mesh uses signed, 32-bit band keys. Passing them as floats to
+      // the orbital material would move the craters on the way down.
+      const owner = midbandParamsOf(body).landformSeed
+      const keys = [0, 1, 7].map((band) => Math.imul(owner + 1, 0x45d9f3b) ^ Math.imul(band + 1, 0x119de1f3))
+      if (profile === 1 || profile >= 5) {
+        expect(material.uniforms.uImpactSeeds?.value).toEqual(new Int32Array(keys))
+        expect(material.uniforms.uImpactGain?.value).toBeCloseTo(profile === 1 ? 1 : 0.25 / 0.28)
+      } else {
+        expect(material.uniforms.uImpactSeeds).toBeUndefined()
+      }
+      if (profile >= 5) {
+        expect(material.uniforms.uIceAxis.value.toArray()).toEqual([...landformAxis(owner, 1).toArray(), id === 14 ? 1 : id === 21 ? -1 : 0])
+        const periods = material.uniforms.uIcePeriods.value
+        expect(periods.x).toBeGreaterThan(periods.y)
+        expect(periods.y).toBeGreaterThan(1)
+      } else {
+        expect(material.uniforms.uIceAxis).toBeUndefined()
+      }
+      expect(material.uniforms.uLandformMeters.value * toThreeJSUnits(0.001)).toBeCloseTo(1)
+    } finally {
+      material.dispose()
+    }
+  })
+
+  it.each([
     [7, true],
     [19, true],
-    [8, false]
+    [8, false],
+    [14, false],
+    [21, false],
+    [23, false]
   ])('shares identical samplers on body %i throughout streaming', (id, shared) => {
     vi.spyOn(heightFieldStorage, 'get').mockReturnValue({
       width: 4,
@@ -51,7 +117,15 @@ describe('bedrock talus material controls', () => {
       material.updateMaterial()
       expect(material.defines.USE_SHARED_DETAIL_NORMAL).toBe(shared ? '1' : undefined)
       expect(material.defines.USE_SHARED_TALUS_DIFFUSE).toBe(shared ? '1' : undefined)
-      expect(material.defines.USE_TERRAIN_CLOUD_JITTER).toBe('1')
+      const ice = [14, 21, 23].includes(id as number)
+      expect(material.defines.USE_TERRAIN_CLOUD_JITTER).toBe(ice ? undefined : '1')
+      expect(material.defines.USE_TERRAIN_IMPACTS).toBe(id === 19 ? '1' : undefined)
+      expect(material.defines.USE_TERRAIN_ICE).toBe(ice ? '1' : undefined)
+      if (ice) {
+        expect(material.defines.USE_TERRAIN_TALUS).toBeUndefined()
+        expect(material.defines.USE_TERRAIN_GLINT).toBe('1')
+        expect(material.defines.USE_TERRAIN_MACRO_DETAIL).toBe('1')
+      }
       resourceStorage.deleteTexture(TALUS_DETAIL_PATHS.diffuse)
       material.updateMaterial()
       expect(material.defines.USE_SHARED_TALUS_DIFFUSE).toBe(shared ? '1' : undefined)
@@ -59,6 +133,8 @@ describe('bedrock talus material controls', () => {
       material.resetMaterial()
       expect(material.defines.USE_SHARED_DETAIL_NORMAL).toBeUndefined()
       expect(material.defines.USE_TERRAIN_CLOUD_JITTER).toBeUndefined()
+      expect(material.defines.USE_TERRAIN_IMPACTS).toBeUndefined()
+      expect(material.defines.USE_TERRAIN_ICE).toBeUndefined()
     } finally {
       material.dispose()
     }
@@ -106,10 +182,11 @@ describe('bedrock talus material controls', () => {
     }
   })
 
-  it('leaves the ice material disabled', () => {
+  it('keeps the relief of Europa without replacing its second normal with rocky gravel', () => {
     const material = new TerrainMaterial(Actor.find(21)!)
     try {
-      expect(material.uniforms.uBedrockShape?.value.x).toBe(0)
+      expect(material.uniforms.uBedrockShape?.value.x).toBeGreaterThan(0)
+      expect(talusDetailFor(Actor.find(21)!)).toBeNull()
     } finally {
       material.dispose()
     }

@@ -177,6 +177,10 @@ export class SceneCloudBackend {
     }
   }
 
+  public get hasPendingLinks(): boolean {
+    return this.warmup.hasPendingLinks
+  }
+
   /** Compile the exact first-draw variants while the live scene keeps its far endpoint. */
   public prepare(renderer: WebGLRenderer, inputBuffer: WebGLRenderTarget): boolean {
     if (this.disposed) throw new Error('Scene cloud backend is disposed')

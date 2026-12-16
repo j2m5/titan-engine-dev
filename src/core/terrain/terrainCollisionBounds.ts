@@ -1,7 +1,8 @@
-import { Vector3 } from 'three'
+import { Vector2, Vector3 } from 'three'
 import type { HeightMapData } from './heightMapFormat'
 import type { MidbandParams } from './midbandParams'
 import type { BedrockField } from './bedrockField'
+import { BEDROCK_MODEL_LEVEL, cubeFaceCoordinates, cubeFaceDirection, TERRAIN_PATCH_SEGMENTS } from './cubeSphere'
 import type { BedrockSlope } from './bedrockSlope'
 import { ENVELOPE_GRID_HEIGHT, ENVELOPE_GRID_WIDTH, type MidbandEnvelopeGrid } from './midbandEnvelopeGrid'
 import {
@@ -25,6 +26,7 @@ import { simplexNoise3Bounds } from './simplexNoise3Bounds'
 
 interface CollisionBoundsSource {
   map: HeightMapData
+  maxDetailLevel: number
   radiusMeters: number
   maxSagMeters: number
   marginMeters: number
@@ -54,6 +56,20 @@ const smooth = (value: number, width: number): number => {
   return t * t * (3 - 2 * t)
 }
 
+/** Triangles meet on the diagonal from corner 0 to corner 3. */
+function cellHeight(h: Float64Array, x: number, y: number): number {
+  return x >= y ? (1 - x) * h[0] + (x - y) * h[1] + y * h[3] : (1 - y) * h[0] + (y - x) * h[2] + x * h[3]
+}
+
+function cellUpper(h: Float64Array, x0: number, y0: number, x1: number, y1: number): number {
+  // Linear on each side, so extrema are at corners or at either end of
+  // the diagonal segment clipped by this rectangle.
+  const corners = Math.max(cellHeight(h, x0, y0), cellHeight(h, x1, y0), cellHeight(h, x0, y1), cellHeight(h, x1, y1))
+  const lo = Math.max(x0, y0),
+    hi = Math.min(x1, y1)
+  return lo > hi ? corners : Math.max(corners, cellHeight(h, lo, lo), cellHeight(h, hi, hi))
+}
+
 /** Верхняя граница существующего пола, без предположения о непрерывности шума или sag. */
 export class TerrainCollisionBounds {
   private readonly center = new Vector3()
@@ -62,8 +78,15 @@ export class TerrainCollisionBounds {
   private readonly mapRows: BilinearRowRanges
   private readonly sagRows: BilinearRowRanges
   private readonly envelopeRows = new Map<keyof MidbandEnvelope, BilinearRowRanges>()
+  private readonly cellUv = new Vector2()
+  private readonly vertex = new Vector3()
+  private readonly cells: { key: number; corners: Float64Array }[]
 
   public constructor(private readonly source: CollisionBoundsSource) {
+    this.cells = Array.from({ length: 4 * (source.maxDetailLevel - BEDROCK_MODEL_LEVEL + 1) }, () => ({
+      key: -1,
+      corners: new Float64Array(4)
+    }))
     this.mapRows = new BilinearRowRanges(source.sampleMap, source.map.width, source.map.height)
     this.sagRows = new BilinearRowRanges(source.sampleSag, source.map.width, source.map.height)
   }
@@ -82,7 +105,12 @@ export class TerrainCollisionBounds {
     // Aux records the maximum after Float32 pointSag aggregation, which may round down.
     const maxSag = roundedFloat32UpperBound(source.maxSagMeters)
     const globalUpper =
-      map.maxMeters + positiveBand + 3 * (source.bedrock?.maxAmplitudeMeters ?? 0) + maxSag + source.marginMeters
+      map.maxMeters +
+      positiveBand +
+      3 * (source.bedrock?.maxAmplitudeMeters ?? 0) +
+      (source.bedrock?.landforms?.maxAmplitudeMeters ?? 0) +
+      maxSag +
+      source.marginMeters
     if (center.lengthSq() < 1e-20) return globalUpper
     center.normalize()
     const chord = Math.max(center.distanceTo(a), center.distanceTo(b)) + 1e-12
@@ -122,25 +150,92 @@ export class TerrainCollisionBounds {
     if (midband !== null && midband.octaveCount > 0 && source.envelope !== null) {
       band = this.midbandUpper(mapRange, center, chord, minCos, maxCos)
     }
-    const bedrock =
-      source.bedrock === null
-        ? 0
-        : source.bedrock.range(
-            mapRange,
-            source.bedrockSlope!.range(uv, minCos, maxCos),
-            center,
-            chord,
-            minCos,
-            maxCos,
-            range(0, 0)
-          ).max
+    let bedrock = 0
+    if (source.bedrock) {
+      const slope = source.bedrockSlope!.range(uv, minCos, maxCos)
+      bedrock = source.bedrock.range(mapRange, slope, center, chord, minCos, maxCos, range(0, 0)).max
+      const forms = source.bedrock.landforms
+      if (forms) {
+        const smallestStep = forms.step / 2 ** (source.maxDetailLevel - BEDROCK_MODEL_LEVEL)
+        const extent = (Math.sqrt(3) * angle * source.radiusMeters) / smallestStep
+        bedrock +=
+          extent >= 0.5
+            ? forms.maxAmplitudeMeters
+            : Math.max(
+                forms.upperMeters(center, chord, mapRange, slope),
+                Math.min(forms.maxAmplitudeMeters, this.landformMeshMeters(center, extent))
+              )
+      }
+    }
     const bedrockSag = source.bedrock === null ? 0 : this.bedrockSagUpper(center, chord)
     const upper = mapRange.max + band + bedrock + sagRange.max + bedrockSag + source.marginMeters
     return upper + 1e-8 + 1e-10 * (Math.abs(mapRange.max) + Math.abs(band) + sagRange.max)
   }
 
   public bedrockSagMeters(dir: Vector3): number {
-    return this.source.bedrock === null ? 0 : this.bedrockSagUpper(dir, 1e-12)
+    if (!this.source.bedrock) return 0
+    const sag = this.bedrockSagUpper(dir, 1e-12)
+    if (!this.source.bedrock.landforms) return sag
+    return sag + Math.max(0, this.landformMeshMeters(dir) - this.landformMeters(dir))
+  }
+
+  private landformMeters(dir: Vector3): number {
+    const u = Math.atan2(dir.z, -dir.x) / (2 * Math.PI)
+    const v = Math.acos(Math.min(1, Math.max(-1, dir.y))) / Math.PI
+    const slope = this.source.bedrockSlope!.sample(u, v, Math.hypot(dir.x, dir.z))
+    return this.source.bedrock!.landforms!.heightMeters(dir, this.source.sampleMap(u, v), slope)
+  }
+
+  /** The inverse equiangular projection stretches arc length by at most
+   * sqrt(3) per coordinate. A cap of radius < 0.5 cells at the finest
+   * level touches at most 2 x 2 cells on each possible near mesh. */
+  private landformMeshMeters(dir: Vector3, finestExtent = 0): number {
+    const face = cubeFaceCoordinates(dir, this.cellUv)
+    let highest = -Infinity
+    for (let level = BEDROCK_MODEL_LEVEL; level <= this.source.maxDetailLevel; level++) {
+      const n = TERRAIN_PATCH_SEGMENTS * 2 ** level
+      const x = ((1 + this.cellUv.x) * n) / 2,
+        y = ((1 + this.cellUv.y) * n) / 2
+      const extent = finestExtent / 2 ** (this.source.maxDetailLevel - level)
+      if (extent === 0 || x < extent || y < extent || x + extent > n || y + extent > n) {
+        const i = Math.max(0, Math.min(n - 1, Math.floor(x))),
+          j = Math.max(0, Math.min(n - 1, Math.floor(y)))
+        const value = cellHeight(this.corners(face, level, n, i, j), x - i, y - j)
+        // The cap may cross a cube edge. The mesh agrees on the edge
+        // and changes by at most 2A per coordinate per cell on either face.
+        highest = Math.max(highest, value + 4 * extent * this.source.bedrock!.landforms!.maxAmplitudeMeters)
+        continue
+      }
+      for (let j = Math.floor(y - extent); j <= Math.min(n - 1, Math.floor(y + extent)); ++j) {
+        for (let i = Math.floor(x - extent); i <= Math.min(n - 1, Math.floor(x + extent)); ++i) {
+          const h = this.corners(face, level, n, i, j)
+          const upper = cellUpper(
+            h,
+            Math.max(0, x - extent - i),
+            Math.max(0, y - extent - j),
+            Math.min(1, x + extent - i),
+            Math.min(1, y + extent - j)
+          )
+          highest = Math.max(highest, upper)
+        }
+      }
+    }
+    return highest
+  }
+
+  private corners(face: number, level: number, n: number, i: number, j: number): Float64Array {
+    const key = (face * n + j) * n + i
+    // Adjacent cells have distinct slots, even for a query at a four-way corner.
+    const cell = this.cells[4 * (level - BEDROCK_MODEL_LEVEL) + 2 * (j & 1) + (i & 1)]
+    if (key !== cell.key) {
+      for (let k = 0; k < 4; k++) {
+        const s = (2 * (i + (k & 1))) / n - 1,
+          t = (2 * (j + (k >> 1))) / n - 1
+        cell.corners[k] = this.landformMeters(cubeFaceDirection(face, s, t, this.vertex))
+      }
+      cell.key = key
+    }
+    return cell.corners
   }
 
   private bedrockSagUpper(center: Vector3, queryChord: number): number {

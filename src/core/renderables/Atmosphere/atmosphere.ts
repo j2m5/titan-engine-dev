@@ -405,8 +405,8 @@ export const atmosphereShader = /* glsl */ `
    * Венера при поле -5967 м — tau ~ 82.7, ближайшее к обрыву тело): голое
    * деление даёт 0/0 = NaN, а min(NaN, 1.0) по спецификации GLSL ES
    * недетерминирован между вендорами. Пол 1e-30 выше любого денормала после
-   * дальнейшей арифметики; при T ниже пола свет физически не проходит —
-   * занижение отношения там неотличимо от честного нуля.
+   * дальнейшей арифметики. Для конечного отрезка до рельефа выбираем
+   * направление с меньшим поглощением за ним в GetTransmittance.
    */
   DimensionlessSpectrum SafeTransmittanceRatio(
       IN(DimensionlessSpectrum) numerator, IN(DimensionlessSpectrum) denominator) {
@@ -426,7 +426,10 @@ export const atmosphereShader = /* glsl */ `
     assert(d >= 0.0 * m);
     Length r_d = ClampRadius(atmosphere, sqrt(d * d + 2.0 * r * mu * d + r * r));
     Number mu_d = ClampCosine((r * mu + d) / r_d);
-    if (ray_r_mu_intersects_ground) {
+    // У луча чуть выше горизонта прямое продолжение проходит вдоль
+    // плотного слоя. Для сегмента с понижением высоты продолжаем его
+    // в обратную сторону, иначе артефакт попадает и в LUT рассеяния.
+    if (ray_r_mu_intersects_ground || r * mu + 0.5 * d < 0.0) {
       return SafeTransmittanceRatio(
           GetTransmittanceToTopAtmosphereBoundary(
               atmosphere, transmittance_texture, r_d, -mu_d),
@@ -1059,6 +1062,33 @@ export const atmosphereShader = /* glsl */ `
     return scattering;
   }
   
+  // На коротком луче вдоль склона два пропускания до космоса почти
+  // одинаковы и на плотной планете оба могут уйти к нулю. Здесь считаем
+  // оптическую толщину самого отрезка квадратурой Гаусса с двумя точками.
+  // Радиусы и расстояния у параметрических атмосфер заданы в километрах.
+  DimensionlessSpectrum GetSegmentTransmittance(
+      IN(AtmosphereParameters) atmosphere,
+      IN(TransmittanceTexture) transmittance_texture,
+      Length r, Number mu, Length d, bool intersects_ground) {
+    Length rmu = r * mu;
+    Number angle = max(abs(mu), abs((rmu + d) / r));
+    Number local = (1.0 - smoothstep(18.0, 40.0, d)) * (1.0 - smoothstep(0.08, 0.16, angle));
+    DimensionlessSpectrum near_T = vec3(1.0);
+    if (local > 0.0) {
+      vec3 extinction = vec3(0.0);
+      for (int i = 0; i < 2; ++i) {
+        Length t = d * (i == 0 ? 0.2113248654 : 0.7886751346);
+        Length h = max(0.0, sqrt(r * r + t * (2.0 * rmu + t)) - atmosphere.bottom_radius);
+        extinction += atmosphere.rayleigh_scattering * GetProfileDensity(atmosphere.rayleigh_density, h)
+                    + atmosphere.mie_extinction * GetProfileDensity(atmosphere.mie_density, h)
+                    + atmosphere.absorption_extinction * GetProfileDensity(atmosphere.absorption_density, h);
+      }
+      near_T = exp(-0.5 * d * extinction);
+      if (local >= 1.0) return near_T;
+    }
+    return mix(GetTransmittance(atmosphere, transmittance_texture, r, mu, d, intersects_ground), near_T, local);
+  }
+
   /**
    * Computes sky radiance along a ray from the camera to a point,
    * accounting for scattering and transmittance
@@ -1116,6 +1146,47 @@ export const atmosphereShader = /* glsl */ `
         MiePhaseFunction(atmosphere.mie_phase_function_g, nu);
   }
   
+  RadianceSpectrum GetSegmentRadiance(
+      IN(AtmosphereParameters) atmosphere,
+      IN(ReducedScatteringTexture) scattering_texture,
+      IN(ReducedScatteringTexture) single_mie_scattering_texture,
+      Length r, Number mu, Number mu_s, Number nu, Length d,
+      bool ray_r_mu_intersects_ground, DimensionlessSpectrum shadow_transmittance) {
+    IrradianceSpectrum single_mie_scattering;
+    IrradianceSpectrum scattering = GetCombinedScattering(
+        atmosphere, scattering_texture, single_mie_scattering_texture,
+        r, mu, mu_s, nu, ray_r_mu_intersects_ground,
+        single_mie_scattering);
+    Length r_p = ClampRadius(atmosphere, sqrt(d * d + 2.0 * r * mu * d + r * r));
+    Number mu_p = (r * mu + d) / r_p;
+    Number mu_s_p = (r * mu_s + d * nu) / r_p;
+    IrradianceSpectrum single_mie_scattering_p;
+    IrradianceSpectrum scattering_p = GetCombinedScattering(
+        atmosphere, scattering_texture, single_mie_scattering_texture,
+        r_p, mu_p, mu_s_p, nu, ray_r_mu_intersects_ground,
+        single_mie_scattering_p);
+    IrradianceSpectrum single_mie_scattering_full = single_mie_scattering;
+    // Интерполяция близких LUT-сэмплов может дать отрицательную разность
+    // на коротком луче у заката. Ограничиваем физически неотрицательный вклад
+    // сегмента до экстраполяции Ми, которая иначе усиливает погрешность.
+    scattering = max(scattering - shadow_transmittance * scattering_p, vec3(0.0));
+    single_mie_scattering = max(
+        single_mie_scattering - shadow_transmittance * single_mie_scattering_p, vec3(0.0));
+  #ifdef COMBINED_SCATTERING_TEXTURES
+    // При почти нулевой красной разности восстановление остальных каналов
+    // может завысить вклад. Часть луча не может рассеять больше всего луча.
+    single_mie_scattering = min(GetExtrapolatedSingleMieScattering(
+        atmosphere, vec4(scattering, single_mie_scattering.r)), single_mie_scattering_full);
+  #endif
+    // Освещённость вдоль луча уже учтена в LUT через GetTransmittanceToSun.
+    // Отсечка Ми по mu_s начала луча (hack оригинала для земного горизонта)
+    // гасила и его освещённую часть: с орбиты начало лежит на top_radius,
+    // и mu_s = 0 рисовал отдельную резкую границу внутри серпа планеты.
+    // Как и GetSkyRadiance, сохраняем рассеяние, рассчитанное для всего пути.
+    return scattering * RayleighPhaseFunction(nu) + single_mie_scattering *
+        MiePhaseFunction(atmosphere.mie_phase_function_g, nu);
+  }
+
   /**
    * Computes sky radiance along a ray from the camera to a point,
    * accounting for scattering and transmittance
@@ -1142,47 +1213,33 @@ export const atmosphereShader = /* glsl */ `
     Number nu = dot(view_ray, sun_direction);
     Length d = length(point - camera);
     bool ray_r_mu_intersects_ground = RayIntersectsGround(atmosphere, r, mu);
-    transmittance = GetTransmittance(atmosphere, transmittance_texture,
+    transmittance = GetSegmentTransmittance(atmosphere, transmittance_texture,
         r, mu, d, ray_r_mu_intersects_ground);
-    IrradianceSpectrum single_mie_scattering;
-    IrradianceSpectrum scattering = GetCombinedScattering(
-        atmosphere, scattering_texture, single_mie_scattering_texture,
-        r, mu, mu_s, nu, ray_r_mu_intersects_ground,
-        single_mie_scattering);
     d = max(d - shadow_length, 0.0 * m);
-    Length r_p = ClampRadius(atmosphere, sqrt(d * d + 2.0 * r * mu * d + r * r));
-    Number mu_p = (r * mu + d) / r_p;
-    Number mu_s_p = (r * mu_s + d * nu) / r_p;
-    IrradianceSpectrum single_mie_scattering_p;
-    IrradianceSpectrum scattering_p = GetCombinedScattering(
-        atmosphere, scattering_texture, single_mie_scattering_texture,
-        r_p, mu_p, mu_s_p, nu, ray_r_mu_intersects_ground,
-        single_mie_scattering_p);
     DimensionlessSpectrum shadow_transmittance = transmittance;
     if (shadow_length > 0.0 * m) {
-      shadow_transmittance = GetTransmittance(atmosphere, transmittance_texture,
+      shadow_transmittance = GetSegmentTransmittance(atmosphere, transmittance_texture,
           r, mu, d, ray_r_mu_intersects_ground);
     }
-    IrradianceSpectrum single_mie_scattering_full = single_mie_scattering;
-    // Интерполяция близких LUT-сэмплов может дать отрицательную разность
-    // на коротком луче у заката. Ограничиваем физически неотрицательный вклад
-    // сегмента до экстраполяции Ми, которая иначе усиливает погрешность.
-    scattering = max(scattering - shadow_transmittance * scattering_p, vec3(0.0));
-    single_mie_scattering = max(
-        single_mie_scattering - shadow_transmittance * single_mie_scattering_p, vec3(0.0));
-  #ifdef COMBINED_SCATTERING_TEXTURES
-    // При почти нулевой красной разности восстановление остальных каналов
-    // может завысить вклад. Часть луча не может рассеять больше всего луча.
-    single_mie_scattering = min(GetExtrapolatedSingleMieScattering(
-        atmosphere, vec4(scattering, single_mie_scattering.r)), single_mie_scattering_full);
-  #endif
-    // Освещённость вдоль луча уже учтена в LUT через GetTransmittanceToSun.
-    // Отсечка Ми по mu_s начала луча (hack оригинала для земного горизонта)
-    // гасила и его освещённую часть: с орбиты начало лежит на top_radius,
-    // и mu_s = 0 рисовал отдельную резкую границу внутри серпа планеты.
-    // Как и GetSkyRadiance, сохраняем рассеяние, рассчитанное для всего пути.
-    return scattering * RayleighPhaseFunction(nu) + single_mie_scattering *
-        MiePhaseFunction(atmosphere.mie_phase_function_g, nu);
+    // На касательной к математическому дну встречаются две независимые
+    // половины LUT. При вычитании по короткому отрезку до склона их
+    // погрешность образует полосу поперёк гор. Интерполируем по углу
+    // только перед касательной, сохраняя физическое T исходного отрезка.
+    Length tangent = sqrt(max(0.0, (r - atmosphere.bottom_radius) * (r + atmosphere.bottom_radius)));
+    Number horizon = -tangent / r;
+    Number width = min(0.012, -0.2 * horizon)
+                 * (1.0 - smoothstep(0.18, 0.44, d / max(tangent, 1e-4)))
+                 * (1.0 - smoothstep(35.0, 80.0, d));
+    if (abs(mu - horizon) < width) {
+      // При d <= 0.44*tangent даже более крутой луч заканчивается над дном.
+      vec3 lower = GetSegmentRadiance(atmosphere, scattering_texture, single_mie_scattering_texture,
+          r, horizon - width, mu_s, nu, d, true, shadow_transmittance);
+      vec3 upper = GetSegmentRadiance(atmosphere, scattering_texture, single_mie_scattering_texture,
+          r, horizon + width, mu_s, nu, d, false, shadow_transmittance);
+      return mix(lower, upper, 0.5 + 0.5 * (mu - horizon) / width);
+    }
+    return GetSegmentRadiance(atmosphere, scattering_texture, single_mie_scattering_texture,
+        r, mu, mu_s, nu, d, ray_r_mu_intersects_ground, shadow_transmittance);
   }
   
   /**

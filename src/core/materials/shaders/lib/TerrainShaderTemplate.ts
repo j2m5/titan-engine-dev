@@ -1,7 +1,11 @@
 import { ShaderProps } from '@/core/materials/shaders/AbstractShader'
+import { TERRAIN_PATCH_SEGMENTS } from '@/core/terrain/cubeSphere'
 import { ShaderChunk, Uniform, UniformsUtils, Vector2, Vector3 } from 'three'
 import { AppUniformsChunk } from './chunks'
 import { boulderShadowFunctions, boulderShadowUniforms } from './chunks/BoulderShadow'
+import { terrainIceFunctions } from './chunks/TerrainIce'
+import { terrainLandformFunctions, terrainLandformShared } from './chunks/TerrainLandforms'
+import { terrainOrbitalImpactFunctions } from './chunks/TerrainOrbitalImpacts'
 import {
   planetSurfaceComposite,
   planetSurfaceDefaultUniforms,
@@ -70,6 +74,9 @@ export const TerrainShaderTemplate: ShaderProps = {
     // материала (нули), иначе three читает общий generic-слот GL
     attribute vec3 morphDelta;
     attribute float patchMorph;
+    #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
+      varying float vPatchSkirt;
+    #endif
 
     #ifdef USE_TERRAIN_DETAIL
       // Домен детальных текстур: тело-локальная позиция минус k·W
@@ -108,6 +115,11 @@ export const TerrainShaderTemplate: ShaderProps = {
       // геоморф: 0 — своя форма, 1 — форма родителя (TerrainPatchGroup)
       float morphT = smoothstep(0.0, 1.0, patchMorph);
       vec3 morphedPosition = position + morphDelta * morphT;
+      #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
+        // buildPatchIndex располагает юбку после сетки. У обоих треугольников
+        // стенки хотя бы одна вершина ниже кромки, у поверхности таких нет.
+        vPatchSkirt = gl_VertexID >= ${(TERRAIN_PATCH_SEGMENTS + 1) ** 2} ? 1.0 : 0.0;
+      #endif
 
       ${planetSurfaceVertexLight}
 
@@ -138,10 +150,16 @@ export const TerrainShaderTemplate: ShaderProps = {
   `,
   fragmentShader: `
     ${planetSurfaceFragmentPars}
+    #if defined(USE_LOGARITHMIC_DEPTH_BUFFER) && !defined(USE_TERRAIN_BOULDER)
+      varying float vPatchSkirt;
+    #endif
 
     #ifdef USE_TERRAIN_BOULDER
       varying vec3 vBoulderNormal;
-      varying vec3 vBoulderState;
+      varying vec4 vBoulderState;
+      #if defined(USE_ROCK_DETAIL) && !defined(USE_TERRAIN_MACRO_DETAIL)
+        ${terrainLandformShared}
+      #endif
     #endif
 
     // slope-карта (R/G — уклон, B — полость), множитель декода (чанк SlopeNormal), сила полости
@@ -210,6 +228,15 @@ export const TerrainShaderTemplate: ShaderProps = {
       #include <noiseFunctions>
       #include <terrainMacroDetailUniforms>
       #include <terrainMacroDetailFunctions>
+      #ifdef USE_TERRAIN_ICE
+        ${terrainLandformShared}
+        ${terrainIceFunctions}
+      #else
+        ${terrainLandformFunctions}
+      #endif
+      #ifdef USE_TERRAIN_IMPACTS
+        ${terrainOrbitalImpactFunctions}
+      #endif
     #endif
 
     ${planetSurfaceRingShadowPars}
@@ -240,9 +267,18 @@ export const TerrainShaderTemplate: ShaderProps = {
 
     void main() {
       ${planetSurfaceFragmentPrologue}
+      #if defined(USE_LOGARITHMIC_DEPTH_BUFFER) && !defined(USE_TERRAIN_BOULDER)
+        // Вблизи поверхности глубина стенки и грунта округляется в один
+        // разряд. Сдвиг юбки чуть больше шага D24 оставляет грунт сверху
+        // при любом порядке отрисовки, а в зазоре по-прежнему видна стенка.
+        if (vPatchSkirt > 0.0 && vIsPerspective > 0.0) gl_FragDepth += 1.25 / 16777215.0;
+      #endif
       float wetEdge = 0.0;
       float glintEdge = 0.0;
       float terrainRoughness = 1.0; // шероховатость слоя детали; дальше слоя — матово
+      #ifdef USE_TERRAIN_ICE
+        float icePolish = 0.0;
+      #endif
 
       // UV из направления, попиксельно: вершинная развёртка равнопромежуточной
       // текстуры на кубосфере вырождается у полюсов. Чанк общий с водой —
@@ -257,8 +293,25 @@ export const TerrainShaderTemplate: ShaderProps = {
       #ifdef USE_TERRAIN_BOULDER
         // Opaque coverage avoids transparent sorting and keeps depth correct during the fade.
         float coverageThreshold = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
-        if (vBoulderState.x <= coverageThreshold) discard;
+        if (vBoulderState.w < 0.0 || vBoulderState.x <= coverageThreshold) discard;
         nLocal = normalize(vBoulderNormal);
+        #ifdef USE_ROCK_DETAIL
+          #ifdef USE_TERRAIN_ICE
+            float cap = smoothstep(0.0, 0.86, dot(nLocal, dirLocal)) * vBoulderState.z;
+            float luminance = dot(diffuseSample, vec3(0.2126, 0.7152, 0.0722));
+            vec3 fresh = mix(vec3(0.58, 1.04, 1.62), vec3(1.25, 1.38, 1.48), cap);
+            diffuseSample = mix(diffuseSample, vec3(luminance), 0.65) * fresh;
+          #else
+            if (uLandformAxis.w == 1.0) diffuseSample *= mix(vec3(1.0), vec3(0.70, 0.65, 0.63), uImpactMinerals.y);
+            if (uLandformAxis.w == 2.0) diffuseSample = sandRockColor(diffuseSample, 0.08);
+            if (uLandformAxis.w == 3.0) diffuseSample *= vec3(0.67, 0.63, 0.72);
+          #endif
+          // Отражённого света и светлой пыли меньше у основания камня.
+          // Уступы с открытой нижней гранью передают единицу в .w.
+          float buried = 1.0 - smoothstep(0.0, 0.32, vBoulderState.w);
+          occlusion *= 1.0 - 0.38 * buried;
+          albedoMul *= 1.0 - 0.23 * buried;
+        #endif
         albedoMul *= vBoulderState.y;
         occlusion *= mix(0.72, 1.0, vBoulderState.z);
       #endif
@@ -292,6 +345,7 @@ export const TerrainShaderTemplate: ShaderProps = {
       vec3 sunLocal = -normalize(vLocalLightDirection);
       // Доля прямого света за тенью уступов террас (средняя полоса); 1 — свет
       float terraceShadow = 1.0;
+      float outcropSlope = 0.0;
 
       #ifdef USE_TERRAIN_MACRO_DETAIL
         // Данные рельефа читает хост: чанк не сэмплит slope-карту. Канал B —
@@ -301,11 +355,26 @@ export const TerrainShaderTemplate: ShaderProps = {
         // открывался бы на холмистых равнинах (террасы как горизонтали)
         vec2 macroMapSlope = (macroSlopeSample.xy * 255.0 - 128.0) * (uSlopeRange / 127.0);
         vec2 macroSlope = macroMapSlope * (1.0 + vMidTilt.z) + vMidTilt.xy;
+        #ifdef USE_ROCK_DETAIL
+          macroSlope = mix(macroMapSlope, macroSlope, terrainTiltWeight(dirLocal));
+        #endif
         float macroCavity = 0.0;
         #ifdef USE_CAVITY
           macroCavity = (macroSlopeSample.z * 255.0 - 128.0) / 127.0;
         #endif
         applyTerrainMacroDetail(nLocal, albedoMul, occlusion, terraceShadow, dirLocal, eastLocal, sunLocal, macroSlope, length(macroMapSlope), macroCavity, uv, length(vViewPosition));
+        #ifdef USE_TERRAIN_IMPACTS
+          applyOrbitalImpacts(nLocal, diffuseSample, dirLocal, length(macroMapSlope), length(vViewPosition));
+        #endif
+        #ifdef USE_TERRAIN_ICE
+          applyIceRelief(nLocal, diffuseSample, occlusion, outcropSlope, icePolish, dirLocal,
+                         length(macroSlope), length(macroMapSlope), length(vViewPosition));
+        #else
+          vec3 acrossSlope = (macroMapSlope.x * cross(dirLocal, eastLocal) - macroMapSlope.y * eastLocal)
+                           / max(length(eastLocal), 1e-4);
+          applyTerrainLandforms(nLocal, diffuseSample, occlusion, outcropSlope, dirLocal,
+                                length(macroSlope), length(vViewPosition), acrossSlope);
+        #endif
       #endif
 
       #ifdef USE_WATER_EDGE
@@ -324,7 +393,42 @@ export const TerrainShaderTemplate: ShaderProps = {
         #else
         float talusCoverage = terrainBedrockTalus(dirLocal, vHeightMeters, terrainSlopeTan, length(vViewPosition));
         #endif
+        // Выходы породы открывают камень только у текстур. Иней и осыпь привязаны к уклону карты.
+        float mapSlopeTan = terrainSlopeTan;
+        terrainSlopeTan = max(terrainSlopeTan, outcropSlope);
+        #if defined(USE_ROCK_DETAIL) && !defined(USE_TERRAIN_BOULDER)
+          vec3 reliefNormal = nLocal;
+          vec3 reliefColor = albedoMul;
+        #endif
         applyTerrainDetail(nLocal, albedoMul, occlusion, vDetailPos, vDetailPos2, length(vViewPosition), terrainSlopeTan, talusCoverage, terrainRoughness);
+        #if defined(USE_TERRAIN_ICE) && defined(USE_TERRAIN_BOULDER) && defined(USE_ROCK_DETAIL)
+          terrainRoughness = mix(0.27, 0.74, cap);
+        #endif
+        #if defined(USE_ROCK_DETAIL) && !defined(USE_TERRAIN_BOULDER)
+          // Карты зёрен и крупной породы дополняют склон. На косом свету
+          // полный наклон обеих шкал давал чёрную рябь в законе реголита.
+          float exposure = smoothstep(0.26, 0.65, terrainSlopeTan);
+          #ifdef USE_TERRAIN_ICE
+            float detailWeight = mix(0.27, 0.49, exposure);
+            terrainRoughness = mix(terrainRoughness, 0.23, icePolish);
+          #elif defined(USE_REGOLITH)
+            float detailWeight = mix(0.33, 0.31, exposure);
+          #else
+            float detailWeight = mix(0.82, 0.74, exposure);
+            #ifdef USE_TERRAIN_MACRO_DETAIL
+              // Пылевой покров сглаживает зерно. Обнажённые породы сохраняют
+              // собственную шероховатость и трещины из детальных карт.
+              if (uLandformAxis.w == 2.0) detailWeight = mix(0.34, 0.72, exposure);
+            #endif
+          #endif
+          nLocal = normalize(mix(reliefNormal, nLocal, detailWeight));
+          #ifdef USE_TERRAIN_ICE
+            albedoMul = mix(reliefColor, albedoMul, 0.41 + 0.13 * exposure);
+          #else
+            albedoMul = mix(reliefColor, albedoMul, 0.82 - 0.12 * exposure);
+          #endif
+        #endif
+        terrainSlopeTan = mapSlopeTan;
       #endif
 
       occlusion = clamp(occlusion, 0.0, 2.0); // гребни cavity × AO детали уходят выше 2 — единый потолок перед светом
@@ -334,6 +438,9 @@ export const TerrainShaderTemplate: ShaderProps = {
 
       ${planetSurfaceLightBegin}
 
+      #if defined(USE_REGOLITH) && defined(USE_ROCK_DETAIL) && (defined(USE_TERRAIN_MACRO_DETAIL) || defined(USE_TERRAIN_BOULDER))
+        NdotLraw = filterRegolithIncidence(NdotLraw, sunElevation, length(vViewPosition) * uLandformMeters);
+      #endif
 
       ${planetSurfaceDirectGain}
       // тень уступов террас — как тень рельефа, только прямой свет
@@ -356,6 +463,19 @@ export const TerrainShaderTemplate: ShaderProps = {
         terrainShadow *= boulderVisibility;
       #endif
       ${planetSurfaceDirectLight}
+
+      #if defined(USE_ROCK_DETAIL) && (defined(USE_TERRAIN_MACRO_DETAIL) || defined(USE_TERRAIN_BOULDER))
+        // Участок в тени уступа всё ещё освещён небом и соседними стенами.
+        // Сохраняем часть уже рассчитанного рассеянного света, когда только
+        // прямой свет перекрыт, даже у нормали, направленной точно на солнце.
+        #ifdef USE_TERRAIN_BOULDER
+          // У выступов затенение у основания уже учтено в рассеянном свете.
+          float bounce = 1.0;
+        #else
+          float bounce = 0.56 * (1.0 - smoothstep(14000.0, 55000.0, length(vViewPosition) * uLandformMeters));
+        #endif
+        lit += ambient * (bounce * min(directWeight, 1.0) * (1.0 - terrainShadow));
+      #endif
 
       #ifdef USE_TERRAIN_FROST
         // Иней — цвет, не затенение: линия опускается к полюсу и на склонах, обращённых к полюсу

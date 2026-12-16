@@ -9,17 +9,24 @@ export function buildMainCloudAerialKernel(source = atmosphereShader): string {
   const cut = source.indexOf(marker)
   const core = (cut < 0 ? source : source.slice(0, cut)).replace(/\/\*[^]*?\*\/|\/\/[^\n]*/g, '')
   const names = [
+    'GetLayerDensity',
+    'GetProfileDensity',
     'SafeTransmittanceRatio',
     'GetTransmittance',
+    'GetSegmentTransmittance',
     'GetExtrapolatedSingleMieScattering',
     'GetCombinedScattering',
+    'GetSegmentRadiance',
     'GetSkyRadianceToPoint'
   ]
   return names
     .map((name) => {
       const matches = [
         ...core.matchAll(
-          new RegExp(`\\b(?:vec3|DimensionlessSpectrum|IrradianceSpectrum|RadianceSpectrum)\\s+${name}\\s*\\(`, 'g')
+          new RegExp(
+            `\\b(?:Number|vec3|DimensionlessSpectrum|IrradianceSpectrum|RadianceSpectrum)\\s+${name}\\s*\\(`,
+            'g'
+          )
         )
       ]
       if (matches.length !== 1)

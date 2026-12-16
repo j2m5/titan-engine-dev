@@ -2,8 +2,14 @@ import { Matrix4, Vector3 } from 'three'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 
 export const BOULDER_SHADOW_SIZE = 2048
+export const BOULDER_SHADOW_INSET = 1024
+// The outer grid snaps by one metre. A whole number of inset texels must
+// move with each step, otherwise shadows crawl when the camera travels.
+export const BOULDER_SHADOW_ZOOM = (6 * BOULDER_SHADOW_SIZE) / BOULDER_SHADOW_INSET
 export const BOULDER_SHADOW_WIDTH_METERS = 2048
-export const BOULDER_SHADOW_DEPTH_METERS = 8192
+// All casters are within 1.6 km. A ±2.048 km range gives < 3.2 cm
+// rounding in D16, inside the 4 cm bias. Lengths scale with the body.
+export const BOULDER_SHADOW_DEPTH_METERS = 4096
 export const BOULDER_SHADOW_FADE_METERS = [700, 1000] as const
 const UNIT = toThreeJSUnits(0.001)
 const finite = (v: Vector3): boolean => Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z)

@@ -9,6 +9,7 @@ import type {
 } from 'three'
 import { AtmosphereConfig } from '@/core/renderables/Atmosphere/AtmosphereConfig'
 import { NebulaRenderingData } from '@/core/renderables/Nebula/NebulaRenderingData'
+import type { Landform } from '@/core/terrain/landformProfiles'
 import type { ProceduralSurfaceParams } from '@/core/terrain/proceduralSurfaceParams'
 import type { CloudConfig } from '@/core/clouds/CloudConfig'
 import type { BeltStructure } from '@/core/renderables/DetailedRingStreamingSystem/beltDensityProfile'
@@ -418,6 +419,8 @@ export interface IPlanetRenderingObject {
 
   /** Класс облика (terrainClass.ts): переопределяет вывод из данных; 'none' — без пресета. */
   terrainClass?: string
+  /** Характер мелкого рельефа под разрешением исходной карты. */
+  landform?: Landform
   /** Сила блеска льда по шероховатости слоя детали, [0, 1]; дефолт 0. */
   iceGlintStrength?: number
   /** Сила ближнего слоя тени рельефа (плитка у камеры), [0, 1]; дефолт 1. */

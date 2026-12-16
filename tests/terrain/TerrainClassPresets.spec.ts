@@ -36,8 +36,8 @@ describe('пресеты классов', () => {
       macroTerraceStrength: 0.2,
       iceGlintStrength: 0.35
     }
-    expect(TERRAIN_CLASS_PRESETS['ice-airless']).toEqual(ice)
-    expect(TERRAIN_CLASS_PRESETS['ice-atmosphere']).toEqual(ice)
+    expect(TERRAIN_CLASS_PRESETS['ice-airless']).toMatchObject({ ...ice, landform: 'ice-craters' })
+    expect(TERRAIN_CLASS_PRESETS['ice-atmosphere']).toMatchObject({ ...ice, landform: 'ice-plains' })
     expect(TERRAIN_CLASS_PRESETS['sand-atmosphere']).toMatchObject({
       terrainAmbient: 0.18,
       macroStreakStrength: 0.7,

@@ -1,8 +1,12 @@
 import type { Material, Object3D, Sprite } from 'three'
 import { isDisposable } from '@/core/lifecycle/Disposable'
 
+/** Владелец пула сам разбирает поддерево и разделяемые ресурсы в dispose(). */
+export const ownsSceneSubtree = Symbol('ownsSceneSubtree')
+
 /** Узел, у которого могут быть геометрия и материал (Mesh, Line, Points, Sprite). */
 type RenderNode = Object3D & {
+  [ownsSceneSubtree]?: true
   geometry?: { dispose?: () => void }
   material?: Material | Material[]
 }
@@ -18,18 +22,19 @@ type RenderNode = Object3D & {
  * владелец может в своём dispose() опираться на живых детей.
  */
 export function disposeSceneTree(root: Object3D): void {
-  const nodes: Object3D[] = []
-
-  root.traverse((node: Object3D): void => {
+  const nodes: RenderNode[] = []
+  function collect(node: RenderNode): void {
     nodes.push(node)
-  })
+    if (!node[ownsSceneSubtree]) for (const child of node.children) collect(child)
+  }
+  collect(root)
 
   for (let i = nodes.length - 1; i >= 0; i--) {
-    const node: Object3D = nodes[i]
+    const node = nodes[i]
 
     if (isDisposable(node)) node.dispose()
 
-    releaseRenderResources(node)
+    if (!node[ownsSceneSubtree]) releaseRenderResources(node)
   }
 
   root.removeFromParent()

@@ -1,7 +1,7 @@
 import type { HeightMapData } from '../heightMapFormat'
 import { TerrainHeightField } from '../TerrainHeightField'
 import { allocateJobPatchArrays, buildTerrainPatchArrays } from '../terrainPatchGeometry'
-import { buildNearTileHeights } from '../nearTileBake'
+import { createNearTileBake } from '../nearTileBake'
 import { buildShadowHeightBits } from '../terrainShadowBits'
 import type { FromWorkerMessage, ToWorkerMessage } from './terrainBuildProtocol'
 
@@ -14,15 +14,19 @@ export function createWorkerState(): WorkerState {
   return { fields: new Map() }
 }
 
-/**
- * Чистый обработчик одного сообщения — вся логика воркера; оболочка только
- * пересылает. null — ответа нет. Build по незарегистрированному полю отвечает
- * error, а не исключением.
- */
+export type WorkerReply = { message: FromWorkerMessage; transfer: ArrayBuffer[] } | null
+export type WorkerTask = () => WorkerReply
+
+// 4 строки по 512 отсчётов — половина сетки одного патча. До следующей
+// порции можно обслужить геометрию, не копируя DEM во второй воркер.
+const SHADOW_ROWS_PER_TURN = 4
+
+/** null — немедленного ответа нет. Без планировщика обработчик синхронный. */
 export function handleWorkerMessage(
   state: WorkerState,
-  msg: ToWorkerMessage
-): { message: FromWorkerMessage; transfer: ArrayBuffer[] } | null {
+  msg: ToWorkerMessage,
+  defer?: (task: WorkerTask) => void
+): WorkerReply {
   switch (msg.type) {
     case 'registerField': {
       const map: HeightMapData = {
@@ -65,9 +69,19 @@ export function handleWorkerMessage(
         }
       }
 
-      const buffer = buildNearTileHeights(field, msg.params).buffer as ArrayBuffer
-
-      return { message: { type: 'nearTileBuilt', requestId: msg.requestId, heights: buffer }, transfer: [buffer] }
+      const { requestId, params, fieldId } = msg
+      const tile = createNearTileBake(field, params)
+      const step: WorkerTask = () => {
+        if (state.fields.get(fieldId) !== field)
+          return { message: { type: 'nearTileCancelled', requestId }, transfer: [] }
+        if (!tile.advance(defer ? SHADOW_ROWS_PER_TURN : params.texels)) {
+          defer?.(step)
+          return null
+        }
+        const buffer = tile.heights.buffer
+        return { message: { type: 'nearTileBuilt', requestId, heights: buffer }, transfer: [buffer] }
+      }
+      return step()
     }
 
     case 'build': {

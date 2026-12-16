@@ -8,6 +8,9 @@ describe('main scene aerial compatibility', () => {
   it('derives the main raw kernel and its Mie dependencies without the pinned night/horizon hacks', () => {
     const kernel = buildMainCloudAerialKernel()
     expect(kernel).toContain('sceneCloudGetSkyRadianceToPoint(')
+    expect(kernel).toContain('sceneCloudGetSegmentTransmittance(')
+    expect(kernel).toContain('Number sceneCloudGetLayerDensity(')
+    expect(kernel).toContain('Number sceneCloudGetProfileDensity(')
     expect(kernel).toContain('sceneCloudGetCombinedScattering(')
     expect(kernel).toContain('sceneCloudGetExtrapolatedSingleMieScattering(')
     expect(kernel).toContain('if (!(scattering.r > 0.0))')

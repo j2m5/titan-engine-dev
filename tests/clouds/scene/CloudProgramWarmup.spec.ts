@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Camera, Mesh, PlaneGeometry, Scene, ShaderMaterial, type WebGLRenderer } from 'three'
 import { CloudProgramWarmup } from '@/core/clouds/takram/CloudProgramWarmup'
+import { bindSceneCloudReceiver } from '@/core/clouds/receivers/SceneCloudReceiver'
+import { TerrainBoulderMaterial } from '@/core/materials/TerrainBoulderMaterial'
 
-function fixture(parallel = true, linked = true) {
+function fixture(parallel = true, linked = true, material = new ShaderMaterial()) {
   const scene = new Scene(),
-    camera = new Camera(),
-    material = new ShaderMaterial()
+    camera = new Camera()
   scene.add(new Mesh(new PlaneGeometry(2, 2), material))
   let ready = false
   let shadersReady = false
@@ -51,6 +52,62 @@ function fixture(parallel = true, linked = true) {
 }
 
 describe('cloud shader warmup', () => {
+  it('can test whether a backend can be retired without querying uniforms or blocking the next planet', () => {
+    const f = fixture(),
+      warmup = new CloudProgramWarmup()
+    warmup.compile(f.renderer, f.scene, f.camera)
+    expect(warmup.hasPendingLinks).toBe(true)
+    f.programReady()
+    expect(warmup.hasPendingLinks).toBe(false)
+    expect(f.program.getUniforms).not.toHaveBeenCalled()
+  })
+  it.each(['terrain', 'boulders'])(
+    'retains a linking %s program across a planet change without waiting for uniforms',
+    (kind) => {
+      const terrain = new ShaderMaterial({ fragmentShader: 'void main() {}' })
+      const receiver = bindSceneCloudReceiver(terrain, 'terrain')
+      const rock = new TerrainBoulderMaterial(Object.assign(terrain, { sceneCloudReceiver: receiver }))
+      const endpoint = (kind === 'terrain' ? receiver : rock.sceneCloudReceiver!).getEndpointMaterial('near')
+      const f = fixture(true, true, endpoint)
+      const warmup = new CloudProgramWarmup()
+      const release = vi.fn()
+      endpoint.addEventListener('dispose', release)
+      warmup.compile(f.renderer, f.scene, f.camera)
+      warmup.compile(f.renderer, f.scene, f.camera)
+      rock.dispose()
+      receiver.dispose()
+      warmup.clear()
+      expect(warmup.ready()).toBe(true)
+      expect(release).not.toHaveBeenCalled()
+      f.programReady()
+      warmup.clear()
+      expect(release).toHaveBeenCalledOnce()
+      expect(f.program.getUniforms).not.toHaveBeenCalled()
+      f.program.isReady.mockClear()
+      warmup.clear()
+      expect(f.program.isReady).not.toHaveBeenCalled()
+      terrain.dispose()
+    }
+  )
+
+  it('flushes cancelled endpoint references when the renderer is torn down before link completion', () => {
+    const terrain = new ShaderMaterial({ fragmentShader: 'void main() {}' })
+    const receiver = bindSceneCloudReceiver(terrain, 'terrain')
+    const near = receiver.getEndpointMaterial('near')
+    const f = fixture(true, true, near),
+      warmup = new CloudProgramWarmup()
+    const release = vi.fn()
+    near.addEventListener('dispose', release)
+    warmup.compile(f.renderer, f.scene, f.camera)
+    warmup.clear()
+    receiver.retryEndpointMaterial()
+    expect(release).not.toHaveBeenCalled()
+    warmup.dispose()
+    warmup.dispose()
+    expect(release).toHaveBeenCalledOnce()
+    receiver.dispose()
+    terrain.dispose()
+  })
   it('waits for shader objects even when the linked program is already available from a driver cache', () => {
     const f = fixture(),
       warmup = new CloudProgramWarmup()

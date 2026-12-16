@@ -53,7 +53,8 @@ const CameraSpeed = observer(() => {
     }
   }, [renderer.domElement])
 
-  const formattedSpeed: string = `${formatter().format(cameraStore.formatSpeed.speed)} ${cameraStore.formatSpeed.unit}`
+  const { speed, unit, precision } = cameraStore.formatSpeed
+  const formattedSpeed = `${formatter(precision).format(speed)} ${unit}`
 
   return (
     <div className={`camera-speed ${hiding ? 'hiding' : ''} ${!visible ? 'hidden' : ''}`}>

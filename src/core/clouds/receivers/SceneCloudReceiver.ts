@@ -16,7 +16,7 @@ import type { CloudFrame } from '@/core/clouds/scene/CloudFrame'
 import type { SceneCloudOutput } from '@/core/clouds/takram/SceneCloudBackend'
 import { sceneCloudMapGLSL } from './sceneCloudMapShader'
 import { buildSceneCloudShadowGLSL } from './sceneCloudShadowShader'
-import { sceneCloudProgramSignature, syncSceneCloudNearMaterial } from './sceneCloudEndpointMaterial'
+import { SceneCloudNearMaterial, sceneCloudProgramSignature, syncSceneCloudNearMaterial } from './sceneCloudEndpointMaterial'
 import type { SceneCloudLightSettings } from './sceneCloudLight'
 
 export interface SceneCloudReceiver {
@@ -168,7 +168,7 @@ export function bindSceneCloudReceiver(
       if (endpoint === 'far') return material
       if (preparedCascadeCount !== undefined) setShadowCascadeCount(preparedCascadeCount)
       const signature = `${sceneCloudProgramSignature(material)};cascades:${shadowCascadeCount}`
-      nearMaterial ??= new ShaderMaterial()
+      nearMaterial ??= new SceneCloudNearMaterial()
       syncSceneCloudNearMaterial(material, nearMaterial)
       nearMaterial.defines.SCENE_CLOUD_SHADOW_CASCADE_COUNT = shadowCascadeCount
       if (retryEpoch) {

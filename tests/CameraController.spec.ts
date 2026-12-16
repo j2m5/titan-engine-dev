@@ -31,6 +31,18 @@ describe('CameraController', () => {
     expect(c.speed).toBe(c.minSpeed)
   })
 
+  it('позволяет снижать скорость свободного полёта до 1 м/с без скачка на границе старого диапазона', () => {
+    const c = new CameraController()
+    expect(c.speed).toBe(100000)
+    c.setSpeed(10)
+    c.adjust(1)
+    expect(c.speed).toBeCloseTo(9)
+    for (let i = 0; i < 120; i++) c.adjust(1)
+    expect(c.speed).toBe(0.001)
+    c.adjust(-1)
+    expect(c.speed).toBeCloseTo(0.0011, 7)
+  })
+
   it('setSpeed НЕ клампит (паритет со старым cameraStore)', () => {
     const c = new CameraController()
     c.setSpeed(c.maxSpeed * 2)

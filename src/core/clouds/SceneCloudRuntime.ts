@@ -65,6 +65,11 @@ export type CloudPassCounts = Pick<
   'depthPasses' | 'cloudUpdates' | 'shadowUpdates' | 'farRenders' | 'nearRenders' | 'finalRenders'
 >
 type Prepared = ReturnType<typeof prepareCloudSource>
+type CloudBackend = Pick<
+  SceneCloudBackend,
+  'prepare' | 'render' | 'resetHistory' | 'setSize' | 'dispose' | 'updateCounts' | 'shadowCascadeCount'
+> &
+  Partial<Pick<SceneCloudBackend, 'hasPendingLinks'>>
 export interface SceneCloudRuntimeDeps {
   createBackend: (
     frame: CloudFrame,
@@ -72,10 +77,7 @@ export interface SceneCloudRuntimeDeps {
     prepared: Prepared,
     profile: CloudQualityProfile,
     quality: CloudQuality
-  ) => Pick<
-    SceneCloudBackend,
-    'prepare' | 'render' | 'resetHistory' | 'setSize' | 'dispose' | 'updateCounts' | 'shadowCascadeCount'
-  >
+  ) => CloudBackend
   prepare: (
     config: EnabledCloudConfig,
     resolveTexture: (id: number) => Texture | undefined,
@@ -100,7 +102,8 @@ export class SceneCloudRuntime {
   private generation = 0
   private abort: AbortController | null = null
   private prepared: Prepared | null = null
-  private backend: ReturnType<SceneCloudRuntimeDeps['createBackend']> | null = null
+  private backend: CloudBackend | null = null
+  private readonly retired = new Set<CloudBackend>()
   private targetSize: readonly [number, number] | null = null
   private output: SceneCloudOutput | null = null
   private plan: CloudFramePlan | null = null
@@ -166,6 +169,7 @@ export class SceneCloudRuntime {
   public setContextLost(lost: boolean): void {
     if (this.disposed || this.contextLost === lost) return
     this.contextLost = lost
+    if (lost) this.releaseRetired(true)
     if (lost) this.compilationFailures.lost()
     else this.compilationFailures.restored()
     if (lost) {
@@ -216,6 +220,15 @@ export class SceneCloudRuntime {
     this.backend.setSize(width, height)
     this.targetSize = [width, height]
   }
+  // A planet change can interrupt parallel shader linking. Stop using the old
+  // volume immediately, then release the program owner on a later frame.
+  private releaseRetired(force = false): void {
+    for (const backend of this.retired) {
+      if (!force && backend.hasPendingLinks) continue
+      this.retired.delete(backend)
+      backend.dispose()
+    }
+  }
   private release(): void {
     this.activationSeconds = 0
     this.activationSerial = null
@@ -227,7 +240,8 @@ export class SceneCloudRuntime {
     this.stats.effectiveWeight = 0
     // Clear borrowed output handles before their owning targets are destroyed.
     this.useEndpoint(null, null)
-    this.backend?.dispose()
+    if (!this.contextLost && this.backend?.hasPendingLinks) this.retired.add(this.backend)
+    else this.backend?.dispose()
     this.backend = null
     this.targetSize = null
     this.prepared?.dispose()
@@ -253,6 +267,7 @@ export class SceneCloudRuntime {
     sampling: CloudSampling = 'temporal'
   ): CloudFramePlan | null {
     if (this.disposed) return null
+    this.releaseRetired()
     if (this.contextLost) {
       this.stats.state = 'context-lost'
       return this.fallback('context-lost')
@@ -611,6 +626,7 @@ export class SceneCloudRuntime {
     if (this.disposed) return
     this.compilationFailures.dispose()
     this.resetScenario()
+    this.releaseRetired(true)
     this.disposed = true
     this.stop()
     for (const { sources } of this.sources.values()) sources.dispose()

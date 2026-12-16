@@ -251,6 +251,67 @@ describe('TerrainSphere: кадр ведёт плитку ближней тен�
     }
   })
 
+  it('fades in a late shadow tile after outrunning its footprint, without pulsing at overlapping swaps', () => {
+    const builder = new DeferredNearBuilder()
+    const sphere = makeSphere(builder)
+    const begin = makeCtx(40)
+    const end = makeCtx(0.3, 55000)
+    const frame = (ctx: UpdateContext) => {
+      updateTerrainFrame(sphere, ctx)
+      return sphere.material.uniforms.uNearTileWeight.value as number
+    }
+    const finish = () => builder.pending.shift()!(new Float32Array(512 * 512))
+
+    try {
+      expect(frame(begin)).toBe(0)
+      finish()
+      // The first worker reply describes a patch 55 km behind the camera.
+      expect(frame(end)).toBe(0)
+      expect(builder.pending).toHaveLength(1)
+      finish()
+      // Even if the renderer stalls during the upload, a frame cannot consume the whole fade.
+      const first = frame({ ...end, delta: 0.6 })
+      expect(first).toBeLessThan(0.05)
+      const weights = Array.from({ length: 24 }, () => frame(end))
+      expect(weights[6]).toBeGreaterThan(first)
+      expect(weights[6]).toBeLessThan(0.9)
+      expect(weights.at(-1)).toBe(1)
+      for (let i = 1; i < weights.length; ++i) {
+        expect(weights[i]).toBeGreaterThanOrEqual(weights[i - 1])
+        expect(weights[i] - weights[i - 1]).toBeLessThan(0.1)
+      }
+
+      const next = makeCtx(0.3, 59000)
+      expect(frame(next)).toBe(1)
+      finish()
+      expect(frame(next)).toBe(1)
+    } finally {
+      sphere.dispose()
+    }
+  })
+
+  it('starts a new fade after an uncovered interval, independent of previous visibility', () => {
+    const builder = new DeferredNearBuilder()
+    const sphere = makeSphere(builder)
+    const view = makeCtx(2)
+    const weight = () => sphere.material.uniforms.uNearTileWeight.value as number
+    try {
+      for (let pass = 0; pass < 2; pass++) {
+        updateTerrainFrame(sphere, view)
+        expect(weight()).toBe(0)
+        builder.pending.shift()!(new Float32Array(512 * 512))
+        updateTerrainFrame(sphere, view)
+        expect(weight()).toBeLessThan(0.05)
+        for (let i = 0; i < 24; ++i) updateTerrainFrame(sphere, view)
+        expect(weight()).toBe(1)
+        updateTerrainFrame(sphere, makeCtx(60))
+        expect(weight()).toBe(0)
+      }
+    } finally {
+      sphere.dispose()
+    }
+  })
+
   it('onVisibleUpdate зовёт update плитки и setNearTile; у поверхности плитка в материале', () => {
     const sphere = makeSphere()
     const update = vi.spyOn(NearShadowTile.prototype, 'update')

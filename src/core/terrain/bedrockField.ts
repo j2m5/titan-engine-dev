@@ -1,7 +1,8 @@
 import type { Vector3 } from 'three'
 import type { MidbandParams } from './midbandParams'
 import { midbandOctaveWeight, midbandPolarWeight } from './midbandField'
-import { TERRAIN_PATCH_SEGMENTS } from './cubeSphere'
+import { BEDROCK_STEP_RADIANS } from './cubeSphere'
+import { LandformField } from './landformField'
 import type { ValueRange } from './terrainRange'
 import {
   BEDROCK_SHAPE as S,
@@ -15,9 +16,6 @@ import {
 
 export { bedrockProfile, bedrockProfileDerivative } from './bedrockShape'
 
-/** The physical bedrock spectrum stays fixed if the render LOD cap changes again. */
-const BEDROCK_MODEL_LEVEL = 10
-
 const smooth = (lo: number, hi: number, x: number): number => {
   const t = Math.max(0, Math.min(1, (x - lo) / (hi - lo)))
   return t * t * (3 - 2 * t)
@@ -27,6 +25,7 @@ type Sample = { heightMeters: number; tiltE: number; tiltN: number; mapSlopeScal
 
 /** Analytic bedrock displacement, shared by the mesh, canonical field and interval collision queries. */
 export class BedrockField {
+  public readonly landforms: LandformField | null
   public readonly maxAmplitudeMeters: number
   public readonly canonicalStepMeters: number
   private readonly phaseScale: number
@@ -39,7 +38,8 @@ export class BedrockField {
     private readonly radiusMeters: number
   ) {
     this.maxAmplitudeMeters = 0.5 * params.bedrockStrength * params.bedrockStepMeters
-    this.canonicalStepMeters = (2 * Math.PI * radiusMeters) / (4 * 2 ** BEDROCK_MODEL_LEVEL * TERRAIN_PATCH_SEGMENTS)
+    this.canonicalStepMeters = BEDROCK_STEP_RADIANS * radiusMeters
+    this.landforms = params.landform === 'none' ? null : new LandformField(params, radiusMeters, this.canonicalStepMeters)
     this.phaseScale = (2 * Math.PI * radiusMeters) / S.warpPeriod
     this.warpSlopeBound =
       (this.phaseScale / radiusMeters) * (S.warpA + S.warpB * S.warpRatio) +
@@ -79,6 +79,19 @@ export class BedrockField {
     const apron = smooth(S.footStart, 0.18, p) * (1 - smooth(0.34, S.footStart + S.footWidth, p))
     return apron * this.envelope(slopeTan, mapMeters, Math.hypot(dir.x, dir.z)) *
       this.params.bedrockWeathering * Math.min(1, this.params.bedrockStrength / 0.45)
+  }
+
+  /** Exposed beds above the talus apron. Heights and phase follow the same warped strata as the mesh. */
+  public ledgeCoverage(dir: Vector3, mapMeters: number, slopeTan: number): number {
+    const phase = mapMeters / this.params.bedrockStepMeters + this.warp(dir)
+    const p = phase - Math.floor(phase)
+    const wall = smooth(0.42, 0.54, p) * (1 - smooth(0.63, 0.74, p))
+    return (
+      wall *
+      this.envelope(slopeTan, mapMeters, Math.hypot(dir.x, dir.z)) *
+      this.params.bedrockWeathering *
+      Math.min(1, this.params.bedrockStrength / 0.45)
+    )
   }
 
   /** Worst missing displacement; the canonical layer is itself filtered to its fixed finest mesh. */

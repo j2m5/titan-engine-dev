@@ -78,9 +78,14 @@ describe('Пресеты классов доезжают до юниформ', (
     expect(new TerrainMaterial(stubActor({ terrainClass: 'ice-airless', terrainAmbient: 0.05 })).uniforms.uTerrainAmbient.value).toBe(0.05)
   })
 
-  it('ключ кеша полей высот не зависит от пресета', () => {
+  it('кеш учитывает геометрию льда и не зависит от силы затенения', () => {
     const europa = Actor.find(21)!
-    expect(midbandCacheKey(midbandParamsOf(europa))).toBe(midbandCacheKey(resolveMidbandParams(readRenderingData(europa), 'x')))
+    const ice = midbandParamsOf(europa)
+    const raw = resolveMidbandParams(readRenderingData(europa), 'Europa')
+    expect(midbandCacheKey(ice)).not.toBe(midbandCacheKey(raw))
+    expect(midbandCacheKey(ice)).toBe(midbandCacheKey({ ...ice, midbandShade: 0 }))
+    // Nacre and Enceladus have the same DEM and relief type but different fracture patterns.
+    expect(midbandCacheKey(midbandParamsOf(Actor.find(153)!))).not.toBe(midbandCacheKey(midbandParamsOf(Actor.find(25)!)))
     expect(midbandParamsOf(europa).midbandShade).toBe(0.35)
   })
 })

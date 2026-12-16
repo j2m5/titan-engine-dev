@@ -19,6 +19,8 @@ describe('rocky terrain rollout', () => {
         field = midbandParamsOf(body)
       expect(data.boulderDensity, name).toBeGreaterThan(0)
       expect(data.boulderDensity, name).toBeLessThanOrEqual(1)
+      expect(field.landform, name).not.toBe('none')
+      expect(field.landformSeed, name).toBe(body.getAttribute('id'))
       expect(field.bedrockStrength, name).toBeGreaterThan(0)
       expect(field.bedrockWeathering, name).toBeGreaterThan(0)
       expect(field.bedrockStepMeters, name).toBeGreaterThanOrEqual(80)
@@ -41,15 +43,40 @@ describe('rocky terrain rollout', () => {
     expect(terrainDataOf(Actor.find(20)!).bedrockStrength).not.toBe(terrainDataOf(Actor.find(19)!).bedrockStrength)
   })
 
-  it('leaves the complete ice catalog and gas giants outside this rollout', () => {
-    const excluded = Actor.all()
-      .filter(
-        (actor) => terrainClassOf(actor)?.startsWith('ice-') || [10, 11, 12, 13].includes(actor.getAttribute('id')!)
-      )
-      .all()
-    expect(excluded).toHaveLength(35)
-    for (const body of excluded) {
+  it('provides local ice relief for every remaining terrain, including shared DEMs and the one with air', () => {
+    const ice = bodies.filter((body) => terrainClassOf(body)?.startsWith('ice-'))
+    expect(bodies).toHaveLength(67)
+    expect(ice).toHaveLength(31)
+    for (const body of ice) {
+      const field = midbandParamsOf(body)
+      const name = body.getAttribute('name')
+      expect(field.landform, name).toMatch(/^ice-/)
+      expect(field.landformSeed, name).toBe(body.getAttribute('id'))
+      expect(field.bedrockStrength, name).toBeGreaterThan(0)
+      expect(field.bedrockStepMeters, name).toBeLessThanOrEqual(800)
+      expect(terrainDataOf(body).boulderDensity, name).toBeGreaterThan(0)
+      expect(terrainDataOf(body).iceGlintStrength, name).toBeGreaterThan(0)
+    }
+  })
+
+  it('separates ridged and grooved ice, scarps, old impacts and volatile plains', () => {
+    const examples = [
+      ['Europa', 'ice-ridges'], ['Pluto', 'ice-plains'], ['Ganymede', 'ice-grooves'],
+      ['Enceladus', 'ice-faults'], ['Callisto', 'ice-craters'], ['Triton', 'ice-pits'],
+      ['Nacre', 'ice-faults'], ['Pallid', 'ice-grooves'], ['Isvara', 'ice-plains']
+    ]
+    for (const [name, profile] of examples) {
+      const body = bodies.find((actor) => actor.getAttribute('name') === name)!
+      expect(midbandParamsOf(body).landform, name).toBe(profile)
+    }
+  })
+
+  it('keeps every planet without a height field outside the terrain rollout', () => {
+    const giants = Actor.all().filter((actor) => actor.getAttribute('categoryId') === 4 && !heightPathOf(actor)).all()
+    expect(giants).toHaveLength(12)
+    for (const body of giants) {
       expect(terrainDataOf(body).boulderDensity ?? 0, body.getAttribute('name')).toBe(0)
+      expect(midbandParamsOf(body).landform, body.getAttribute('name')).toBe('none')
       expect(midbandParamsOf(body).bedrockStrength, body.getAttribute('name')).toBe(0)
     }
   })

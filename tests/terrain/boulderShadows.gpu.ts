@@ -119,14 +119,15 @@ export function checkBoulderShadowDepth() {
       scene.add(host)
       host.updateMatrixWorld(true)
       const rock = new BoxGeometry(10 * unit, 10 * unit, 10 * unit)
-      rock.setAttribute('boulderState', new InstancedBufferAttribute(new Float32Array([1, 1]), 2))
+      rock.setAttribute('boulderState', new InstancedBufferAttribute(new Float32Array([1, 1, 1, 1]), 2))
       const material = new ShaderMaterial({
         vertexShader: `varying vec3 vView; void main(){vec4 p=modelViewMatrix*vec4(position,1.0);vView=p.xyz;gl_Position=projectionMatrix*p;}`,
         fragmentShader: `varying vec3 vView; ${boulderShadowUniforms} ${boulderShadowFunctions}
         void main(){float s=boulderShadowVisibility(vView);gl_FragColor=vec4(vec3(s),1.0);}`
       })
-      const caster = new InstancedMesh(rock, material, 1)
+      const caster = new InstancedMesh(rock, material, 2)
       caster.setMatrixAt(0, new Matrix4().makeTranslation(0, 0, 10 * unit))
+      caster.setMatrixAt(1, new Matrix4().makeTranslation(108 * unit, 0, 10 * unit))
       const ground = new PlaneGeometry(80 * unit, 80 * unit),
         receiver = new Mesh(ground, material)
       receiver.position.copy(anchor)
@@ -136,12 +137,12 @@ export function checkBoulderShadowDepth() {
       camera.position.copy(cameraLocal).applyMatrix4(host.matrixWorld)
       camera.quaternion.copy(host.quaternion)
       camera.updateMatrixWorld(true)
-      const shadows = new TerrainBoulderShadows(host, renderer, [caster], sizeScale)
+      const shadows = new TerrainBoulderShadows(host, renderer, [caster], sizeScale, true)
       shadows.bind(material)
       const target = new WebGLRenderTarget(65, 65),
         pixel = new Uint8Array(4)
-      const draw = (sun: Vector3) => {
-        shadows.update(cameraLocal, sun, anchor)
+      const draw = (sun: Vector3, nearest = Infinity) => {
+        shadows.update(cameraLocal, sun, anchor, nearest * unit)
         renderer.setRenderTarget(target)
         renderer.render(scene, camera)
         if (renderer.getRenderTarget() !== target) throw new Error('Nested shadow target leaked')
@@ -164,9 +165,36 @@ export function checkBoulderShadowDepth() {
         draw(new Vector3(0, 0, 1))
         check('lit caster top has no self shadow', 32, 1)
         receiver.position.copy(anchor)
+        // A 60 cm fragment between four metre-grid samples. The coarse
+        // projection misses it completely. The near one must also keep its
+        // sunward face lit and clear correctly before the next view.
+        caster.setMatrixAt(0, new Matrix4().makeScale(0.06, 0.06, 0.06).setPosition(0, 0, 0.3 * unit))
+        caster.instanceMatrix.needsUpdate = true
+        draw(new Vector3(0, 0, 1), 100)
+        check('submetre caster', 32, 0)
+        check('beside the fragment', 33, 1)
+        // A second caster 108 m away is outside the inset. A missing
+        // scissor on its clear would also erase this metre-scale shadow.
+        camera.zoom = 80 / 260
+        camera.updateProjectionMatrix()
+        ground.scale(260 / 80, 260 / 80, 1)
+        draw(new Vector3(0, 0, 1), 180)
+        check('transition between scales', 32, 0.5)
+        check('outer tile survives the inset clear', 59, 0)
+        check('outside the distant shadow', 56, 1)
+        camera.zoom = 1
+        camera.updateProjectionMatrix()
+        receiver.position.z += 0.6 * unit
+        draw(new Vector3(0, 0, 1), 100)
+        check('lit fragment top', 32, 1)
+        receiver.position.copy(anchor)
+        draw(new Vector3(0, 0, 1), 300)
+        check('inactive near depth cannot leak', 32, 1)
+        caster.setMatrixAt(0, new Matrix4().makeTranslation(0, 0, 10 * unit))
+        caster.instanceMatrix.needsUpdate = true
         rock.getAttribute('boulderState').setX(0, 0)
         rock.getAttribute('boulderState').needsUpdate = true
-        draw(new Vector3(0, 0, 1))
+        draw(new Vector3(0, 0, 1), 100)
         check('invisible caster clears old depth', 32, 1)
         // The caller's active area can differ from both target defaults and the logical canvas.
         renderer.setRenderTarget(target)
@@ -177,7 +205,7 @@ export function checkBoulderShadowDepth() {
           viewport = renderer.getCurrentViewport(new Vector4()),
           logical = renderer.getViewport(new Vector4()),
           scissor = Array.from(gl.getParameter(gl.SCISSOR_BOX) as Int32Array)
-        shadows.update(cameraLocal, new Vector3(0, 0, 1), anchor)
+        shadows.update(cameraLocal, new Vector3(0, 0, 1), anchor, 100 * unit)
         renderer.render(scene, camera)
         if (
           !renderer.getCurrentViewport(new Vector4()).equals(viewport) ||

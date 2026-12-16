@@ -7,8 +7,9 @@ import type { PatchBounds } from '../terrainPatchGeometry'
 /**
  * Протокол воркера постройки патчей. Всё в сообщениях переживает structured
  * clone: карта и компаньон — копии главного потока (буферы в transfer),
- * результат — свежие буферы воркера (тоже в transfer). Ответы идут в порядке
- * запросов: регистрация поля всегда раньше первого build того же поля.
+ * результат — свежие буферы воркера (тоже в transfer). Регистрация приходит
+ * раньше первого build. Ответы сопоставляются по requestId, геометрия может
+ * обогнать плитку ближней тени.
  */
 export type ToWorkerMessage =
   | {
@@ -75,5 +76,6 @@ export type FromWorkerMessage =
       /** Float32 texels², метры относительно центра плитки (nearTileBake). */
       heights: ArrayBuffer
     }
+  | { type: 'nearTileCancelled'; requestId: number }
   | { type: 'fieldReady'; fieldId: number }
   | { type: 'error'; requestId: number | null; message: string }

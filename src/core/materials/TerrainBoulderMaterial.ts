@@ -1,4 +1,4 @@
-import { ShaderChunk, ShaderMaterial, Uniform, Vector3 } from 'three'
+import { CustomBlending, OneFactor, OneMinusSrcAlphaFactor, ShaderChunk, ShaderMaterial, Uniform, Vector3, ZeroFactor } from 'three'
 import {
   planetSurfaceVertexLight,
   planetSurfaceVertexOutputs,
@@ -6,13 +6,14 @@ import {
 } from './shaders/lib/chunks/PlanetSurfaceCommon'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 import type { SceneCloudReceiver } from '@/core/clouds/receivers/SceneCloudReceiver'
-import { sceneCloudProgramSignature, syncSceneCloudNearMaterial } from '@/core/clouds/receivers/sceneCloudEndpointMaterial'
+import { SceneCloudNearMaterial, sceneCloudProgramSignature, syncSceneCloudNearMaterial } from '@/core/clouds/receivers/sceneCloudEndpointMaterial'
 
 export const BOULDER_TEXTURE_METERS = 8
 const excluded = new Set([
   'USE_SLOPE',
   'USE_CAVITY',
   'USE_TERRAIN_MACRO_DETAIL',
+  'USE_TERRAIN_IMPACTS',
   'USE_TERRAIN_FROST',
   'USE_WATER_EDGE',
   'USE_TERRAIN_GLINT',
@@ -40,9 +41,9 @@ export class TerrainBoulderMaterial extends ShaderMaterial {
       vertexShader: `
         ${planetSurfaceVertexPars}
         uniform vec3 uBoulderOrigin, uBoulderDetailOrigin, uBoulderDetailOrigin2;
-        attribute vec2 boulderState;
+        attribute vec3 boulderState;
         varying vec3 vBoulderNormal;
-        varying vec3 vBoulderState;
+        varying vec4 vBoulderState;
         #ifdef USE_TERRAIN_DETAIL
           varying vec3 vDetailPos, vDetailPos2;
           varying float vHeightMeters;
@@ -55,9 +56,20 @@ export class TerrainBoulderMaterial extends ShaderMaterial {
           mat3 rotationScale = mat3(instanceMatrix);
           vec3 scaleSquared = vec3(dot(rotationScale[0], rotationScale[0]), dot(rotationScale[1], rotationScale[1]), dot(rotationScale[2], rotationScale[2]));
           vBoulderNormal = normalize(rotationScale * (normal / scaleSquared));
-          vBoulderState = vec3(boulderState, clamp(position.y + 0.5, 0.0, 1.0));
+          // A zero burial denotes a ledge. Its underside is exposed.
+          float plane = boulderState.z > 0.0 ? position.y + boulderState.z : 1.0;
+          vBoulderState = vec4(boulderState.xy, clamp(position.y + 0.5, 0.0, 1.0), plane);
           #ifdef USE_TERRAIN_DETAIL
             vDetailPos = morphedPosition + uBoulderDetailOrigin;
+            #ifdef USE_ROCK_DETAIL
+              // Keep a coarser scale on large ledges. Integer frequencies
+              // preserve the projection phase when the local origin wraps.
+              #ifdef USE_REGOLITH
+                if (boulderState.z > 0.0) vDetailPos *= 2.0;
+              #else
+                if (boulderState.z > 0.0) vDetailPos *= 4.0;
+              #endif
+            #endif
             vDetailPos2 = morphedPosition + uBoulderDetailOrigin2;
             vHeightMeters = 0.0;
           #endif
@@ -81,9 +93,12 @@ export class TerrainBoulderMaterial extends ShaderMaterial {
       this.needsUpdate = true
     }
     const defines = Object.fromEntries(Object.entries(parent.defines).filter(([name]) => !excluded.has(name)))
+    if (defines.USE_TERRAIN_ICE && parent.defines.USE_TERRAIN_GLINT)
+      defines.USE_TERRAIN_GLINT = parent.defines.USE_TERRAIN_GLINT
     defines.USE_TERRAIN_BOULDER = true
     const key = JSON.stringify(defines)
     if (key !== this.defineKey) {
+      this.localUniforms.uDetailNormalScale.value = defines.USE_ROCK_DETAIL && defines.USE_REGOLITH ? 0.34 : 0.65
       this.defineKey = key
       this.defines = defines
       this.needsUpdate = true
@@ -110,7 +125,7 @@ export class TerrainBoulderMaterial extends ShaderMaterial {
         if (endpoint === 'far') return this
         const cascades = parent.resolveShadowCascadeCount(cascadeCount)
         const nextSignature = `${sceneCloudProgramSignature(this)};cascades:${cascades}`
-        near ??= new ShaderMaterial()
+        near ??= new SceneCloudNearMaterial()
         syncSceneCloudNearMaterial(this, near)
         near.defines.SCENE_CLOUD_SHADOW_CASCADE_COUNT = cascades
         const key = near.customProgramCacheKey()
@@ -145,9 +160,17 @@ export class TerrainBoulderMaterial extends ShaderMaterial {
 }
 
 export function createBoulderContactMaterial(): ShaderMaterial {
-  return new ShaderMaterial({
+  const material = new ShaderMaterial({
     name: 'Boulder contact',
-    transparent: true,
+    // Ground, contact, stone, in the opaque queue. At close range the three
+    // depths can quantize to the same value. A late transparent pass would
+    // then project a dark stripe onto the stone. Preserve destination alpha.
+    transparent: false,
+    blending: CustomBlending,
+    blendSrc: ZeroFactor,
+    blendDst: OneMinusSrcAlphaFactor,
+    blendSrcAlpha: ZeroFactor,
+    blendDstAlpha: OneFactor,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -1,
@@ -179,4 +202,10 @@ export function createBoulderContactMaterial(): ShaderMaterial {
       }
     `
   })
+  // SceneCloudDepth enables depthWrite for opaque draw slots. A decal
+  // darkens the receiver and must never become an occluding surface.
+  material.onBeforeRender = () => {
+    material.depthWrite = false
+  }
+  return material
 }

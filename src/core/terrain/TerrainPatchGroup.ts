@@ -1,11 +1,11 @@
-import { Frustum, Group, Material, Matrix4, Mesh, Vector3, type PerspectiveCamera, type WebGLRenderer } from 'three'
+import { Frustum, Group, Material, Matrix4, Mesh, Vector2, Vector3, type PerspectiveCamera, type WebGLRenderer } from 'three'
 import { degToRad } from 'three/src/math/MathUtils'
-import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { config } from '@/core/framework/config'
 import type { UpdateContext } from '@/core/UpdateContext'
-import { disposeSceneTree } from '@/core/lifecycle/disposeSceneTree'
-import { CLEARANCE_MARGIN_METERS, TerrainHeightField } from '@/core/terrain/TerrainHeightField'
-import { CUBE_FACES, TERRAIN_PATCH_SEGMENTS } from '@/core/terrain/cubeSphere'
+import { disposeSceneTree, ownsSceneSubtree } from '@/core/lifecycle/disposeSceneTree'
+import type { TerrainHeightField } from '@/core/terrain/TerrainHeightField'
+import { cullTerrainPatches, skirtDepthUnits } from '@/core/terrain/terrainPatchCulling'
+import { CUBE_FACES, projectToCubeFace, TERRAIN_PATCH_SEGMENTS } from '@/core/terrain/cubeSphere'
 import { applyPatchResult } from '@/core/terrain/terrainPatchGeometry'
 import {
   SyncTerrainPatchBuilder,
@@ -24,7 +24,6 @@ import {
   nodeKeyOf,
   selectTerrainNodes,
   terrainNodeKey,
-  TERRAIN_QUADTREE_MAX_LEVEL,
   TERRAIN_QUADTREE_MIN_LEVEL,
   type TerrainLeaf,
   type TerrainNodeAddress
@@ -107,6 +106,7 @@ export interface TerrainSurfacePatch {
 }
 
 interface LiveEntry extends TerrainSurfacePatch {
+  shortEdges: number
   handle: PatchHandle
   address: TerrainNodeAddress
   morph: number
@@ -155,16 +155,15 @@ interface LiveEntry extends TerrainSurfacePatch {
  *
  * dispose() возвращает в пул слоты живых и запрошенных патчей (после него
  * приход результата ничего не пишет), освобождает пул (свободные слоты +
- * общий индекс) и живые меши (disposeSceneTree на каждый — геометрия/материал,
- * материал общий и dispose идемпотентен). Метод и есть тот самый Disposable,
- * которого при обходе сцены дожидается disposeSceneTree родителя — двойной dispose узлов,
- * уже освобождённых им напрямую, безвреден по тому же контракту.
+ * общий индекс) и единственный материал. Вложенные объекты и соседние
+ * группы (вода) разбираются отдельно от мешей пула.
  *
  * Геометрия патча несёт также инстансные detailOrigin/detailOrigin2 —
  * смещения домена детальных слоёв (см. detailWrap.ts), периоды которого
  * приходят сюда параметром detailWrap.
  */
 abstract class TerrainPatchGroup extends Group {
+  public readonly [ownsSceneSubtree] = true
   private readonly field: TerrainHeightField
   private readonly pool: TerrainPatchPool
   private readonly morphEnabled: boolean
@@ -178,7 +177,7 @@ abstract class TerrainPatchGroup extends Group {
   private lastWanted: ReadonlyMap<number, TerrainLeaf> = new Map()
   private initialRemaining: number
   private readonly readyCallbacks: Array<() => void> = []
-  private disposed = false
+  protected disposed = false
   private persistedSplit: ReadonlySet<number> = new Set()
   /** Масштаб порога сплита от клапана пула, см. nextValveScale. */
   private valveScale = 1
@@ -187,31 +186,13 @@ abstract class TerrainPatchGroup extends Group {
   // замыкание переиспользуется между кадрами — coverageReady зовётся на каждый
   // освобождаемый узел, аллокация лямбды на вызов была бы мусором в горячем пути
   private readonly isLive = (key: number): boolean => this.live.has(key)
-  // тот же приём, что isLive: колбэки forEachWantedDescendant зовутся на каждый
-  // желаемый лист внутри освобождаемого узла — лямбда на вызов была бы мусором.
-  // Флаги и параметры обхода — поля, а не локальные переменные, по той же
-  // причине (замыкание на витке цикла освобождения было бы аллокацией).
-  // descendantSeen — спуск нашёл желаемых потомков (узел дробится);
-  // allDirect — все они прямые дети узла уровня inspectLevel
-  private descendantSeen = false
-  private allDirect = true
-  private inspectLevel = 0
-  private readonly inspectDescendant = (key: number): void => {
-    this.descendantSeen = true
-    if (this.lastWanted.get(key)?.level !== this.inspectLevel + 1) this.allDirect = false
-  }
-  /** m, с которым входит патч, ставший видимым в свопе. */
+  private readonly isWanted = (key: number): boolean => this.lastWanted.has(key)
+  private readonly isVisible = (key: number): boolean => this.live.get(key)?.handle.mesh.visible === true
+  /** Начальная форма при показе листьев взамен их видимого предка. */
   private revealMorph = 0
-  /**
-   * Уровень скрытого освобождаемого узла, либо -1. Потомок под видимым живым
-   * промежуточным узлом не показывается: тот ещё закрывает место и дробится
-   * сам (в морфе — дождавшись m = 0), иначе — двойное покрытие.
-   */
-  private revealCoveredBelow = -1
   private readonly showLive = (key: number): void => {
     const entry = this.live.get(key)
     if (!entry || entry.handle.mesh.visible) return
-    if (this.revealCoveredBelow >= 0 && this.visibleBetween(entry.address, this.revealCoveredBelow)) return
     entry.handle.mesh.visible = true
     this.resetMorph(entry, this.revealMorph)
   }
@@ -220,12 +201,13 @@ abstract class TerrainPatchGroup extends Group {
 
   // скретчи кадра: updateView зовётся каждый кадр, аллокаций быть не должно
   private readonly cameraWorldScratch = new Vector3()
+  private readonly cameraUv = Array.from({ length: CUBE_FACES }, () => new Vector2())
   private readonly viewProjScratch = new Matrix4()
   private readonly frustumScratch = new Frustum()
 
   protected constructor(
     field: TerrainHeightField,
-    material: Material,
+    private readonly patchMaterial: Material,
     protected readonly renderer: WebGLRenderer,
     maxLivePatches?: number,
     /**
@@ -264,7 +246,7 @@ abstract class TerrainPatchGroup extends Group {
     super()
     this.field = field
     this.morphEnabled = morph
-    this.pool = new TerrainPatchPool(material, TERRAIN_PATCH_SEGMENTS, morph ? 'terrain' : 'water', maxLivePatches)
+    this.pool = new TerrainPatchPool(patchMaterial, TERRAIN_PATCH_SEGMENTS, morph ? 'terrain' : 'water', maxLivePatches)
     this.builder.acquire(field)
     registerTerrainGroup(this)
 
@@ -291,6 +273,15 @@ abstract class TerrainPatchGroup extends Group {
   /** Запрошено и не пришло — давление на строителя, а не число патчей в сцене. */
   public get pendingCount(): number {
     return this.pending.size
+  }
+
+  /** Все листы последнего отбора видны и приняли собственную форму. */
+  public get settled(): boolean {
+    if (!this.ready || this.disposed || this.pending.size || this.live.size !== this.lastWanted.size) return false
+    for (const [key, entry] of this.live) {
+      if (!this.lastWanted.has(key) || !entry.handle.mesh.visible || entry.morph || entry.target) return false
+    }
+    return this.live.size > 0
   }
 
   /** Тип группы для dev-хендла — раскладка слота её пула: рельеф несёт полосу и морф, вода — только position. */
@@ -329,6 +320,7 @@ abstract class TerrainPatchGroup extends Group {
   }
 
   public whenReady(cb: () => void): void {
+    if (this.disposed) return
     if (this.ready) cb()
     else this.readyCallbacks.push(cb)
   }
@@ -379,6 +371,7 @@ abstract class TerrainPatchGroup extends Group {
       splitPixels: config('terrain.sseSplitPixels') * this.valveScale,
       mergeFactor: config('terrain.sseMergeFactor'),
       currentlySplit: this.persistedSplit,
+      isPatchVisible: this.field.bedrock?.landforms ? this.isVisible : undefined,
       waterLevelMeters: this.waterLevelMeters
     })
     this.persistedSplit = split
@@ -392,7 +385,7 @@ abstract class TerrainPatchGroup extends Group {
 
     // очередь пересобирается каждый кадр: при бюджете в одну постройку
     // (ниже) порядок и решает, что появится первым — см. byBuildPriority
-    const buildQueue = [...leaves].sort(byBuildPriority)
+    const buildQueue = this.buildQueue(leaves, cameraLocal)
 
     // Две ветки одного цикла запросов. Синхронный строитель: запрос и есть
     // постройка, pending после него снова пуст — правит временной бюджет,
@@ -408,15 +401,13 @@ abstract class TerrainPatchGroup extends Group {
     const frameStart = this.nowMs()
     let requested = 0
     for (const address of buildQueue) {
-      const key = terrainNodeKey(address)
-      if (this.live.has(key) || this.pending.has(key) || this.failed.has(key)) continue
       if (this.pending.size >= inFlightMax) break
 
       const elapsedMs = this.nowMs() - frameStart
       const builtHere = requested - this.pending.size
       if (builtHere > 0 && elapsedMs >= budgetMs) break
 
-      if (!this.requestPatch(address, false)) continue
+      if (!this.requestPatch(address, false)) break
       requested++
     }
 
@@ -429,74 +420,111 @@ abstract class TerrainPatchGroup extends Group {
       setPatchMorph(entry.handle, entry.morph)
     }
 
-    // без дыр: показанный узел освобождается только когда готова его замена;
-    // замена показывается в тот же кадр (атомарный своп): все живые потомки при
-    // дроблении, живой предок — при схлопывании. Патч в морфе не заменяется:
-    // сплит ждёт m = 0 у заменяемого, мерж — m = 1 у всех детей
+    // Разбиение меняют только видимые узлы. Скрытый патч мог устареть,
+    // пока его соседи ещё строились. Его удаление не открывает потомков
+    // поверх их общего видимого предка и не прерывает морф у соседей.
     for (const [key, entry] of this.live) {
       if (wanted.has(key)) continue
       entry.target = 0
-      if (!coverageReady(entry.address, wanted, this.isLive)) continue
+      if (entry.handle.mesh.visible) {
+        if (!coverageReady(entry.address, wanted, this.isLive)) continue
 
-      // ветки coverageReady взаимоисключающи: есть желаемые потомки ⇒ узел
-      // дробится (все они живы), предок в этом случае не при чём
-      this.descendantSeen = false
-      this.allDirect = true
-      this.inspectLevel = entry.address.level
-      forEachWantedDescendant(entry.address, wanted, this.inspectDescendant)
-      if (this.descendantSeen) {
-        // морф — только сплит видимого узла ровно на уровень
-        const morphSplit = seconds > 0 && entry.handle.mesh.visible && this.allDirect
-        if (morphSplit && entry.morph > 0) continue // досматривает к своей форме
-        this.revealMorph = morphSplit ? 1 : 0
-        this.revealCoveredBelow = entry.handle.mesh.visible ? -1 : entry.address.level
-        forEachWantedDescendant(entry.address, wanted, this.showLive)
-        this.revealCoveredBelow = -1
-      } else {
-        const ancestor = liveAncestorKey(entry.address, this.isLive)
-        if (ancestor !== -1 && wanted.has(ancestor)) {
+        const ancestor = liveAncestorKey(entry.address, this.isWanted)
+        if (ancestor === -1) {
+          // Все требуемые потомки готовы. Прямые дети входят с формы родителя.
+          const morphSplit = seconds > 0 && this.allChildren(entry.address, this.isWanted)
+          if (morphSplit && entry.morph > 0) continue
+          this.revealMorph = morphSplit ? 1 : 0
+          forEachWantedDescendant(entry.address, wanted, this.showLive)
+        } else {
+          // Готов именно желаемый предок. Между ним и этим узлом могут
+          // оставаться скрытые патчи оборванного перехода.
           if (seconds > 0 && this.mergeWaits(entry, ancestor)) continue
           this.revealMorph = 0
           this.showLive(ancestor)
         }
       }
 
+      for (const child of [...entry.handle.mesh.children]) disposeSceneTree(child)
       this.remove(entry.handle.mesh)
       this.pool.release(entry.handle)
       this.live.delete(key)
     }
 
-    // страховка от дыр: скрытый узел без живого предка показывается сразу;
-    // двойное покрытие с ещё живыми потомками допустимо (дыра — нет), обхода
-    // потомков не делаем — O(level) на скрытый узел
-    for (const entry of this.live.values()) {
-      if (entry.handle.mesh.visible) continue
-      if (liveAncestorKey(entry.address, this.isLive) !== -1) continue
-      // предок мержа ждёт роста детей: его место закрыто четырьмя видимыми
-      if (seconds > 0 && this.childrenVisible(entry.address)) continue
-      entry.handle.mesh.visible = true
-      this.resetMorph(entry, 0)
-    }
-
     if (this.pool.liveCount > this.peakLive) this.peakLive = this.pool.liveCount
     this.pool.trimFree(Math.ceil(this.pool.liveCount / 4) + 16)
+    if (this.ready && this.field.bedrock?.landforms) cullTerrainPatches(this.field, cameraLocal, this.live)
     this.onSurfaceUpdated(ctx, cameraLocal)
   }
 
+  /**
+   * При резком переносе камеры каждый набор может помещаться отдельно,
+   * но оба одновременно — нет. Пока не освободили старые квадранты,
+   * первым достраиваем их родителя. Иначе видимые дети новой области
+   * занимают последний слот и оба атомарных свопа ждут друг друга.
+   */
+  private buildQueue(leaves: readonly TerrainLeaf[], cameraLocal: Vector3): TerrainLeaf[] {
+    let queue = leaves.filter((leaf) => {
+      const key = terrainNodeKey(leaf)
+      return !this.live.has(key) && !this.pending.has(key) && !this.failed.has(key)
+    })
+    if (queue.length + this.pool.liveCount > this.pool.maxLivePatches) {
+      const merges = new Set<number>()
+      for (const [key, entry] of this.live) {
+        if (this.lastWanted.has(key)) continue
+        const ancestor = liveAncestorKey(entry.address, this.isWanted)
+        if (ancestor !== -1 && !this.failed.has(ancestor)) merges.add(ancestor)
+      }
+      if (merges.size > 0) queue = queue.filter((leaf) => merges.has(terrainNodeKey(leaf)))
+    }
+    if (queue.length < 2) return queue
+    if (!this.field.bedrock?.landforms) return queue.sort(byBuildPriority)
+
+    // Подготавливаем соседнюю область, пока камера ещё подходит к краю.
+    // Меряем расстояние до видимого родителя, поскольку его дети должны
+    // появиться одновременно. В пределах трети ширины патча один уровень
+    // детализации равноценен 1/8 ширины. Затем снова решает экранная ошибка.
+    // Проекция на каждую грань учитывает и соседей через ребро куба.
+    // Иначе узкая полоса в поле зрения могла оставаться на L1 вплоть
+    // до завершения L12 прямо под камерой.
+    for (let face = 0; face < CUBE_FACES; face++) {
+      projectToCubeFace(face, cameraLocal, this.cameraUv[face])
+      this.cameraUv[face].addScalar(1).multiplyScalar(0.5)
+    }
+    const priority = new Map<TerrainLeaf, number>()
+    for (const leaf of queue) {
+      const parent = this.live.get(liveAncestorKey(leaf, this.isVisible))?.address
+      if (!parent) continue
+      const uv = this.cameraUv[leaf.face]
+      const n = 2 ** parent.level
+      const dx = Math.abs(uv.x * n - parent.i - 0.5)
+      const dy = Math.abs(uv.y * n - parent.j - 0.5)
+      const distance = Math.max(0, Math.max(dx, dy) - 0.5)
+      if (distance <= 1 / 3)
+        priority.set(leaf, Math.max(0, 1 + this.field.maxDetailLevel - parent.level - distance * 8))
+    }
+    return queue.sort((a, b) => (priority.get(b) ?? 0) - (priority.get(a) ?? 0) || byBuildPriority(a, b))
+  }
+
   public dispose(): void {
+    if (this.disposed) return
     this.frameContext = null
     this.disposed = true
+    this.readyCallbacks.length = 0
     unregisterTerrainGroup(this)
     // слоты запрошенных патчей — назад в пул: их меши в сцену не входили,
     // разбирать (disposeSceneTree) нечего, геометрию снимет pool.dispose()
     for (const { handle } of this.pending.values()) this.pool.release(handle)
     this.pending.clear()
     for (const { handle } of this.live.values()) {
+      for (const child of [...handle.mesh.children]) disposeSceneTree(child)
+      this.remove(handle.mesh)
       this.pool.release(handle)
-      disposeSceneTree(handle.mesh)
     }
     this.live.clear()
+    for (const child of [...this.children]) disposeSceneTree(child)
     this.pool.dispose()
+    this.patchMaterial.dispose()
     this.builder.release(this.field)
   }
 
@@ -520,13 +548,6 @@ abstract class TerrainPatchGroup extends Group {
     const requestId = this.nextRequestId++
     this.pending.set(key, { handle, address, requestId, initial })
 
-    // юбка закрывает недобор ГРУБОГО соседа, не свой: фрустум-гейт допускает
-    // перепад до двух уровней (сосед вне фрустума не сплитится), поэтому
-    // глубина берётся по ε(level−2); на глубоких уровнях (L7–L8) ε мала,
-    // стенка — метры при патче в километры
-    const skirtLevel = Math.max(TERRAIN_QUADTREE_MIN_LEVEL, address.level - 2)
-    const skirtDepthUnits = toThreeJSUnits((this.field.geometricErrorMeters(skirtLevel) + CLEARANCE_MARGIN_METERS) / 1000)
-
     this.builder.request(
       {
         field: this.field,
@@ -535,7 +556,7 @@ abstract class TerrainPatchGroup extends Group {
         j: address.j,
         level: address.level,
         segments: TERRAIN_PATCH_SEGMENTS,
-        skirtDepthUnits,
+        skirtDepthUnits: skirtDepthUnits(this.field, address.level),
         wrap: this.detailWrap,
         // корень без родителя: нулевые дельты
         morph: this.morphEnabled ? address.level > TERRAIN_QUADTREE_MIN_LEVEL : null
@@ -587,7 +608,7 @@ abstract class TerrainPatchGroup extends Group {
     this.configurePatchMesh(entry.handle.mesh)
     this.add(entry.handle.mesh)
     entry.handle.mesh.visible = entry.initial
-    const live: LiveEntry = { handle: entry.handle, address: entry.address, morph: 0, target: 0 }
+    const live: LiveEntry = { handle: entry.handle, address: entry.address, morph: 0, target: 0, shortEdges: 0 }
     // слот из пула несёт m прошлого владельца
     this.resetMorph(live, 0)
     this.live.set(key, live)
@@ -620,7 +641,7 @@ abstract class TerrainPatchGroup extends Group {
   private mergeWaits(entry: LiveEntry, ancestorKey: number): boolean {
     const ancestor = this.live.get(ancestorKey)
     if (!ancestor || ancestor.handle.mesh.visible || ancestor.address.level !== entry.address.level - 1) return false
-    if (!this.childrenVisible(ancestor.address)) return false
+    if (!this.allChildren(ancestor.address, this.isVisible)) return false
 
     entry.target = 1
     const { face, level, i, j } = ancestor.address
@@ -632,24 +653,13 @@ abstract class TerrainPatchGroup extends Group {
     return false
   }
 
-  /** Между узлом и уровнем topLevel (не включая) есть живой видимый предок. */
-  private visibleBetween(address: TerrainNodeAddress, topLevel: number): boolean {
-    for (let level = address.level - 1; level > topLevel; level--) {
-      const delta = address.level - level
-      const entry = this.live.get(nodeKeyOf(address.face, level, address.i >> delta, address.j >> delta))
-      if (entry?.handle.mesh.visible) return true
-    }
-    return false
-  }
-
-  /** Все четыре прямых ребёнка узла живы и видимы. */
-  private childrenVisible(address: TerrainNodeAddress): boolean {
+  /** Все четыре прямых ребёнка удовлетворяют условию свопа на один уровень. */
+  private allChildren(address: TerrainNodeAddress, test: (key: number) => boolean): boolean {
     const { face, level, i, j } = address
-    if (level >= TERRAIN_QUADTREE_MAX_LEVEL) return false
+    if (level >= this.field.maxDetailLevel) return false
     for (let di = 0; di < 2; di++) {
       for (let dj = 0; dj < 2; dj++) {
-        const child = this.live.get(nodeKeyOf(face, level + 1, 2 * i + di, 2 * j + dj))
-        if (!child || !child.handle.mesh.visible) return false
+        if (!test(nodeKeyOf(face, level + 1, 2 * i + di, 2 * j + dj))) return false
       }
     }
     return true

@@ -58,6 +58,61 @@ describe('terrainShadowMarch: уступ высотой H', () => {
     expect(terrainShadowMarch(cliff, dirAt(far, 0.5), sunTowardWest(far, ELEV), params)).toBe(1)
   })
 
+  it('тень узкой горки начинается у её основания на каменистом рельефе', () => {
+    const top = 0.25
+    const texel = params.texelAngle * R
+    const width = arcU(texel)
+    // Один поднятый тексель, его линейная интерполяция и низкое солнце.
+    const peak: HeightSampler = ([u]) => 0.65 * texel * Math.max(0, 1 - Math.abs(u - top) / width)
+    const field = { ...params, rockDetail: true }
+    const at = (cells: number) => {
+      const u = top + cells * width
+      return terrainShadowMarch(peak, dirAt(u, 0.5), sunTowardWest(u, Math.atan(0.25)), field)
+    }
+    expect(at(0)).toBe(1)
+    for (const cells of [0.86, 1, 1.25, 1.5, 1.75]) expect(at(cells), String(cells)).toBe(0)
+    expect(at(3)).toBe(1)
+  })
+
+  it('не оставляет светлых просветов в длинной тени узкой вершины', () => {
+    const field = {
+      radius: 1821600, texelAngle: (2 * Math.PI) / 4096,
+      maxDist: 150000, penumbraTan: 0.005, rockDetail: true, heightMax: 12500
+    }
+    const width = field.texelAngle / (2 * Math.PI)
+    const peak: HeightSampler = ([u]) => {
+      const t = Math.max(0, 1 - Math.abs(u - 0.25) / (2.4 * width))
+      return 9500 * t * t * (3 - 2 * t)
+    }
+    const elevation = 0.065
+    const lightAt = (cells: number) => {
+      const u = 0.25 + cells * width
+      return terrainShadowMarch(peak, dirAt(u, 0.5), sunTowardWest(u, elevation), field)
+    }
+    // Луч, направленный на вершину, остаётся ниже неё до 34-й ячейки
+    // даже с кривизной планеты, смещением начальной точки и полутенью.
+    const theta = 33 * field.texelAngle
+    const above = field.radius * (Math.cos(elevation) / Math.cos(elevation + theta) - 1)
+    const s = field.radius * Math.sin(theta) / Math.cos(elevation + theta)
+    expect(above + s * field.penumbraTan + field.radius * field.texelAngle * TERRAIN_SHADOW_BIAS_SLOPE).toBeLessThan(9500)
+    const samples = Array.from({ length: 401 }, (_, i) => lightAt(8 + i / 16))
+    expect(Math.max(...samples)).toBeLessThan(0.01)
+    expect(lightAt(38)).toBe(1)
+  })
+
+  it('останавливается выше максимума карты и проверяет тень за терминатором', () => {
+    let calls = 0
+    const flat: HeightSampler = () => {
+      calls++
+
+      return 0
+    }
+    const field = { ...params, heightMax: 1300, rockDetail: true }
+    expect(terrainShadowMarch(flat, dirAt(0.3, 0.5), sunTowardWest(0.3, Math.PI / 3), field)).toBe(1)
+    expect(calls).toBeLessThanOrEqual(3)
+    expect(terrainShadowMarch(flat, dirAt(0.3, 0.5), sunTowardWest(0.3, -0.3), field)).toBe(0)
+  })
+
   it('плоская карта — везде 1, ложной тени нет', () => {
     const flat: HeightSampler = () => 1000
     for (const u of [0.1, 0.5, 0.9]) {

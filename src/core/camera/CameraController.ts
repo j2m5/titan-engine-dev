@@ -2,6 +2,9 @@ import { EventEmitter } from '@/core/framework/EventEmitter'
 import { Object3D, Vector3 } from 'three'
 import { clamp } from 'three/src/math/MathUtils'
 
+// Скорости камеры в км/с. На малой высоте нужен шаг меньше метра за кадр.
+export const MIN_CAMERA_SPEED_KM_S = 0.001
+
 export type CameraFollowUpdate = {
   displacement: Vector3
   targetPosition: Vector3
@@ -12,7 +15,7 @@ export type CameraFollowUpdate = {
  * колеса перенесена из cameraStore 1:1; стор теперь зеркалит speed.
  */
 class CameraController extends EventEmitter<{ change: [] }> {
-  public readonly minSpeed: number = 10
+  public readonly minSpeed: number = MIN_CAMERA_SPEED_KM_S
   public readonly maxSpeed: number = 150000000 * 30
 
   private _speed: number = 100000

@@ -45,6 +45,19 @@ function upload(handle: PatchHandle): void {
 const attr = (handle: PatchHandle, name: string) => handle.geometry.getAttribute(name) as BufferAttribute
 
 describe('куча слота: массив живёт только до заливки', () => {
+  it('submits the entire next patch after a pending partial skirt update', () => {
+    const { handle } = terrainSlot()
+    applyPatchResult(handle, build())
+    upload(handle)
+    const position = attr(handle, 'position')
+    position.addUpdateRange(3 * (SEGMENTS + 1) ** 2, 12 * SEGMENTS)
+    const next = build()
+    applyPatchResult(handle, next)
+    expect(position.array).toBe(next.arrays.positions)
+    expect(position.updateRanges).toHaveLength(0)
+    expect(handle.mesh.frustumCulled).toBe(false)
+  })
+
   it('приход подставляет массивы результата без копии', () => {
     const { handle } = terrainSlot()
     const result = build()

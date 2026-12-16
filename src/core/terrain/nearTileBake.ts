@@ -17,6 +17,13 @@ export interface NearTileParams {
  * Значение heightMeters(tileToDirInto(x, y)) − heightMeters(центр).
  */
 export function buildNearTileHeights(field: TerrainHeightField, p: NearTileParams): Float32Array {
+  const tile = createNearTileBake(field, p)
+  tile.advance(p.texels)
+  return tile.heights
+}
+
+/** Курсор принадлежит одной плитке. Между порциями воркер может обработать патчи, используя то же поле. */
+export function createNearTileBake(field: TerrainHeightField, p: NearTileParams) {
   const { center, east, north, texels, texelMeters } = p
   const radiusMeters = field.radiusKm * 1000
   const out = new Float32Array(texels * texels)
@@ -24,13 +31,19 @@ export function buildNearTileHeights(field: TerrainHeightField, p: NearTileParam
   const d: Vec3 = [0, 0, 0]
   const h0 = field.heightMeters(scratch.set(center[0], center[1], center[2]))
 
-  for (let j = 0; j < texels; j++) {
-    const y = texelCenter(j, texels, texelMeters)
-    for (let i = 0; i < texels; i++) {
-      tileToDirInto(texelCenter(i, texels, texelMeters), y, center, east, north, radiusMeters, d)
-      out[j * texels + i] = field.heightMeters(scratch.set(d[0], d[1], d[2])) - h0
+  let j = 0
+  return {
+    heights: out,
+    advance(rows: number): boolean {
+      const end = Math.min(texels, j + rows)
+      for (; j < end; j++) {
+        const y = texelCenter(j, texels, texelMeters)
+        for (let i = 0; i < texels; i++) {
+          tileToDirInto(texelCenter(i, texels, texelMeters), y, center, east, north, radiusMeters, d)
+          out[j * texels + i] = field.heightMeters(scratch.set(d[0], d[1], d[2])) - h0
+        }
+      }
+      return j === texels
     }
   }
-
-  return out
 }

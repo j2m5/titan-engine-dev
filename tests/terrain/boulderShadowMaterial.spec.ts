@@ -54,12 +54,60 @@ it('retains shared shadow uniforms through streaming and resets their active sta
   }
 })
 
-it('does not add the shadow sampler to an ice shader', () => {
+it('softens grain normals on regolith alone without changing the streamed terrain or ledge scale', () => {
+  const parent = new TerrainMaterial(Actor.find(8)!)
+  const rocks = new TerrainBoulderMaterial(parent)
+  try {
+    const original = parent.uniforms.uDetailNormalScale.value
+    const scale = rocks.uniforms.uDetailScale.value
+    const normal = rocks.uniforms.uDetailNormalScale
+    const initial = normal.value
+    parent.defines = { USE_REGOLITH: true, USE_ROCK_DETAIL: true }
+    rocks.sync(parent)
+    expect(normal.value).toBeGreaterThan(0.25)
+    expect(normal.value).toBeLessThan(0.42)
+    expect(parent.uniforms.uDetailNormalScale.value).toBe(original)
+    expect(rocks.uniforms.uDetailScale.value).toBe(scale)
+    for (const defines of [{ USE_REGOLITH: true }, { USE_ROCK_DETAIL: true }]) {
+      parent.defines = defines
+      rocks.sync(parent)
+      expect(normal.value).toBe(initial)
+    }
+  } finally {
+    rocks.dispose()
+    parent.dispose()
+  }
+})
+
+it('lets polished ice blocks glint and returns to a matte surface when the parent resets', () => {
+  const parent = new TerrainMaterial(Actor.find(21)!)
+  const blocks = new TerrainBoulderMaterial(parent)
+  try {
+    parent.defines = { USE_TERRAIN_ICE: '1', USE_TERRAIN_DETAIL: '1', USE_TERRAIN_GLINT: '1' }
+    blocks.sync(parent)
+    expect(blocks.defines.USE_TERRAIN_GLINT).toBe('1')
+    expect(blocks.uniforms.uIceGlintStrength).toBe(parent.uniforms.uIceGlintStrength)
+    parent.defines = { USE_TERRAIN_DETAIL: '1', USE_TERRAIN_GLINT: '1' }
+    blocks.sync(parent)
+    expect(blocks.defines.USE_TERRAIN_GLINT).toBeUndefined()
+    parent.defines = {}
+    blocks.sync(parent)
+    expect(blocks.defines.USE_TERRAIN_ICE).toBeUndefined()
+  } finally {
+    blocks.dispose()
+    parent.dispose()
+  }
+})
+
+it('reserves the shadow sampler on ice and waits for a resident layer before darkening it', () => {
   const moon = new TerrainMaterial(Actor.find(21)!)
   try {
     moon.updateMaterial()
-    expect(moon.defines.USE_BOULDER_SHADOW).toBeUndefined()
+    expect(moon.defines.USE_BOULDER_SHADOW).toBe('1')
     expect(moon.uniforms.uBoulderShadowStrength.value).toBe(0)
+    expect(moon.uniforms.uBoulderShadowMap.value).toBeNull()
+    moon.resetMaterial()
+    expect(moon.defines.USE_BOULDER_SHADOW).toBeUndefined()
   } finally {
     moon.dispose()
   }

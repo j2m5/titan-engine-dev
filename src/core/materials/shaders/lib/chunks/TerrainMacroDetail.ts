@@ -218,6 +218,11 @@ export const terrainMacroDetailFunctions = /* glsl */ `
       occlusion *= max(1.0 - TERRACE_SHADE * k * max(tp.x, 0.0), 0.0);
       // тень кромки на площадке ниже — только прямой свет (хост: directGain)
       terraceShadow = terraceCastShadow(terracePhase, tp.x, k, dot(sunLocal, dirLocal), -dot(sunLocal, d), slopeLen, terracePhaseFootprint);
+      #ifdef USE_ROCK_DETAIL
+        // Мелкая ступень покрывает лишь часть обнажения. При скользящем
+        // свете убывать должна и площадь тени, иначе видны изогипсы.
+        terraceShadow = mix(1.0, terraceShadow, smoothstep(0.0, 0.67, k));
+      #endif
     }
   }
 
@@ -262,6 +267,24 @@ export const terrainMacroDetailFunctions = /* glsl */ `
     // След фазы на пиксель — ширина сглаживания края тени уступа
     float terracePhaseFootprint = fwidth(vHeightMeters) / max(uMacroTerraceStepMeters, 1e-3);
 
+    float fbmWeight = 1.0 - vMidShade.y;
+    #ifdef USE_ROCK_DETAIL
+      // Протяжённые борозды и кромки полок становятся параллельными
+      // штрихами, когда шаг пикселя близок к ширине самой борозды.
+      // Гасим и профиль, и его тень до потери поперечной детализации.
+      float resolved = 1.0 - smoothstep(0.019, 0.065, footprint);
+      streakWeight *= resolved;
+      terraceWeight *= resolved;
+      // Часть перепада уже передаёт сама сетка. Оставшийся уступ
+      // должен растворяться по вертикальному следу на крутой стене.
+      terraceWeight *= (1.0 - 0.55 * vMidShade.y) * (1.0 - smoothstep(0.032, 0.19, terracePhaseFootprint));
+
+      // SlopeNormal отфильтровал часть наклона сетки. Возвращаем эту
+      // долю в отфильтрованные октавы fbm, пока видны сами крупные гряды.
+      float missing = (1.0 - terrainTiltWeight(dirLocal)) * (1.0 - smoothstep(0.075, 0.40, footprint));
+      fbmWeight += 0.78 * vMidShade.y * missing;
+    #endif
+
     float eastLen = length(eastLocal);
     if (eastLen < 1e-4) return; // полюс: тангенс вырожден
 
@@ -290,10 +313,10 @@ export const terrainMacroDetailFunctions = /* glsl */ `
     vec3 g = f.xyz;
     vec3 gradTangent = g - dirLocal * dot(g, dirLocal);
     // Наклон = (амплитуда/период)·grad: домен в периодах, ∂/∂s = (1/P)·∂/∂q.
-    // Наклон и альбедо пиксельного fbm — только там, где полосы B нет (vMidShade.y — её доля на уровне, взвешенная огибающей)
-    nLocal = normalize(nLocal - (1.0 - vMidShade.y) * uMacroNormalScale * MACRO_RELIEF_ASPECT * contrast * gradTangent);
+    // У наклона и яркости одна доля неразрешённой сеткой детали.
+    nLocal = normalize(nLocal - fbmWeight * uMacroNormalScale * MACRO_RELIEF_ASPECT * contrast * gradTangent);
 
-    albedoMul *= clamp(1.0 + uMacroStrength * contrast * h * (1.0 - vMidShade.y), 0.0, 2.0);
+    albedoMul *= clamp(1.0 + uMacroStrength * contrast * h * fbmWeight, 0.0, 2.0);
     // геометрия полосы: гребни светлее, лощины темнее — там же, где бугры
     albedoMul *= clamp(1.0 + uMidbandShade * distFade * vMidShade.x, 0.0, 2.0);
 

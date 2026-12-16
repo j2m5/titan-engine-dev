@@ -228,6 +228,7 @@ export class SceneCloudComposition {
   }
   public dispose(): void {
     this.cancelPreparation()
+    this.warmup.dispose()
     try {
       this.near?.composer.dispose()
     } finally {

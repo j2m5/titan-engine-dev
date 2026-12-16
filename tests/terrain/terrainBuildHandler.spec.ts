@@ -20,6 +20,45 @@ import {
 type BuiltMessage = Extract<FromWorkerMessage, { type: 'built' }>
 
 describe('terrainBuildHandler: чистый обработчик сообщений воркера', () => {
+  it('lets a surface patch through during a near-shadow bake without changing any shadow texels', () => {
+    const state = createWorkerState()
+    const field = makeField()
+    const params = nearParams([0.3, 0.5, 0.8], 67, 64)
+    const jobs: Array<() => ReturnType<typeof handleWorkerMessage>> = []
+    handleWorkerMessage(state, registerFieldMessage(field, 3).message)
+    const message = { type: 'buildNearTile' as const, requestId: 7, fieldId: 3, params }
+    expect(handleWorkerMessage(state, message, (job) => jobs.push(job))).toBeNull()
+    expect(jobs.shift()!()).toBeNull()
+    const patch = handleWorkerMessage(state, buildMessageFor(patchJob(field, 0, 0, 0), 8, 3))
+    expect(patch?.message).toMatchObject({ type: 'built', requestId: 8 })
+    let response: ReturnType<typeof handleWorkerMessage> = null
+    for (let i = 0; jobs.length && i <= params.texels; i++) {
+      expect(jobs).toHaveLength(1)
+      response = jobs.shift()!()
+      if (response) break
+    }
+    expect(jobs).toHaveLength(0)
+    if (response?.message.type !== 'nearTileBuilt') throw new Error('Missing completed tile')
+    expect(response.message.requestId).toBe(7)
+    expect(response.transfer[0]).toBe(response.message.heights)
+    expect(new Uint8Array(response.message.heights)).toEqual(new Uint8Array(buildNearTileHeights(field, params).buffer))
+  })
+
+  it('cancels a partial tile after field release instead of sampling another body', () => {
+    const state = createWorkerState()
+    const field = makeField()
+    const params = nearParams([0, 1, 0], 64, 64)
+    const jobs: Array<() => ReturnType<typeof handleWorkerMessage>> = []
+    handleWorkerMessage(state, registerFieldMessage(field, 3).message)
+    const message = { type: 'buildNearTile' as const, requestId: 8, fieldId: 3, params }
+    expect(handleWorkerMessage(state, message, (job) => jobs.push(job))).toBeNull()
+    expect(jobs.shift()!()).toBeNull()
+    handleWorkerMessage(state, { type: 'releaseField', fieldId: 3 })
+    handleWorkerMessage(state, registerFieldMessage(field, 3).message)
+    expect(jobs.shift()!()).toEqual({ message: { type: 'nearTileCancelled', requestId: 8 }, transfer: [] })
+    expect(jobs).toHaveLength(0)
+  })
+
   it('registerField из копии карты + build → все массивы (с морф-тройкой) бит-в-бит с постройкой на главном поле', () => {
     const field = makeField()
     const state = createWorkerState()

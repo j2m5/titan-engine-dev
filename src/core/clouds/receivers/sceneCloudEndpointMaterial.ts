@@ -1,5 +1,29 @@
 import { ShaderMaterial } from 'three'
 
+/**
+ * A terrain patch can disappear while its cloud-shadow variant is linking.
+ * The owner releases its textures immediately. Keep Three's program reference
+ * until the driver finishes, even if the body is no longer being drawn.
+ */
+export class SceneCloudNearMaterial extends ShaderMaterial {
+  private links = 0
+  private retired = false
+
+  public retainLink(): void {
+    this.links++
+  }
+
+  public releaseLink(): void {
+    if (--this.links === 0 && this.retired) super.dispose()
+  }
+
+  public override dispose(): void {
+    if (this.retired) return
+    this.retired = true
+    if (this.links === 0) super.dispose()
+  }
+}
+
 const hookIds = new WeakMap<object, number>()
 let nextHookId = 0
 const signatures = new WeakMap<

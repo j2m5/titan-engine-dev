@@ -21,6 +21,8 @@ import {
 } from '@/core/terrain/terrainPatchBuilder'
 import { TerrainMaterial } from '@/core/materials/TerrainMaterial'
 import { TerrainHeightField } from '@/core/terrain/TerrainHeightField'
+import { midbandParamsOf } from '@/core/terrain/midbandParams'
+import { cubeFaceDirection } from '@/core/terrain/cubeSphere'
 import { Actor } from '@/core/models/Actor'
 import { resourceStorage } from '@/core/services/ResourceStorage'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
@@ -33,8 +35,9 @@ import {
   TERRAIN_QUADTREE_MIN_LEVEL,
   type TerrainNodeAddress
 } from '@/core/terrain/terrainQuadtreeSelect'
-import { fullyCovered, patchMeshes, unbackedHiddenAddresses } from './coverageHelpers'
+import { addressOf, fullyCovered, patchMeshes, unbackedHiddenAddresses } from './coverageHelpers'
 import { makeFrameClock } from './frameClock'
+import * as quadtree from '@/core/terrain/terrainQuadtreeSelect'
 
 // TerrainPatchGroup абстрактен — минимальный конкретный подкласс без
 // специализации (материал/хуки TerrainSphere/WaterSphere здесь не нужны),
@@ -46,9 +49,10 @@ class TestPatchGroup extends TerrainPatchGroup {
     renderer: WebGLRenderer,
     maxLivePatches?: number,
     nowMs?: () => number,
-    builder?: TerrainPatchBuilder
+    builder?: TerrainPatchBuilder,
+    morph = false
   ) {
-    super(field, material, renderer, maxLivePatches, undefined, undefined, nowMs, builder)
+    super(field, material, renderer, maxLivePatches, undefined, undefined, nowMs, builder, morph)
   }
 }
 
@@ -263,7 +267,203 @@ describe('сбой постройки патча', () => {
   })
 })
 
+function childLeaves(a: TerrainNodeAddress, sse: number): quadtree.TerrainLeaf[] {
+  return [0, 1, 2, 3].map((q) => ({
+    face: a.face,
+    level: a.level + 1,
+    i: 2 * a.i + (q % 2),
+    j: 2 * a.j + (q >> 1),
+    visible: true,
+    sse
+  }))
+}
+
+describe('TerrainPatchGroup при смене области детализации', () => {
+  beforeEach(() => seedPlaceholderKeys())
+  afterEach(() => resourceStorage.deleteAllTextures())
+
+  it('only settles after queued, hidden and morphing replacements have finished', () => {
+    let now = 0
+    const group = new TestPatchGroup(makeField(), new TerrainMaterial(moon()), makeRenderer(), 64, () => (now += 10), undefined, true)
+    const [root, ...others] = patchMeshes(group).map(addressOf)
+    const leaves = others.map((a) => ({ ...a, visible: true, sse: 1 })).concat(childLeaves(root, 10))
+    const select = vi.spyOn(quadtree, 'selectTerrainNodes').mockReturnValue({ leaves, split: new Set() })
+    const ctx = makeCtx(0.3)
+    try {
+      expect(group.ready).toBe(true)
+      expect(group.settled).toBe(false)
+      for (let frame = 0; frame < 4; ++frame) {
+        updateTerrainFrame(group, ctx)
+        // The synchronous builder has no pending jobs even with unfinished siblings.
+        expect(group.pendingCount).toBe(0)
+        expect(group.settled).toBe(false)
+      }
+      expect(group.stats()).toMatchObject({ live: leaves.length, visible: leaves.length })
+      updateTerrainFrame(group, { ...ctx, delta: config('terrain.lod.morphSeconds') + 0.1 })
+      expect(group.settled).toBe(true)
+    } finally {
+      select.mockRestore()
+      group.dispose()
+    }
+    expect(group.settled).toBe(false)
+  })
+
+  it('prefetches a nearby face across the cube seam ahead of distant high-error nodes', () => {
+    const field = new TerrainHeightField(
+      { width: 16, height: 8, minMeters: 0, maxMeters: 0, data: new Uint16Array(128) },
+      1737.4,
+      midbandParamsOf(moon())
+    )
+    let now = 0
+    const group = new TestPatchGroup(field, new TerrainMaterial(moon()), makeRenderer(), 64, () => (now += 10))
+    const ctx = makeCtx(0.3)
+    // Just inside +X, approaching -Y. Both sides use quadrant (1, 0).
+    cubeFaceDirection(0, 0.74, -0.995, ctx.camera.position).setLength(toThreeJSUnits(1737.7))
+    const leaves = patchMeshes(group).map(addressOf).flatMap((a) => {
+      if (a.i === 1 && a.j === 0 && (a.face === 0 || a.face === 3)) return childLeaves(a, 10)
+      if (a.face === 1 && !a.i && !a.j) return childLeaves(a, 200)
+      return [{ ...a, visible: true, sse: 1 }]
+    })
+    const select = vi.spyOn(quadtree, 'selectTerrainNodes').mockReturnValue({ leaves, split: new Set() })
+    try {
+      const advance = () => {
+        for (let i = 0; i < 4; ++i) updateTerrainFrame(group, ctx)
+        expect(fullyCovered(group)).toBe(true)
+        return patchMeshes(group)
+          .filter((mesh) => mesh.visible && addressOf(mesh).level === 2)
+          .map((mesh) => addressOf(mesh).face)
+          .sort()
+      }
+      expect(advance()).toEqual([0, 0, 0, 0])
+      expect(advance()).toEqual([0, 0, 0, 0, 3, 3, 3, 3])
+    } finally {
+      select.mockRestore()
+      group.dispose()
+    }
+  })
+
+  it('finishes the region under the camera and prepares the closest boundary before distant refinements', () => {
+    const field = new TerrainHeightField(
+      { width: 16, height: 8, minMeters: 0, maxMeters: 0, data: new Uint16Array(128) },
+      1737.4,
+      midbandParamsOf(moon())
+    )
+    let now = 0,
+      cost = 0
+    const group = new TestPatchGroup(field, new TerrainMaterial(moon()), makeRenderer(), 1024, () => (now += cost))
+    const ctx = makeCtx(0.3)
+    // Five percent of a patch width from the eastern edge of (64, 64).
+    cubeFaceDirection(0, 0.95 / 64, 0.5 / 64, ctx.camera.position).setLength(toThreeJSUnits(1737.7))
+    const select = vi.spyOn(quadtree, 'selectTerrainNodes')
+    try {
+      let coarse: quadtree.TerrainLeaf[] = patchMeshes(group).map((mesh) => ({
+        ...addressOf(mesh),
+        visible: true,
+        sse: 1
+      }))
+      // Refine only the central branch of face +X down to the four L7 neighbours.
+      for (let level = 1; level < 7; level++) {
+        const center = 2 ** (level - 1)
+        coarse = coarse.flatMap((a) =>
+          a.face === 0 && a.level === level && a.i === center && a.j === center ? childLeaves(a, 10) : [a]
+        )
+      }
+      select.mockReturnValue({ leaves: coarse, split: new Set() })
+      updateTerrainFrame(group, ctx)
+      expect(group.stats().visible).toBe(coarse.length)
+
+      const leaves = coarse.flatMap((a) => {
+        if (a.level !== 7 || a.face !== 0) return [a]
+        const sse = a.j === 65 ? 80 : a.i === 65 ? 20 : 10
+        return childLeaves(a, sse)
+      })
+      select.mockReturnValue({ leaves, split: new Set() })
+      cost = 10
+      const next = () => {
+        for (let frame = 0; frame < 4; ++frame) updateTerrainFrame(group, ctx)
+        expect(fullyCovered(group)).toBe(true)
+        return patchMeshes(group)
+          .filter((mesh) => mesh.visible && addressOf(mesh).level === 8)
+          .map((mesh) => addressOf(mesh).i)
+          .sort()
+      }
+      expect(next()).toEqual([128, 128, 129, 129])
+      expect(next()).toEqual([128, 128, 129, 129, 130, 130, 131, 131])
+      next()
+      next()
+      expect(group.stats()).toMatchObject({ live: leaves.length, visible: leaves.length })
+    } finally {
+      select.mockRestore()
+      group.dispose()
+    }
+  })
+
+  it.each(['split', 'merge'])(
+    'never reveals a hidden quadrant on %s while its visible root awaits siblings',
+    (mode) => {
+      // Exactly one build per frame. The camera changes its mind about a
+      // quadrant before the three neighbours replacing the root are ready.
+      let now = 0
+      const group = makeGroup(() => (now += 10))
+      const roots = patchMeshes(group).map(addressOf)
+      const [root, ...others] = roots
+      const select = vi.spyOn(quadtree, 'selectTerrainNodes')
+      const ctx = makeCtx(0.3)
+      const [first, ...siblings] = childLeaves(root, 10)
+      const rest = [...siblings, ...others.map((a) => ({ ...a, visible: false, sse: 1 }))]
+      const coarse = [{ ...first, sse: 20 }, ...rest]
+      const fine = [...childLeaves(first, 30), ...rest]
+      const start = mode === 'split' ? coarse : fine
+      const finish = mode === 'split' ? fine : coarse
+      try {
+        select.mockReturnValue({ leaves: start, split: new Set() })
+        updateTerrainFrame(group, ctx)
+        expect(group.stats()).toMatchObject({ live: 25, visible: 24 })
+        select.mockReturnValue({ leaves: finish, split: new Set() })
+        for (let frame = 0; frame < 8; frame++) {
+          updateTerrainFrame(group, ctx)
+          expect(fullyCovered(group)).toBe(true)
+          const visible = patchMeshes(group).filter((mesh) => mesh.visible)
+          const area = visible.reduce((sum, mesh) => sum + 4 ** -addressOf(mesh).level, 0)
+          expect(area).toBe(6)
+        }
+        expect(group.stats()).toMatchObject({ live: finish.length, visible: finish.length })
+      } finally {
+        select.mockRestore()
+        group.dispose()
+      }
+    }
+  )
+
+  it('finishes a low-altitude relocation even if the old and new detailed sets cannot coexist', () => {
+    // Both destinations use 27 slots. Only one is free during the turn.
+    // Requesting a visible child first would block the off-screen parent forever.
+    const group = makeGroup(() => 0, 28)
+    const roots = patchMeshes(group).map(addressOf)
+    const select = vi.spyOn(quadtree, 'selectTerrainNodes')
+    const ctx = makeCtx(0.3)
+    try {
+      for (const root of [roots[0], roots[4], roots[9], roots[0]]) {
+        const leaves = roots.filter((r) => r !== root).map((r) => ({ ...r, visible: false, sse: 1 }))
+        leaves.push(...childLeaves(root, 40))
+        select.mockReturnValue({ leaves, split: new Set([terrainNodeKey(root)]) })
+        for (let frame = 0; frame < 6; frame++) {
+          updateTerrainFrame(group, ctx)
+          expect(fullyCovered(group)).toBe(true)
+        }
+        expect(group.stats()).toMatchObject({ live: 27, visible: 27, pending: 0 })
+        const actual = patchMeshes(group).map((mesh) => terrainNodeKey(addressOf(mesh)))
+        expect(new Set(actual)).toEqual(new Set(leaves.map(terrainNodeKey)))
+      }
+    } finally {
+      select.mockRestore()
+      group.dispose()
+    }
+  })
+})
+
 describe('клапан пула', () => {
+
   beforeEach(() => seedPlaceholderKeys())
   afterEach(() => resourceStorage.deleteAllTextures())
 

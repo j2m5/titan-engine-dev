@@ -26,6 +26,8 @@ describe('midbandParams: ручки геометрии средней полос
 
   it('дефолты и авто-длина волны', () => {
     expect(MIDBAND_DEFAULTS).toEqual({
+      landform: 'none',
+      landformSeed: 0,
       bedrockStrength: 0,
       bedrockStepMeters: 800,
       bedrockWeathering: 0,
@@ -77,10 +79,23 @@ describe('midbandParams: ручки геометрии средней полос
   it('midbandParamsOf combines lunar class geometry with the unchanged noise defaults', () => {
     expect(midbandParamsOf(Actor.find(19)!)).toEqual({
       ...MIDBAND_DEFAULTS,
+      landform: 'impact',
+      landformSeed: 19,
       bedrockStrength: 0.3,
       bedrockWeathering: 0.85,
       bedrockStepMeters: 416.6328
     })
+  })
+
+  it('keeps terrain profiles and surface seeds distinct in both the worker and the field cache', () => {
+    const moon = midbandParamsOf(Actor.find(19)!)
+    expect(midbandCacheKey(moon)).not.toBe(midbandCacheKey({ ...moon, landform: 'none' }))
+    expect(midbandCacheKey(moon)).not.toBe(midbandCacheKey({ ...moon, landformSeed: 5 }))
+    expect(midbandParamsOf(Actor.find(8)!)).toMatchObject({ landform: 'aeolian', landformSeed: 8 })
+    expect(midbandParamsOf(Actor.find(7)!)).toMatchObject({ landform: 'eroded' })
+    expect(midbandParamsOf(Actor.find(20)!)).toMatchObject({ landform: 'volcanic' })
+    expect(midbandParamsOf(Actor.find(21)!)).toMatchObject({ landform: 'ice-ridges', landformSeed: 21 })
+    expect(() => resolveMidbandParams({ landform: 'unknown' }, 'Mars')).toThrow(/Mars.*landform/)
   })
 
   it('waterLevelMeters и midbandWaterFadeMeters: из data, дефолт null; входят в ключ кеша', () => {

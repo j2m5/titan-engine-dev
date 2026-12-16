@@ -84,6 +84,12 @@ npm run cloud:manifest -- --check
 
 `npm run fetch:gaia-sky` downloads only the Gaia sky files into `public/images/textures/sky/gaia`; it does not fetch planetary resources. The Gaia sky map is by Eric Bruneton and is built from ESA Gaia DR2 and Tycho-2 catalogues; it is used with the author's permission for non-commercial purposes. For S3 mode, configure a readable endpoint and bucket with CORS that permits requests from the app.
 
+## Terrain flights
+
+With the planetary resources available, start `npm run dev` and open [Europa](http://127.0.0.1:8085/tests/terrain/flight.html#europa/descent), [Pluto](http://127.0.0.1:8085/tests/terrain/flight.html#pluto/descent), [Olympus Mons](http://127.0.0.1:8085/tests/terrain/flight.html#mars/olympus-descent) or [Tycho](http://127.0.0.1:8085/tests/terrain/flight.html#moon/tycho-descent). Adjust the port to match Vite. The development page offers 156 views and routes across Mars, the Moon, Io, Mercury and all 31 icy bodies in four systems. Press H to hide the controls. Click the scene to take over, then use WASD, R/F, right drag and the mouse wheel to fly.
+
+The [rocky terrain guide](docs/rocky-landscapes.md) and [ice terrain guide](docs/icy-landscapes.md) cover the heightmap landmarks, procedural geology, camera clearance, GPU measurements and reproducible checks. The main simulator uses the same terrain renderer.
+
 ## Tests and GPU checks
 
 `npm test -- --run` works from a clean clone without the external resource archive. Measurements of actual water textures and terrain heightmaps run only when the corresponding local files exist; Vitest reports those measurements as skipped otherwise. Water precision guards and the moonlet upload-manifest checks always run. A present but invalid water texture still fails its measurements. Use `npm run cloud:manifest -- --check` to require all runtime resources locally before uploading them.

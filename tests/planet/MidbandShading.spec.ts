@@ -43,8 +43,10 @@ describe('Полоса B в затенении: наклон по вершина
   it('альбедо и наклон fbm взвешены долей октав уровня; альбедо полосы — от midShade.x; uMacroTiltGate снят', () => {
     expect(terrainMacroDetailUniforms).not.toContain('uMacroTiltGate')
     expect(terrainMacroDetailUniforms).toContain('uniform float uMidbandShade;')
-    expect(terrainMacroDetailFunctions).toContain('(1.0 - vMidShade.y) * uMacroNormalScale * MACRO_RELIEF_ASPECT * contrast * gradTangent')
-    expect(terrainMacroDetailFunctions).toContain('albedoMul *= clamp(1.0 + uMacroStrength * contrast * h * (1.0 - vMidShade.y), 0.0, 2.0);')
+    expect(terrainMacroDetailFunctions).toContain('float fbmWeight = 1.0 - vMidShade.y;')
+    expect(terrainMacroDetailFunctions).toContain('fbmWeight += 0.78 * vMidShade.y * missing;')
+    expect(terrainMacroDetailFunctions).toContain('fbmWeight * uMacroNormalScale * MACRO_RELIEF_ASPECT * contrast * gradTangent')
+    expect(terrainMacroDetailFunctions).toContain('albedoMul *= clamp(1.0 + uMacroStrength * contrast * h * fbmWeight, 0.0, 2.0);')
     expect(terrainMacroDetailFunctions).toContain('albedoMul *= clamp(1.0 + uMidbandShade * distFade * vMidShade.x, 0.0, 2.0);')
     // счётчик вызовов snoiseGrad в исходнике чанка не вырос против арки A:
     // 1 в macroFbm (цикл по октавам) + 1 в streakPlane (вызывается трижды на

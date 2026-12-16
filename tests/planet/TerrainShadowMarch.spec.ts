@@ -3,7 +3,7 @@ import { Texture } from 'three'
 import '@/core/framework/TitanThree'
 import { AppShaderChunk } from '@/core/materials/shaders/lib/chunks'
 import { terrainShadowMarchFunctions, terrainShadowMarchUniforms } from '@/core/materials/shaders/lib/chunks/TerrainShadowMarch'
-import { TERRAIN_SHADOW_BIAS_SLOPE, TERRAIN_SHADOW_STEPS } from '@/core/materials/shaders/lib/chunks/terrainShadowMath'
+import { ROCK_SHADOW, TERRAIN_SHADOW_BIAS_SLOPE, TERRAIN_SHADOW_STEPS } from '@/core/materials/shaders/lib/chunks/terrainShadowMath'
 import { resolveTerrainLightParams } from '@/core/terrain/terrainLightParams'
 import { config } from '@/core/framework/config'
 import { TerrainShader } from '@/core/materials/shaders/TerrainShader'
@@ -57,11 +57,19 @@ describe('TerrainShadowMarch: чанк', () => {
       'vec3 p0 = dir * (R + terrainShadowHeight(dir));',
       'float texel = R * uShadowTexelAngle;',
       'float bias = texel * TERRAIN_SHADOW_BIAS_SLOPE;',
+      'float sMin = texel;',
       'float sMin = texel * 2.0;',
       'float sMax = max(uShadowMaxDistUnits, sMin * 2.0);',
       'float ratio = pow(sMax / sMin, 1.0 / float(TERRAIN_SHADOW_STEPS - 1));',
-      'float hRay = r - R;',
-      'float pen = (terrainShadowHeight(d) - hRay - bias) / max(s * uShadowPenumbraTan, 1e-6);',
+      'float hRay = r - uBodyRadiusUnits;',
+      'float height = terrainShadowHeight(d) - hRay - bias;',
+      'float pen = height / max(s * uShadowPenumbraTan, minPenumbra);',
+      'float delta = (top - radius) * (top + radius);',
+      'float limit = min(sMax, sqrt(max(0.0, projection * projection + delta)) - projection);',
+      `float first = texel * ${ROCK_SHADOW.nearStep};`,
+      `for (int i = 0; i < ${ROCK_SHADOW.steps}; ++i)`,
+      `for (int i = 0; i < ${ROCK_SHADOW.refinements}; ++i)`,
+      'float d = origin + (j == 0 ? -span : span);',
       'occl = max(occl, clamp(pen, 0.0, 1.0));',
       's *= ratio;',
       'return 1.0 - occl;'

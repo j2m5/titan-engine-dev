@@ -7,6 +7,12 @@ import { formatter } from '@/ui/helpers'
 
 describe('CameraStore: speed display boundaries', () => {
   it.each([
+    [0.001, '1 m/s'],
+    [0.0011, '1.1 m/s'],
+    [0.022, '22 m/s'],
+    [0.999, '999 m/s'],
+    [1, '1 km/s'],
+    [1.1, '1.1 km/s'],
     [LightSpeed - 1, '299,791 km/s'],
     [LightSpeed, '1 c'],
     [LightSpeed + 1, '1 c'],
@@ -19,7 +25,7 @@ describe('CameraStore: speed display boundaries', () => {
     controller.setSpeed(speed)
 
     const display = cameraStore.formatSpeed
-    expect(`${formatter().format(display.speed)} ${display.unit}`).toBe(expected)
+    expect(`${formatter(display.precision).format(display.speed)} ${display.unit}`).toBe(expected)
   })
 })
 

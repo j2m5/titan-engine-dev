@@ -51,9 +51,10 @@
  * важен и содержательно — все слои переключают вариант синхронно в одном
  * месте, а не вразнобой.
  *
- * Стохастический uv-сдвиг (hash22) — единственный механизм развязки соседних
- * вариантов: тангенциальная нормаль не зеркалится и компенсации не требует,
- * ddx/ddy остаются честными производными при чистом сдвиге uv.
+ * Каждый вариант получает свой UV-сдвиг (hash22). Для каменистого грунта
+ * добавляется квантованный поворот вместе с ddx/ddy, а касательная нормаль
+ * возвращается в исходный базис. Плавный изгиб крупной карты до расчёта
+ * производных разбивает длинные повторяющиеся полосы на пологих участках.
  *
  * Хеш — по-прежнему от КВАНТОВАННОЙ величины на каждом вызове: floor(p) в
  * vnoise (углы ячейки value noise), floor(l)/floor(l)+1 в sampleDetiled
@@ -64,9 +65,8 @@
  * (3 проекции × 4 карты, по одной выборке каждая); стохастика удваивает
  * каждую планарную выборку (2 варианта вместо одного) — 3 проекции × 2
  * варианта × 4 карты (норм. крупная, ARM, diffuse, норм. мелкая) = 24
- * выборки текстур на пиксель. Плюс 3 вызова vnoise (ALU, не выборки текстур,
- * см. «Экономика» выше). Fade по дистанции (ниже) — единственная защита от
- * оплаты этого бюджета там, где деталь всё равно не читается.
+ * выборки текстур на пиксель. Выбор варианта добавляет 3 вызова vnoise,
+ * изгиб пород ещё 3. Fade по дистанции (ниже) ограничивает эту работу.
  *
  * triplanarNormalDetiled/ArmDetiled/AlbedoDetiled принимают масштаб явным
  * параметром scale (а не читают глобальный uDetailScale) — крупный слой
@@ -258,6 +258,24 @@ export const terrainDetailFunctions = `
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
   }
 
+  #ifdef USE_ROCK_DETAIL
+    // Медленный изгиб разбивает параллельные полосы одной и той же породы.
+    // Оба поля периодичны по 1024, расчёт до dFdx/dFdy включает изгиб в mip.
+    vec3 rockDetailBend(vec3 q, vec3 l) {
+      vec3 offsets = vec3(vnoise(q.zx), vnoise(q.yz + 17.0), vnoise(q.xy + 52.0));
+      return 0.85 * (l.zxy / 8.0 - 0.5) + 0.34 * (offsets - 0.5);
+    }
+
+    // Угол сохраняет период RTC-обёртки. При сдвиге UV на полный период
+    // после поворота обе координаты снова сдвигаются на целое число тайлов.
+    mat2 rockDetailFrame(vec2 offset, float tiles) {
+      vec2 axis = offset - 0.5;
+      if (dot(axis, axis) < 1e-6) return mat2(1.0);
+      axis = round(tiles * normalize(axis)) / tiles;
+      return mat2(axis, vec2(-axis.y, axis.x));
+    }
+  #endif
+
   // Стохастическая детайлизация одной карты — непрерывный 2-тап (IQ «texture
   // repetition» technique 3 / Suslik): вариант выбирается НЕ ячейкой самого
   // uv (та схема разрывна на каждой границе ячейки текстуры), а
@@ -269,15 +287,36 @@ export const terrainDetailFunctions = `
   // результат непрерывен по построению. Производные (ddx/ddy) — от ИСХОДНОГО
   // uv, посчитаны вызывающей стороной ДО стохастического сдвига offA/offB —
   // иначе выбор мипа скачет вместе со сдвигом и на переходах виден шов.
-  vec4 sampleDetiled(sampler2D map, vec2 uv, vec2 ddx, vec2 ddy, float l) {
+  vec4 sampleDetiled(sampler2D map, vec2 uv, vec2 ddx, vec2 ddy, float l, bool tangent, float tiles) {
     float ia = floor(l);
     float f = fract(l);
     vec2 offA = hash22(vec2(ia, 3.0));
     vec2 offB = hash22(vec2(ia + 1.0, 3.0));
     float b = smoothstep(0.2, 0.8, f);
-    vec4 colA = texture2DGradEXT(map, uv + offA, ddx, ddy);
-    vec4 colB = texture2DGradEXT(map, uv + offB, ddx, ddy);
+    #ifdef USE_ROCK_DETAIL
+      mat2 aFrame = rockDetailFrame(offA, tiles);
+      mat2 bFrame = rockDetailFrame(offB, tiles);
+      vec4 colA = texture2DGradEXT(map, aFrame * uv + offA, aFrame * ddx, aFrame * ddy);
+      vec4 colB = texture2DGradEXT(map, bFrame * uv + offB, bFrame * ddx, bFrame * ddy);
+      // Наклон — производная по исходным UV. Возвращаем его транспонированной
+      // матрицей каждого варианта ДО их смешивания.
+      if (tangent) {
+        colA.xy = (colA.xy - 0.5) * aFrame + 0.5;
+        colB.xy = (colB.xy - 0.5) * bFrame + 0.5;
+      }
+    #else
+      vec4 colA = texture2DGradEXT(map, uv + offA, ddx, ddy);
+      vec4 colB = texture2DGradEXT(map, uv + offB, ddx, ddy);
+    #endif
     return mix(colA, colB, b);
+  }
+
+  vec4 sampleDetiled(sampler2D map, vec2 uv, vec2 ddx, vec2 ddy, float l, bool tangent) {
+    return sampleDetiled(map, uv, ddx, ddy, l, tangent, 1024.0);
+  }
+
+  vec4 sampleDetiled(sampler2D map, vec2 uv, vec2 ddx, vec2 ddy, float l) {
+    return sampleDetiled(map, uv, ddx, ddy, l, false);
   }
 
   // Группа uv + производные для трёх планарных проекций (zy/xz/xy) ОДНОГО
@@ -331,9 +370,9 @@ export const terrainDetailFunctions = `
   }
 
   vec3 triplanarNormalDetiled(sampler2D map, TriplanarUv t, vec3 n, vec3 w, vec3 l) {
-    vec3 tx = sampleDetiled(map, t.zy, t.zyDx, t.zyDy, l.x).xyz * 2.0 - 1.0;
-    vec3 ty = sampleDetiled(map, t.xz, t.xzDx, t.xzDy, l.y).xyz * 2.0 - 1.0;
-    vec3 tz = sampleDetiled(map, t.xy, t.xyDx, t.xyDy, l.z).xyz * 2.0 - 1.0;
+    vec3 tx = sampleDetiled(map, t.zy, t.zyDx, t.zyDy, l.x, true).xyz * 2.0 - 1.0;
+    vec3 ty = sampleDetiled(map, t.xz, t.xzDx, t.xzDy, l.y, true).xyz * 2.0 - 1.0;
+    vec3 tz = sampleDetiled(map, t.xy, t.xyDx, t.xyDy, l.z, true).xyz * 2.0 - 1.0;
     return triplanarBlendNormal(tx, ty, tz, n, w);
   }
 
@@ -370,6 +409,17 @@ export const terrainDetailFunctions = `
       float lum = dot(diffuseDetail, vec3(0.2126, 0.7152, 0.0722));
       tintOut = mix(vec3(lum), diffuseDetail, uDetailSaturation) * uDetailBrightness;
     }
+    #ifdef USE_ROCK_DETAIL
+      // Когда тайл сжимается до нескольких пикселей, отдельные камни
+      // сливаются, а крупный рисунок альбедо повторяется рядами. Оценка
+      // площади пикселя по трём проекциям учитывает и скользящий ракурс.
+      vec3 dx = vec3(t.xyDx, t.zyDx.x);
+      vec3 dy = vec3(t.xyDy, t.zyDy.x);
+      float small = smoothstep(0.017, 0.079, sqrt(length(cross(dx, dy))));
+      tintOut = mix(tintOut, vec3(1.0), 0.84 * small);
+      aoOut = mix(aoOut, 1.0, 0.66 * small);
+      nOut = normalize(mix(nOut, nLocal, 0.42 * small));
+    #endif
   }
 
   void applyTerrainDetail(inout vec3 nLocal, inout vec3 albedoMul, inout float occlusion, vec3 detailPos, vec3 detailPos2, float viewDistance, float slopeTan, float talusCoverage, inout float roughness) {
@@ -402,6 +452,9 @@ export const terrainDetailFunctions = `
       // выносим единообразно — см. докстроку чанка). Обе шкалы — свой домен,
       // считаются здесь безусловно, даже если соответствующий fade окажется
       // < 0 ниже (дешёвая ALU, не текстурная выборка).
+      #ifdef USE_ROCK_DETAIL
+        if (uDetailScale > 0.0) detailPos += rockDetailBend(detailPos * uDetailScale, l) / uDetailScale;
+      #endif
       TriplanarUv uvBig = triplanarUvFor(detailPos, uDetailScale);
       TriplanarUv uvSmall = triplanarUvFor(detailPos2, uDetailScale2);
 
@@ -415,6 +468,10 @@ export const terrainDetailFunctions = `
         // как до этой задачи. Без slope-карты slopeTan = 0 (см. вызывающую
         // сторону, TerrainShaderTemplate) — тот же эффект.
         float m = uSteepGate * smoothstep(uSteepMask.x, uSteepMask.y, slopeTan + uSteepMask.z * (l.z / 8.0 - 0.5));
+        #if defined(USE_TERRAIN_ICE) && defined(USE_TERRAIN_BOULDER)
+          // Freshly calved ice keeps the native frost grain on its vertical faces.
+          m = 0.0;
+        #endif
         // Loose deposits cover the lower riser. Fine granular normal remains;
         // the large dune normal is reduced beneath the transported material.
         m *= 1.0 - talusCoverage;

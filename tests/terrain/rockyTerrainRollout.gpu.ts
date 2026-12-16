@@ -16,6 +16,7 @@ import { Actor } from '@/core/models/Actor'
 import { TerrainMaterial } from '@/core/materials/TerrainMaterial'
 import { TerrainBoulderMaterial } from '@/core/materials/TerrainBoulderMaterial'
 import { createBoulderGeometry } from '@/core/terrain/boulderGeometry'
+import { terrainClassOf } from '@/core/terrain/terrainClass'
 import { terrainDataOf } from '@/core/terrain/terrainClassPresets'
 import { heightPathOf } from '@/core/terrain/heightPath'
 import { heightFieldStorage } from '@/core/services/HeightFieldStorage'
@@ -32,10 +33,20 @@ import { withSceneCloudMaterials } from '@/core/graphic/clouds/sceneCloudMateria
 
 /** Compile actual catalog materials after texture arrival, including procedural worlds and water-adjacent land. */
 export function checkRockyTerrainRollout() {
+  return checkTerrainRollout(false)
+}
+
+export function checkIceTerrainRollout() {
+  return checkTerrainRollout(true)
+}
+
+function checkTerrainRollout(ice: boolean) {
   const bodies = Actor.all()
     .filter((body) => heightPathOf(body) !== undefined && (terrainDataOf(body).boulderDensity ?? 0) > 0)
+    .filter((body) => terrainClassOf(body)?.startsWith('ice-') === ice)
     .all()
-  if (bodies.length !== 36) throw new Error(`Expected 36 rocky bodies, got ${bodies.length}`)
+  const expected = ice ? 31 : 36
+  if (bodies.length !== expected) throw new Error(`Expected ${expected} terrain bodies, got ${bodies.length}`)
   const paths = new Set([
     'default.png',
     'night.jpg',
@@ -88,9 +99,9 @@ export function checkRockyTerrainRollout() {
       const scene = new Scene(),
         camera = new PerspectiveCamera(50, 1, 0.01, 100),
         ground = new PlaneGeometry(2, 2),
-        rock = createBoulderGeometry(0)
+        rock = createBoulderGeometry(0, ice)
       ground.setAttribute('height', new Float32BufferAttribute([2000, 2000, 2000, 2000], 1))
-      rock.setAttribute('boulderState', new InstancedBufferAttribute(new Float32Array([1, 1]), 2))
+      rock.setAttribute('boulderState', new InstancedBufferAttribute(new Float32Array([1, 1, 0.3]), 3))
       try {
         for (const body of bodies) {
           const material = new TerrainMaterial(body, registry)
@@ -111,9 +122,19 @@ export function checkRockyTerrainRollout() {
           const boulder = new TerrainBoulderMaterial(material)
           try {
             if (
+              !material.defines.USE_TERRAIN_MACRO_DETAIL ||
+              !material.defines.USE_ROCK_DETAIL ||
+              !!material.defines.USE_TERRAIN_ICE !== ice ||
+              !!boulder.defines.USE_TERRAIN_ICE !== ice ||
+              (ice && (!material.defines.USE_TERRAIN_GLINT || !boulder.defines.USE_TERRAIN_GLINT || material.defines.USE_TERRAIN_TALUS)) ||
+              !!material.defines.USE_TERRAIN_IMPACTS !== (material.uniforms.uLandformAxis.value.w === 1) ||
+              boulder.defines.USE_TERRAIN_IMPACTS ||
+              !boulder.defines.USE_ROCK_DETAIL ||
+              !(material.uniforms.uLandformAxis.value.w > 0) ||
+              boulder.uniforms.uLandformAxis !== material.uniforms.uLandformAxis ||
               !material.defines.USE_BOULDER_SHADOW ||
               !boulder.defines.USE_BOULDER_SHADOW ||
-              material.uniforms.uTalusGate.value !== 1
+              material.uniforms.uTalusGate.value !== (ice ? 0 : 1)
             )
               throw new Error(`Incomplete material rollout: ${body.getAttribute('name')}`)
             const terrain = new Mesh<PlaneGeometry, ShaderMaterial>(ground, material),

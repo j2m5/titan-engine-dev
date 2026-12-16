@@ -8,6 +8,7 @@ import { heightFieldStorage } from '@/core/services/HeightFieldStorage'
 import { heightPathOf } from '@/core/terrain/heightPath'
 import { terrainHeightFieldKey } from '@/core/terrain/TerrainHeightField'
 import { midbandParamsOf } from '@/core/terrain/midbandParams'
+import { releaseTerrainShadowGpuHandles } from '@/core/terrain/terrainShadowMap'
 import { DynamicNode } from '@/core/renderables/utils/DynamicNode'
 import type { RenderableFactory } from '@/core/renderables/RenderableFactory'
 import type { ObservableRecord, SceneObserver } from '@/core/services/SceneObserver'
@@ -32,6 +33,7 @@ const MIN_DISTANCE: number = 1e-9
  */
 export class HeightFieldGate {
   private readonly nodeCache: Map<number, DynamicNode> = new Map()
+  private contextLost: boolean = false
 
   public constructor(
     private sceneObserver: SceneObserver,
@@ -42,6 +44,7 @@ export class HeightFieldGate {
   ) {
     this.sceneObserver.subscribe('ClosestChange', this.onClosestChange)
     // опциональный вызов: заглушки рендерера в тестах отдают domElement без addEventListener
+    this.renderer.domElement.addEventListener?.('webglcontextlost', this.onContextLost)
     this.renderer.domElement.addEventListener?.('webglcontextrestored', this.onContextRestored)
   }
 
@@ -59,6 +62,7 @@ export class HeightFieldGate {
    */
   public dispose(): void {
     this.sceneObserver.unsubscribe('ClosestChange', this.onClosestChange)
+    this.renderer.domElement.removeEventListener?.('webglcontextlost', this.onContextLost)
     this.renderer.domElement.removeEventListener?.('webglcontextrestored', this.onContextRestored)
   }
 
@@ -68,6 +72,8 @@ export class HeightFieldGate {
   }
 
   public recompute(): void {
+    if (this.contextLost) return
+
     for (const [actorId, node] of this.nodeCache) {
       if (!this.sceneObserver.data.has(actorId) || !this.isAttached(node)) this.nodeCache.delete(actorId)
     }
@@ -180,26 +186,26 @@ export class HeightFieldGate {
     this.recompute()
   }
 
-  /**
-   * Контекст WebGL восстановлен — рельеф откатывается на легаси-сферу и
-   * перестраивается со свежими пулами. WebGLRenderer.onContextLost зовёт
-   * preventDefault(), поэтому браузер контекст восстанавливает, а
-   * onContextRestore (initGLContext) пересоздаёт все GL-ресурсы и перезаливает
-   * каждый буфер из `attribute.array`. Слоты пулов рельефа после заливки держат
-   * в куче только position (см. докблок TerrainPatchPool), остальные массивы
-   * отпущены: перезаливка дала бы нулевые буферы — дыры в рельефе, а следующий
-   * приход в такой слот уронил бы кадр («Resizing buffer attributes is not
-   * supported» внутри render).
-   *
-   * Слушатель three регистрирует первым (конструктор WebGLRenderer), наш — позже
-   * (синглтон строится после рендерера), поэтому к первому кадру нового
-   * контекста поверхности уже подменены. Даунгрейд идемпотентен и отменяет
-   * ждущий апгрейд; водные оболочки уходят вместе со свапом (swapSurface).
-   * Затем обычный пересчёт: тела с загруженными картами апгрейдятся заново —
-   * новая TerrainSphere строится вне сцены, свап делает готовность её
-   * начального набора.
-   */
+  // После загрузки в GPU пул оставляет только position. Остальные атрибуты
+  // нельзя загрузить повторно. Снимаем старые обработчики dispose до того,
+  // как three создаст новые менеджеры буферов и текстур на том же контексте.
+  private readonly onContextLost = (): void => {
+    if (this.contextLost) return
+
+    this.contextLost = true
+    this.factory.clearPendingUpgrades()
+    this.resetSurfaces()
+    releaseTerrainShadowGpuHandles()
+  }
+
   private readonly onContextRestored = (): void => {
+    // Потеря могла произойти ещё до подписки гейта.
+    if (!this.contextLost) this.resetSurfaces()
+    this.contextLost = false
+    this.recompute()
+  }
+
+  private resetSurfaces(): void {
     // сначала сбор, потом свап: swapSurface правит детей узла, а обход живёт по дереву сцены
     const nodes: DynamicNode[] = []
 
@@ -218,8 +224,6 @@ export class HeightFieldGate {
 
     // тот же пересбор снимка, что в хвосте recompute (причины — в его комментарии)
     if (surfaceSwapped) this.sceneObserver.refreshObservableObjects()
-
-    this.recompute()
   }
 
   /**

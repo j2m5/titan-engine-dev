@@ -10,13 +10,14 @@ import {
   ShaderMaterial,
   Vector3,
   Vector4,
+  UnsignedShortType,
   WebGLRenderer,
   WebGLRenderTarget
 } from 'three'
 import { TerrainBoulderShadows } from '@/core/terrain/TerrainBoulderShadows'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 
-function fixture() {
+function fixture(maxTextureSize?: number) {
   let target: WebGLRenderTarget | null = new WebGLRenderTarget(8, 8),
     face = 3,
     mip = 2,
@@ -24,6 +25,7 @@ function fixture() {
   const viewport = new Vector4(2, 3, 5, 6),
     scissor = new Vector4(1, 2, 3, 4)
   const renderer = {
+    capabilities: { maxTextureSize: maxTextureSize ?? 4096 },
     autoClear: false,
     autoClearColor: false,
     autoClearDepth: false,
@@ -34,7 +36,7 @@ function fixture() {
     getContext: () => ({
       SCISSOR_BOX: 1,
       SCISSOR_TEST: 2,
-      getParameter: () => scissor.toArray(),
+      getParameter: (): number[] | null => scissor.toArray(),
       isEnabled: () => scissorTest
     }),
     getCurrentViewport: (out: Vector4) => out.copy(viewport),
@@ -73,7 +75,7 @@ function fixture() {
     material = new ShaderMaterial()
   const mesh = new InstancedMesh(geometry, material, 2)
   mesh.count = 1
-  const shadows = new TerrainBoulderShadows(host, renderer as unknown as WebGLRenderer, [mesh])
+  const shadows = new TerrainBoulderShadows(host, renderer as unknown as WebGLRenderer, [mesh], 1, !!maxTextureSize)
   shadows.bind(material)
   const camera = new Camera(),
     local = new Vector3(0, 0, toThreeJSUnits(3390)),
@@ -102,6 +104,53 @@ function fixture() {
 }
 
 describe('local boulder shadow lifecycle', () => {
+  it('shares a bounded atlas and draws the inset only for nearby deposits', () => {
+    const f = fixture(4096),
+      original = f.state()
+    const passes: number[][] = []
+    try {
+      f.renderer.render.mockImplementation(() => {
+        const { target, viewport, scissor, scissorTest } = f.state()
+        expect(scissorTest).toBe(true)
+        expect(viewport).toEqual(scissor)
+        expect(target!.depthTexture!.type).toBe(UnsignedShortType)
+        expect(target!.width * target!.height * 3).toBeLessThanOrEqual(2048 * 2048 * 5)
+        passes.push(viewport)
+      })
+      const sample = (metres: number) => {
+        f.shadows.update(f.local, f.sun, f.local, toThreeJSUnits(metres / 1000))
+        f.draw()
+        f.draw()
+        expect(f.state()).toEqual(original)
+        return f.material.uniforms.uBoulderShadowAtlas.value.y
+      }
+      expect(sample(55)).toBe(1)
+      const texture = f.material.uniforms.uBoulderShadowMap.value
+      expect(passes).toEqual([[0, 0, 2048, 2048], [2048, 0, 1024, 1024]])
+      const transition = sample(180)
+      expect(transition).toBeGreaterThan(0)
+      expect(transition).toBeLessThan(1)
+      expect(sample(350)).toBe(0)
+      expect(passes).toHaveLength(5)
+      expect(f.material.uniforms.uBoulderShadowMap.value).toBe(texture)
+    } finally {
+      f.shadows.dispose()
+    }
+  })
+
+  it('retains the single map when a device can only allocate 2048 texels', () => {
+    const f = fixture(2048)
+    try {
+      f.shadows.update(f.local, f.sun, f.local, toThreeJSUnits(0.01))
+      f.draw()
+      expect(f.renderer.render).toHaveBeenCalledTimes(1)
+      expect(f.material.uniforms.uBoulderShadowMap.value.image.width).toBe(2048)
+      expect(f.material.uniforms.uBoulderShadowAtlas.value.toArray()).toEqual([0, 0])
+    } finally {
+      f.shadows.dispose()
+    }
+  })
+
   it('renders lazily once per prepared frame and shares the real instance buffers', () => {
     const f = fixture(),
       original = f.mesh.matrixWorld.clone()
@@ -155,6 +204,26 @@ describe('local boulder shadow lifecycle', () => {
       expect(f.state()).toEqual(before)
       expect(f.material.uniforms.uBoulderShadowStrength.value).toBe(0)
       expect(f.material.uniforms.uBoulderShadowMap.value).toBeNull()
+    } finally {
+      f.shadows.dispose()
+    }
+  })
+
+  it('drops the previous depth if GL state vanishes before the context loss event', () => {
+    const f = fixture()
+    try {
+      f.prepare()
+      f.draw()
+      const before = f.state()
+      const gl = f.renderer.getContext()
+      vi.spyOn(f.renderer, 'getContext').mockReturnValueOnce({ ...gl, getParameter: () => null })
+      f.prepare()
+      f.draw()
+      f.draw()
+      expect(f.state()).toEqual(before)
+      expect(f.renderer.render).toHaveBeenCalledTimes(1)
+      expect(f.material.uniforms.uBoulderShadowMap.value).toBeNull()
+      expect(f.material.uniforms.uBoulderShadowStrength.value).toBe(0)
     } finally {
       f.shadows.dispose()
     }

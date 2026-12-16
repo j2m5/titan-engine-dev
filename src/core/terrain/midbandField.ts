@@ -51,6 +51,14 @@ export function midbandOctaveWeight(stepMeters: number, wavelengthMeters: number
   return 1 - smoothstep(MIDBAND_NYQUIST_LO, MIDBAND_NYQUIST_HI, stepMeters / wavelengthMeters)
 }
 
+// Производная 1−|n|, усреднённая по локально линейному участку шума.
+// На ровной части склона она совпадает с точной. Вблизи вершины доли
+// двух склонов зависят от расстояния до пересечения n=0 внутри ячейки.
+function ridgeDerivative(value: number, width: number): number {
+  if (Math.abs(value) < width) return -value / width
+  return value >= 0 ? -1 : 1
+}
+
 export interface MidbandEnvelope {
   /** Уклон карты на текселе, tan. */
   slopeTan: number
@@ -157,7 +165,9 @@ export class MidbandField {
     envGradN: number = 0,
     /** Шаг родительского уровня (≥ stepMeters) и приёмник его суммы октав: тот же шум, один проход; < 0 / null — не нужна. */
     parentStepMeters: number = -1,
-    parentOut: MidbandSample | null = null
+    parentOut: MidbandSample | null = null,
+    /** Только для освещения сетки. Ноль оставляет точную производную аналитического поля. */
+    ridgeFilterMeters = 0
   ): MidbandSample {
     out.heightMeters = 0
     out.tiltE = 0
@@ -261,17 +271,21 @@ export class MidbandField {
       const wp = wantParent ? midbandOctaveWeight(parentStepMeters, this.wavelengthsMeters[i]) : 0
       if (w > 0) {
         const g = snoiseGrad3(px * frequency, py * frequency, pz * frequency, this.grad)
-        const sign = g.value >= 0 ? -1 : 1 // r = 1 − |n| ⇒ ∂r = −sign(n)·∂n
+        const de = g.dx * dpEx + g.dy * dpEy + g.dz * dpEz
+        const dn = g.dx * dpNx + g.dy * dpNy + g.dz * dpNz
+        const grad = ridgeFilterMeters > 0 ? frequency * Math.sqrt(de * de + dn * dn) : 0
+        const sign = ridgeDerivative(g.value, Math.max(ridgeFilterMeters, stepMeters) * grad)
         const a = w * this.amplitudesMeters[i]
         height += a * (1 - Math.abs(g.value) - MIDBAND_RIDGE_MEAN)
         // ∂r/∂s = sign · (∇n · ∂q/∂s), ∂q/∂s = frequency · ∂p/∂s
-        tE += a * sign * frequency * (g.dx * dpEx + g.dy * dpEy + g.dz * dpEz)
-        tN += a * sign * frequency * (g.dx * dpNx + g.dy * dpNy + g.dz * dpNz)
+        tE += a * sign * frequency * de
+        tN += a * sign * frequency * dn
         if (wp > 0) {
           const ap = wp * this.amplitudesMeters[i]
           hP += ap * (1 - Math.abs(g.value) - MIDBAND_RIDGE_MEAN)
-          tEP += ap * sign * frequency * (g.dx * dpEx + g.dy * dpEy + g.dz * dpEz)
-          tNP += ap * sign * frequency * (g.dx * dpNx + g.dy * dpNy + g.dz * dpNz)
+          const signP = ridgeDerivative(g.value, Math.max(ridgeFilterMeters, parentStepMeters) * grad)
+          tEP += ap * signP * frequency * de
+          tNP += ap * signP * frequency * dn
         }
       }
       frequency *= MIDBAND_LACUNARITY

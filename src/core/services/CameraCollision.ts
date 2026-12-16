@@ -34,6 +34,13 @@ export type Collider = {
  */
 export const COLLISION_GAP = 1.001
 const MAX_PLANET_GAP_KM = 1
+const TERRAIN_MARGIN = toThreeJSUnits(CLEARANCE_MARGIN_METERS / 1000)
+
+/** Уровни LOD могут делить актора. Локальные треугольники принадлежат конкретному узлу. */
+function residentFloor(collider: Collider) {
+  const rocks = collider.object.model && boulderObstaclesFor(collider.object.model)
+  return rocks?.host === collider.object && rocks.floor.active ? rocks.floor : undefined
+}
 
 /**
  * Коллайдеры из снапшота наблюдаемых тел: сферы с защитным зазором или, если у тела
@@ -253,7 +260,8 @@ class CameraCollision {
         collider.object.updateWorldMatrix(true, false)
         this.inverseMatrix.copy(collider.object.matrixWorld).invert()
         this.localDir.copy(position).applyMatrix4(this.inverseMatrix).normalize()
-        surfaceRadius = collider.heightField.surfaceRadiusUnits(this.localDir)
+        const resident = residentFloor(collider)?.radiusAt(this.localDir)
+        surfaceRadius = resident === undefined ? collider.heightField.surfaceRadiusUnits(this.localDir) : resident - TERRAIN_MARGIN
         if (collider.waterLevelMeters !== undefined) {
           surfaceRadius = Math.max(
             surfaceRadius,
@@ -442,6 +450,37 @@ class CameraCollision {
     const length = from.distanceTo(to)
     if (length === 0) return null
     const step = this.marchStep.copy(to).sub(from).divideScalar(length)
+    const floor = residentFloor(collider)
+    if (floor) {
+      // Точный проход по загруженным треугольникам. Длинный отрезок, неполное
+      // покрытие или геоморф оставляют undefined и передают ход обычному марчу.
+      let t = floor.sweep(from, to, this.hitNormal)
+      if (t !== undefined) {
+        if (collider.waterLevelMeters !== undefined) {
+          const water = waterFloorRadiusUnits(field, collider.waterLevelMeters)
+          const projection = -from.dot(step)
+          if (projection > 0) {
+            const minRadiusSq = this.localPoint.copy(from).addScaledVector(step, projection).lengthSq()
+            const chordSq = water * water - minRadiusSq
+            if (chordSq >= 0) {
+              const entry = Math.max(0, projection - Math.sqrt(chordSq)) / length
+              if (entry <= 1 && (t === null || entry < t)) {
+                t = entry
+                this.hitNormal.copy(from).lerp(to, t).normalize()
+              }
+            }
+          }
+        }
+        if (t === null) return null
+        return {
+          collider,
+          t,
+          contact: this.hitContact.copy(from).lerp(to, t).applyMatrix4(collider.object.matrixWorld),
+          normal: this.hitNormal.transformDirection(collider.object.matrixWorld),
+          exhausted: false
+        }
+      }
+    }
     const epsilon = collider.radius * RELATIVE_CONTACT_EPSILON
     const numericalGap = collider.radius * 1e-12
     const pending = [length]
@@ -533,7 +572,11 @@ class CameraCollision {
       let moved = false
 
       for (const collider of this.colliders) {
-        if (collider.object.model && boulderObstaclesFor(collider.object.model)?.pushOut(position)) moved = true
+        const rocks = collider.object.model && boulderObstaclesFor(collider.object.model)
+        const field = collider.heightField
+        if (rocks && rocks.pushOut(position, field && rocks.ledges.length
+          ? (candidate) => !this.pushOutTerrain(collider, field, candidate)
+          : undefined)) moved = true
         if (collider.heightField) {
           if (this.pushOutTerrain(collider, collider.heightField, position)) moved = true
           continue
@@ -560,10 +603,8 @@ class CameraCollision {
    * Вынос из рельефа — в теле-фиксированном фрейме: тела вращаются, и высота
    * зависит от направления в локальных осях меша. Отсев «внутри ли вообще» —
    * по широкой фазе (сфера R+maxH+maxClearance, консервативная, дёшева).
-   * Сама цель выноса — честная поточечная поверхность (`pointwiseFloorRadiusUnits`),
-   * не сеточная: иначе пуш-аут держит камеру заметно выше настоящего пола
-   * (см. докблок класса) буквально каждый кадр рядом с
-   * телом, а не только в момент касания.
+   * Для осевшего патча используем видимую поверхность с тем же запасом.
+   * При смене уровня доступен консервативный поточечный пол поля высот.
    */
   private pushOutTerrain(collider: Collider, field: TerrainHeightField, position: Vector3): boolean {
     collider.object.updateWorldMatrix(true, false)
@@ -580,7 +621,10 @@ class CameraCollision {
       this.localDir.copy(this.localPoint).divideScalar(r)
     }
 
-    const target = pointwiseFloorRadiusUnits(field, this.localDir, collider.waterLevelMeters)
+    const resident = residentFloor(collider)?.radiusAt(this.localDir)
+    const target = resident === undefined
+      ? pointwiseFloorRadiusUnits(field, this.localDir, collider.waterLevelMeters)
+      : withWaterFloor(resident, field, collider.waterLevelMeters)
     if (r >= target) return false
 
     this.localPoint.copy(this.localDir).multiplyScalar(target).applyMatrix4(collider.object.matrixWorld)

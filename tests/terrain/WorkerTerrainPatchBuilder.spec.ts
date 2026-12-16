@@ -353,6 +353,24 @@ describe('WorkerTerrainPatchBuilder: отказ воркера — откат н
     expect(Array.from(got[0].bits)).toEqual(Array.from(buildShadowHeightBits(field.heightMap).bits))
   })
 
+  it('settles a cancelled near tile once and keeps the worker available for terrain', () => {
+    const worker = new FakeWorker()
+    const builder = new WorkerTerrainPatchBuilder(() => worker)
+    const field = makeField()
+    const done = vi.fn(), failed = vi.fn()
+    builder.acquire(field)
+    builder.requestNearTile(field, nearParams([0, 0, 1]), done, failed)
+    builder.release(field)
+    const tile = worker.sent.find((m) => m.type === 'buildNearTile')!
+    worker.emit({ type: 'nearTileCancelled', requestId: tile.requestId })
+    worker.emit({ type: 'nearTileCancelled', requestId: tile.requestId })
+    worker.pump()
+    expect(failed).toHaveBeenCalledTimes(1)
+    expect(done).not.toHaveBeenCalled()
+    expect(builder.offThread).toBe(true)
+    builder.dispose()
+  })
+
   it('плитка ближней тени: запрос после регистрации, ответ воркера — те же числа, что у прямого бейка', () => {
     const worker = new FakeWorker()
     const builder = new WorkerTerrainPatchBuilder(() => worker)

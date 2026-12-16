@@ -2,6 +2,11 @@ import { test, runProbe } from './probe'
 
 const probes: { title: string; path: string; name: string; args?: unknown[] }[] = [
   {
+    title: 'ice catalog terrain and boulder shaders',
+    path: 'terrain/rockyTerrainRollout',
+    name: 'checkIceTerrainRollout'
+  },
+  {
     title: 'rocky catalog terrain and boulder shaders',
     path: 'terrain/rockyTerrainRollout',
     name: 'checkRockyTerrainRollout'
@@ -40,10 +45,15 @@ const probes: { title: string; path: string; name: string; args?: unknown[] }[] 
     args: [true]
   },
   { title: 'terrain material normal blending', path: 'terrain/detailMaterialBlend', name: 'checkDetailMaterialBlend' },
+  { title: 'terrain landform continuity and tangent slopes', path: 'terrain/landforms', name: 'checkTerrainLandforms' },
+  { title: 'terrain shading from orbit to the ground', path: 'terrain/descent', name: 'checkDescentShading' },
+  { title: 'terrain crater agreement during descent', path: 'terrain/orbitalImpacts', name: 'checkOrbitalImpacts' },
+  { title: 'terrain ice agreement during descent', path: 'terrain/orbitalIce', name: 'checkOrbitalIce' },
   { title: 'terrain terrace shadow', path: 'terrain/terraceShadow', name: 'checkTerraceShadow' },
   { title: 'terrain bedrock normal', path: 'terrain/bedrockNormal', name: 'checkBedrockNormal' },
   { title: 'terrain bedrock talus', path: 'terrain/bedrockTalus', name: 'checkBedrockTalus' },
   { title: 'terrain detail-only variants', path: 'terrain/terrainDetailVariants', name: 'checkTerrainDetailVariants' },
+  { title: 'terrain skirt depth at low altitude', path: 'terrain/skirtDepth', name: 'checkTerrainSkirtDepth' },
   { title: 'terrain boulder variants', path: 'terrain/boulders', name: 'checkBoulders' },
   { title: 'nebula seed', path: 'nebula/rendering', name: 'checkNebulaSeed' },
   { title: 'nebula world precision', path: 'nebula/rendering', name: 'checkNebulaWorldPrecision' },
@@ -81,6 +91,7 @@ const probes: { title: string; path: string; name: string; args?: unknown[] }[] 
   { title: 'crab far plane', path: 'crab/farPlane', name: 'checkCrabFarPlane' },
   { title: 'nebula incremental baking', path: 'nebula/rendering', name: 'checkNebulaIncrementalBaking' },
   { title: 'atmosphere terminator', path: 'atmosphere/terminator', name: 'checkAtmosphereTerminator' },
+  { title: 'terrain horizon transmittance', path: 'atmosphere/terrainHorizon', name: 'checkTerrainHorizon' },
   { title: 'atmosphere sky visibility', path: 'atmosphere/skyVisibility', name: 'checkAtmosphereSkyVisibility' },
   {
     title: 'black hole depth (0 samples)',
@@ -114,6 +125,8 @@ for (const probe of probes) {
   test(probe.title, async ({ probePage }, testInfo) => {
     // Five full atmosphere LUT bakes take ~162s on local SwiftShader; leave CI CPU headroom.
     if (probe.name === 'checkAtmosphereTerminator') test.setTimeout(900_000)
+    // Both depth modes, including the near and far cloud receivers, link 168 draws on a cold driver.
+    if (probe.name === 'checkRockyTerrainRollout' || probe.name === 'checkIceTerrainRollout') test.setTimeout(600_000)
     await runProbe(probePage, testInfo, `/tests/${probe.path}.gpu.ts`, probe.name, probe.args)
   })
 }

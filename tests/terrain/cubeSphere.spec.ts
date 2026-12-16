@@ -1,8 +1,43 @@
 import { describe, expect, it } from 'vitest'
-import { Vector3 } from 'three'
-import { CUBE_FACES, cubeFaceDirection, TERRAIN_PATCH_SEGMENTS } from '@/core/terrain/cubeSphere'
+import { Vector2, Vector3 } from 'three'
+import {
+  CUBE_FACES,
+  cubeFaceCoordinates,
+  cubeFaceDirection,
+  projectToCubeFace,
+  TERRAIN_PATCH_SEGMENTS
+} from '@/core/terrain/cubeSphere'
 
 describe('cubeFaceDirection: равноугольная развёртка куба', () => {
+  it('находит ту же точку сетки по позиции камеры на всех гранях, включая общие рёбра', () => {
+    const uv = new Vector2()
+    for (let face = 0; face < CUBE_FACES; face++) {
+      for (const s of [-1, -0.75, 0, 0.125, 1]) {
+        for (const t of [-1, -0.5, 0, 0.625, 1]) {
+          const direction = cubeFaceDirection(face, s, t, new Vector3())
+          const found = cubeFaceCoordinates(direction.clone().multiplyScalar(1800), uv)
+          expect(Math.max(Math.abs(uv.x), Math.abs(uv.y))).toBeLessThanOrEqual(1)
+          expect(cubeFaceDirection(found, uv.x, uv.y, new Vector3()).distanceTo(direction)).toBeLessThan(1e-12)
+          if (Math.max(Math.abs(s), Math.abs(t)) < 1) expect(found).toBe(face)
+        }
+      }
+    }
+  })
+
+  it('projects past every edge to measure the distance to the adjacent face', () => {
+    const uv = new Vector2()
+    const direction = new Vector3()
+    for (let face = 0; face < CUBE_FACES; face++) {
+      for (const [s, t] of [[-1.03, -0.5], [1.01, 0.6], [0.2, -1.02], [0.1, 1.04], [1.01, -1.01]]) {
+        cubeFaceDirection(face, s, t, direction)
+        expect(cubeFaceCoordinates(direction, uv)).not.toBe(face)
+        projectToCubeFace(face, direction, uv)
+        expect(uv.x).toBeCloseTo(s, 12)
+        expect(uv.y).toBeCloseTo(t, 12)
+      }
+    }
+  })
+
   it('центр каждой грани — её нормаль', () => {
     const expected = [
       new Vector3(1, 0, 0),

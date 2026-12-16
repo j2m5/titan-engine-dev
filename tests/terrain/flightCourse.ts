@@ -1,0 +1,177 @@
+import { Vector3 } from 'three'
+import { toThreeJSUnits } from '@/core/helpers/scaling'
+import { iceGroups, iceNames, iceSites, type IceBody, type Site } from './iceSites'
+
+const meter = toThreeJSUnits(0.001)
+const rad = Math.PI / 180
+const rockyWorlds = { Mars: 'Марс', Moon: 'Луна', Io: 'Ио', Mercury: 'Меркурий' }
+export type Body = keyof typeof rockyWorlds | IceBody
+export const worlds = {
+  ...rockyWorlds,
+  ...Object.fromEntries(iceNames.map((id) => [id, iceSites[id].name]))
+} as Record<Body, string>
+export const slug = (body: Body) => body.toLowerCase().replaceAll(' ', '-')
+type Approach = {
+  distance: number
+  heightDecay: number
+  rangeDecay: number
+  lookAhead: number
+}
+
+type Camera =
+  | { pitch: number; back?: never; duration?: never; approach?: never }
+  | { pitch: number; back?: never; duration: number; approach?: Approach }
+  | { back: number; pitch?: never; duration?: never; approach?: never }
+
+export type Route = Camera & { id: string; label: string; body: Body; rootId?: number; epoch: number; site: Site; height: number }
+
+function localViews(body: Body, hills: Site, plain: Site, wall?: Site): Route[] {
+  const view = (key: string, label: string, site: Site, height: number, pitch: number) => ({
+    body, label, site, height, pitch, id: body.toLowerCase() + '/' + key, epoch: 2451545
+  })
+  return [
+    view('low', 'Низкий полёт', hills, 490, 11),
+    view('ground', 'У грунта', plain, 9, 13),
+    wall ? view('cliff', 'Обрыв', wall, 90, 12) : view('cliff', 'Обрыв', hills, 36, 24),
+    { ...view('descent', 'Спуск', hills, 85000, 42), duration: 24 }
+  ]
+}
+
+// У ориентиров координаты задают точку прицеливания. Дистанции и высоты в метрах.
+const daylight: Partial<Record<IceBody, number>> = {
+  Europa: 2451544.96,
+  Pluto: 2451544.06,
+  Mimas: 2451545.11,
+  Umbriel: 2451544.969,
+  Isvara: 2451545.164,
+  'Ohann II': 2451545.54
+}
+
+function iceViews(body: IceBody): Route[] {
+  const { low, height, ground, cliff, group } = iceSites[body]
+  const rootId = iceGroups[group].rootId
+  // Each camera is fixed to a point on the rotating body.
+  const epoch = daylight[body] ?? 2451545
+  const view = (key: string, label: string, site: Site, h: number, pitch: number) => ({
+    body, label, site, height: h, pitch, id: slug(body) + '/' + key, epoch, rootId
+  })
+  const inbound: Site = [low[0], low[1], low[2] + 180]
+  const scale = height / 420
+  return [
+    view('low', 'Низкий полёт', low, height, 12),
+    view('ground', 'У льда', ground, Math.max(10, Math.round(23 * scale)), 11),
+    // The bright ring on Umbriel is lit at the same epoch as its low pass.
+    // The other cliff sites were selected on the sunlit side at J2000.
+    { ...view('cliff', 'Обрыв', cliff, Math.max(17, 146 * scale), 9), epoch: body === 'Umbriel' ? epoch : 2451545 },
+    {
+      ...view('descent', 'Спуск', inbound, Math.round(scale * 112000), 7),
+      duration: 26,
+      approach: { distance: Math.round(scale * 117000), heightDecay: 7.4, rangeDecay: 5.9, lookAhead: 2100 * scale }
+    }
+  ]
+}
+
+function landmark(body: 'Mars' | 'Moon', id: string, label: string, site: Site, height: number, back: number): Route {
+  return { body, id: body.toLowerCase() + '/' + id, label, site, height, back, epoch: body === 'Mars' ? 2451545.71 : 2451546.6 }
+}
+
+export const routes: Route[] = [
+  ...localViews('Mars', [-24.9, -139.5, 142.3206], [19.3, 76.34, 13.8731], [-47.65, 47.94, -127.8306]),
+  landmark('Mars', 'olympus', 'Олимп', [18.40, 226, 240], 392000, 555000),
+  landmark('Mars', 'caldera', 'Кальдера', [18.40, 226.25, 223], 36000, 55000),
+  {
+    body: 'Mars', id: 'mars/olympus-descent', label: 'В кальдеру', site: [18.03, 226.52, 150],
+    epoch: 2451545.71, height: 450000, pitch: 6, duration: 32,
+    approach: { distance: 490000, heightDecay: 8.5, rangeDecay: 6, lookAhead: 1800 }
+  },
+  landmark('Mars', 'candor', 'Кандор', [-6.03, 289.22, 85], 54000, 93000),
+  landmark('Mars', 'ridge', 'Гребень', [-6.03, 289.22, 329], 1900, 8000),
+  ...localViews('Moon', [36.85, 126.75, 144.6775], [-57.4, 131.01, 178.8025], [45.3, 16.7, -44.2488]),
+  landmark('Moon', 'tycho', 'Тихо', [-43.30, -11.22, 129], 66000, 74000),
+  landmark('Moon', 'rim', 'Вал Тихо', [-42.04, -11.22, 195], 6800, 18000),
+  landmark('Moon', 'peak', 'Вид на пик', [-43.30, -11.22, 175], 3000, 12000),
+  {
+    body: 'Moon', id: 'moon/tycho-descent', label: 'К пику Тихо', site: [-43.63038, -11.09083, 145],
+    epoch: 2451546.6, height: 67000, pitch: -3, duration: 30,
+    approach: { distance: 71000, heightDecay: 7.25, rangeDecay: 5.2, lookAhead: 9500 }
+  },
+  landmark('Moon', 'copernicus', 'Коперник', [9.62, -20.08, 148], 70000, 60000),
+  ...localViews('Io', [-6.7, -91.93, 167.3119], [14.75, -85.54, 160.8118]),
+  ...localViews('Mercury', [-41.15, -150.15, -35.9328], [24.5, -158.67, -11.2541], [43.35, -153.7, -70.1666]),
+  ...iceNames.flatMap(iceViews),
+  // Target the crater in each supplied map. The Mimas texture is centred
+  // on the prime meridian, so its local Herschel is half a turn from IAU.
+  {
+    body: 'Mimas', id: 'mimas/herschel', label: 'Гершель', site: [-1.38, 68.24, 122],
+    height: 165000, back: 48000, epoch: 2451545.272
+  },
+  {
+    body: 'Umbriel', id: 'umbriel/ring', label: 'Светлое кольцо', site: [4.43, -92.78, 213],
+    height: 156000, back: 78000, epoch: 2451544.986
+  },
+  {
+    body: 'Pluto', id: 'pluto/heart', label: 'Сердце Плутона', site: [13, 184, 197],
+    height: 1920000, back: 356000, epoch: 2451542.7
+  },
+  {
+    body: 'Pluto', id: 'pluto/sputnik', label: 'Равнина Спутника', site: [19.51, 178.69, 154],
+    height: 93000, back: 82000, epoch: 2451543.85
+  },
+  {
+    body: 'Europa', id: 'europa/conamara', label: 'Конамара', site: [9.7, 87.3, 110],
+    height: 39000, back: 55000, epoch: 2451544.83
+  },
+  {
+    body: 'Europa', id: 'europa/lineae', label: 'Парные гряды', site: [34.9, 77.05, 141],
+    height: 3800, back: 5600, epoch: 2451545.01
+  }
+]
+
+export function coursePose(route: Route, ground: (up: Vector3) => number, progress = 0) {
+  const [lat, lon, bearing] = route.site.map((degrees) => degrees * rad)
+  const up = new Vector3(-Math.cos(lat) * Math.cos(lon), Math.sin(lat), Math.cos(lat) * Math.sin(lon))
+  const east = new Vector3(Math.sin(lon), 0, Math.cos(lon))
+  const direction = new Vector3().crossVectors(up, east).multiplyScalar(Math.cos(bearing))
+    .addScaledVector(east, Math.sin(bearing))
+  if (route.back !== undefined) {
+    const target = up.clone().multiplyScalar(ground(up))
+    const eye = target.clone().addScaledVector(up, route.height * meter).addScaledVector(direction, route.back * meter)
+    return { eye, target, up }
+  }
+  const t = Math.min(1, Math.max(0, progress))
+  if (route.approach) {
+    // Держим высоту относительно места назначения, чтобы камера плавно
+    // перелетала через вал. В начале и конце пути скорость стремится к нулю.
+    const { distance, heightDecay, rangeDecay, lookAhead } = route.approach
+    const ramp = (x: number) => x * (1 - Math.max(0, 1 - x / 0.1) ** 3)
+    const remaining = t < 0.5 ? 1 - ramp(t) : ramp(1 - t)
+    const decay = (rate: number) => Math.expm1(rate * remaining) / Math.expm1(rate)
+    const base = ground(up)
+    const angle = distance * meter / base * decay(rangeDecay)
+    const c = Math.cos(angle), s = Math.sin(angle)
+    const radial = up.clone().multiplyScalar(c).addScaledVector(direction, s)
+    const forward = up.clone().multiplyScalar(s).addScaledVector(direction, -c)
+    const height = 50 + (route.height - 50) * decay(heightDecay)
+    const radius = Math.max(base + height * meter, ground(radial) + 35 * meter)
+    const eye = radial.clone().multiplyScalar(radius)
+    // При сближении плавно переводим взгляд с точки прибытия на дальний склон.
+    const y = radius - base * c - 50 * meter + lookAhead * meter * Math.tan(route.pitch * rad)
+    const x = base * s + lookAhead * meter
+    const target = eye.clone().add(forward).addScaledVector(radial, -y / x)
+    return { eye, target, up: radial }
+  }
+  let { height, pitch } = route
+  if (route.duration) {
+    // Угловой размер рельефа растёт с почти постоянной скоростью.
+    // Заход по касательной замедляется с 13 км до сотен метров хода.
+    const remaining = 1 - t
+    const back = 12200 * remaining ** 3 + 1250 * remaining
+    up.addScaledVector(direction, -back * meter / ground(up)).normalize()
+    direction.projectOnPlane(up).normalize()
+    height = 40 * (route.height / 40) ** remaining
+    pitch = 9 + (pitch - 9) * remaining ** 1.8
+  }
+  const eye = up.clone().multiplyScalar(ground(up) + height * meter)
+  const target = eye.clone().add(direction).addScaledVector(up, -Math.tan(pitch * rad))
+  return { eye, target, up }
+}

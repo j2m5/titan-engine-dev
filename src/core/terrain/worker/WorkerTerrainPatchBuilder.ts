@@ -329,12 +329,13 @@ export class WorkerTerrainPatchBuilder implements TerrainPatchBuilder {
 
       this.outstandingShadows.delete(msg.requestId)
       entry.onDone({ bits: new Uint16Array(msg.bits), width: msg.width, height: msg.height })
-    } else if (msg.type === 'nearTileBuilt') {
+    } else if (msg.type === 'nearTileBuilt' || msg.type === 'nearTileCancelled') {
       const entry = this.outstandingNearTiles.get(msg.requestId)
       if (!entry) return
 
       this.outstandingNearTiles.delete(msg.requestId)
-      entry.onDone(new Float32Array(msg.heights))
+      if (msg.type === 'nearTileCancelled') entry.onError(new Error('поле высот уже освобождено'))
+      else entry.onDone(new Float32Array(msg.heights))
     } else if (msg.type === 'error') {
       // штатно не приходит (регистрация раньше build по FIFO) — тот же класс отказа, что onerror
       this.fail(msg.message)

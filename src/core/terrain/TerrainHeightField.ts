@@ -5,6 +5,7 @@ import type { HeightMapData } from './heightMapFormat'
 import type { TerrainAuxPayload } from './terrainAuxFormat'
 import { CUBE_FACES, TERRAIN_PATCH_SEGMENTS, cubeFaceDirection } from './cubeSphere'
 import {
+  landformDetailLevel,
   TERRAIN_MODEL_LEVEL,
   TERRAIN_QUADTREE_MAX_LEVEL,
   TERRAIN_QUADTREE_MIN_LEVEL,
@@ -340,6 +341,7 @@ class TerrainHeightField {
    */
   public readonly midband: MidbandField | null
   public readonly bedrock: BedrockField | null
+  public readonly maxDetailLevel: number
   private readonly bedrockSlope: BedrockSlope | null
   private readonly envelopeGrid: MidbandEnvelopeGrid | null
   private readonly collisionBounds: TerrainCollisionBounds
@@ -357,6 +359,7 @@ class TerrainHeightField {
    * переживает их смену без пересборки ассета.
    */
   private readonly midbandErrorTable: Float64Array
+  private readonly selectionErrorTable: Float64Array
 
   public constructor(
     private readonly map: HeightMapData,
@@ -409,6 +412,9 @@ class TerrainHeightField {
     this.nodeErrorMetersPyramid = aux.nodeErrorMetersPyramid
 
     this.bedrock = midbandParams.bedrockStrength > 0 ? new BedrockField(midbandParams, radiusKm * 1000) : null
+    this.maxDetailLevel = this.bedrock?.landforms
+      ? landformDetailLevel(this.bedrock.canonicalStepMeters)
+      : TERRAIN_QUADTREE_MAX_LEVEL
     this.bedrockSlope =
       this.bedrock === null
         ? null
@@ -416,8 +422,9 @@ class TerrainHeightField {
             min: map.minMeters,
             max: map.maxMeters
           })
-    this.maxClearanceMeters += 2 * (this.bedrock?.maxAmplitudeMeters ?? 0)
-    this.maxSagMeters += 2 * (this.bedrock?.maxAmplitudeMeters ?? 0)
+    const reliefRange = 2 * ((this.bedrock?.maxAmplitudeMeters ?? 0) + (this.bedrock?.landforms?.maxAmplitudeMeters ?? 0))
+    this.maxClearanceMeters += reliefRange
+    this.maxSagMeters += reliefRange
     if (midbandParams.midbandStrength > 0) {
       // Спектр прежней L8-поверхности фиксирован: более плотная сетка не
       // добавляет новые октавы и сохраняет канон высоты/коллизий/теней.
@@ -437,6 +444,7 @@ class TerrainHeightField {
     this.maxHeightWithMidbandMeters = map.maxMeters + this.midbandMaxAmplitudeMeters
     this.collisionBounds = new TerrainCollisionBounds({
       map,
+      maxDetailLevel: this.maxDetailLevel,
       radiusMeters: radiusKm * 1000,
       maxSagMeters: aux.maxSagMeters,
       marginMeters: CLEARANCE_MARGIN_METERS,
@@ -452,12 +460,19 @@ class TerrainHeightField {
     // ε-добавка полосы по уровням — см. докблок поля midbandErrorTable.
     // Считается ПОСЛЕ midband: без полосы (null) добавка тождественно 0 на
     // всех уровнях, ветка residualAmplitudeMeters не звана вовсе
-    const midbandErrorTable = new Float64Array(TERRAIN_QUADTREE_MAX_LEVEL + 1)
-    for (let level = TERRAIN_QUADTREE_MIN_LEVEL; level <= TERRAIN_QUADTREE_MAX_LEVEL; level++) {
+    const midbandErrorTable = new Float64Array(this.maxDetailLevel + 1)
+    this.selectionErrorTable = new Float64Array(midbandErrorTable.length)
+    const forms = this.bedrock?.landforms
+    for (let level = TERRAIN_QUADTREE_MIN_LEVEL; level <= this.maxDetailLevel; level++) {
       const stepMeters = (TWO_PI * radiusKm * 1000) / terrainEquatorSegmentsAtLevel(level)
-      midbandErrorTable[level] =
+      const baseError =
         (this.midband?.residualAmplitudeMeters(stepMeters) ?? 0) +
         (this.bedrock?.residualAmplitudeMeters(stepMeters) ?? 0)
+      const residual = forms?.residualAmplitudeMeters(stepMeters) ?? 0
+      // Балансируем плотность сетки по характерному отклонению, а юбки
+      // сохраняют полный запас на редкое наложение двух глубоких чаш.
+      midbandErrorTable[level] = baseError + residual
+      this.selectionErrorTable[level] = baseError + residual * (forms?.selectionWeight ?? 1)
     }
     this.midbandErrorTable = midbandErrorTable
   }
@@ -609,7 +624,11 @@ class TerrainHeightField {
 
   /** Полная амплитуда полосы, метры (0 без полосы). */
   public get midbandMaxAmplitudeMeters(): number {
-    return (this.midband?.maxAmplitudeMeters ?? 0) + (this.bedrock?.maxAmplitudeMeters ?? 0)
+    return (
+      (this.midband?.maxAmplitudeMeters ?? 0) +
+      (this.bedrock?.maxAmplitudeMeters ?? 0) +
+      (this.bedrock?.landforms?.maxAmplitudeMeters ?? 0)
+    )
   }
 
   /**
@@ -689,7 +708,10 @@ class TerrainHeightField {
       }
     }
 
-    this.midband.sample(dir.x, dir.y, dir.z, env, mapMeters, out, stepMeters, gradE, gradN, parentStepMeters, parentOut)
+    // Уровни, уточняющие одну и ту же форму, сохраняют общий наклон
+    // на совпадающих вершинах. Высота и нормаль для коллизий не фильтруются.
+    const filter = splitMapSlope && this.bedrock?.landforms ? this.bedrock.canonicalStepMeters : 0
+    this.midband.sample(dir.x, dir.y, dir.z, env, mapMeters, out, stepMeters, gradE, gradN, parentStepMeters, parentOut, filter)
     if (this.bedrock !== null)
       this.addBedrockSample(dir, u, v, mapMeters, out, stepMeters, withTilt, parentStepMeters, parentOut, splitMapSlope)
     return out
@@ -742,6 +764,11 @@ class TerrainHeightField {
         : 0
       const gradN = withTilt ? (layer.envelope(slopeN, heightN, cosN, step) - envelope) / ENVELOPE_GRAD_STEP_METERS : 0
       layer.addSample(dir, mapMeters, envelope, mapE, mapN, gradE, gradN, target, withTilt, splitMapSlope)
+      layer.landforms?.addSample(
+        dir, mapMeters, slope, step, target, withTilt, mapE, mapN,
+        (slopeE - slope) / ENVELOPE_GRAD_STEP_METERS,
+        (slopeN - slope) / ENVELOPE_GRAD_STEP_METERS
+      )
       if (envelope > 0) {
         target.envelope = Math.max(target.envelope, envelope)
         target.octaveWeightSum = Math.max(target.octaveWeightSum, 1)
@@ -784,6 +811,23 @@ class TerrainHeightField {
     const uv = this.dirToUv(dir, this.uvScratch)
     return this.bedrock.talusCoverage(dir, this.sampleMeters(uv.x, uv.y),
       this.bedrockSlope.sample(uv.x, uv.y, Math.hypot(dir.x, dir.z)))
+  }
+
+  public bedrockLedgeCoverage(dir: Vector3): number {
+    if (!this.bedrock || !this.bedrockSlope) return 0
+    const uv = this.dirToUv(dir, this.uvScratch)
+    return this.bedrock.ledgeCoverage(
+      dir,
+      this.sampleMeters(uv.x, uv.y),
+      this.bedrockSlope.sample(uv.x, uv.y, Math.hypot(dir.x, dir.z))
+    )
+  }
+
+  public debrisCoverage(dir: Vector3, slope: number): number {
+    const forms = this.bedrock?.landforms
+    if (!forms) return 0
+    const map = this.midbandParams.waterLevelMeters === null ? 0 : this.mapHeightMeters(dir)
+    return forms.debrisCoverage(dir, map, slope)
   }
 
   /** Наклон полосы (tan) в местном базисе E/N точки; `(0, 0)` без полосы. `stepMeters` — шаг вершин уровня, 0 — вся полоса. */
@@ -1591,16 +1635,17 @@ class TerrainHeightField {
    * (level, i, j) — все вызывающие держат level в диапазоне рекурсией отбора).
    */
   public nodeGeometricErrorMeters(face: number, level: number, i: number, j: number): number {
-    if (this.nodeErrorMetersPyramid === null) return this.geometricErrorMeters(level) // фолбэк уже несёт добавку полосы
-
-    const clampedLevel = Math.min(Math.max(level, TERRAIN_QUADTREE_MIN_LEVEL), TERRAIN_QUADTREE_MAX_LEVEL)
+    const clampedLevel = Math.min(Math.max(level, TERRAIN_QUADTREE_MIN_LEVEL), this.maxDetailLevel)
+    const error = this.selectionErrorTable[clampedLevel]
+    // У воды — собственная ошибка кривизны сферы в geometricErrorMeters.
+    if (this.nodeErrorMetersPyramid === null) return this.geometricErrorMeters(level) - this.midbandErrorMeters(level) + error
 
     if (clampedLevel <= TERRAIN_MODEL_LEVEL) {
       const patches = 2 ** clampedLevel
 
       return (
         this.nodeErrorMetersPyramid[face * FACE_NODE_COUNT + pyramidLevelOffset(clampedLevel) + i * patches + j] +
-        this.midbandErrorMeters(clampedLevel)
+        error
       )
     }
 
@@ -1613,12 +1658,12 @@ class TerrainHeightField {
     const atModel = this.levelErrorMeters[TERRAIN_MODEL_LEVEL]
     const scale = atModel > 0 ? this.extrapolatedLevelErrorMeters(clampedLevel) / atModel : 0
 
-    return ancestorValue * scale + this.midbandErrorMeters(clampedLevel)
+    return ancestorValue * scale + error
   }
 
   /** ε уровня дерева, метры: p99 размаха высот в окне шага вершинной сетки уровня (карта, экстраполяция глубже `TERRAIN_MODEL_LEVEL`, см. `extrapolatedLevelErrorMeters`) + добавка полосы (`midbandErrorMeters`); ниже блочного разрешения — линейное масштабирование шага. Глубина юбки; для SSE — `nodeGeometricErrorMeters`. */
   public geometricErrorMeters(level: number): number {
-    const clampedLevel = Math.min(Math.max(level, TERRAIN_QUADTREE_MIN_LEVEL), TERRAIN_QUADTREE_MAX_LEVEL)
+    const clampedLevel = Math.min(Math.max(level, TERRAIN_QUADTREE_MIN_LEVEL), this.maxDetailLevel)
     const mapEpsilon =
       clampedLevel <= TERRAIN_MODEL_LEVEL
         ? this.levelErrorMeters[clampedLevel]
@@ -1655,7 +1700,7 @@ class TerrainHeightField {
    * станет доминирующим членом ε — здесь нужно удвоить.
    */
   public midbandErrorMeters(level: number): number {
-    return this.midbandErrorTable[Math.min(Math.max(level, TERRAIN_QUADTREE_MIN_LEVEL), TERRAIN_QUADTREE_MAX_LEVEL)]
+    return this.midbandErrorTable[Math.min(Math.max(level, TERRAIN_QUADTREE_MIN_LEVEL), this.maxDetailLevel)]
   }
 
   /**
@@ -1680,7 +1725,7 @@ class TerrainHeightField {
   public nodeMaxHeightMeters(face: number, level: number, i: number, j: number): number {
     if (this.nodeMaxHeightMetersPyramid === null) return this.map.minMeters
 
-    const clampedLevel = Math.min(Math.max(level, TERRAIN_QUADTREE_MIN_LEVEL), TERRAIN_QUADTREE_MAX_LEVEL)
+    const clampedLevel = Math.min(Math.max(level, TERRAIN_QUADTREE_MIN_LEVEL), this.maxDetailLevel)
 
     if (clampedLevel <= TERRAIN_MODEL_LEVEL) {
       const patches = 2 ** clampedLevel

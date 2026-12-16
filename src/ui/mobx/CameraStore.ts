@@ -2,10 +2,10 @@ import { makeAutoObservable, observable, runInAction } from 'mobx'
 import { Object3D, Vector3 } from 'three'
 import { AU, LightSpeed } from '@/core/constants'
 import { config } from '@/core/framework/config'
-import { CameraController } from '@/core/camera/CameraController'
+import { CameraController, MIN_CAMERA_SPEED_KM_S } from '@/core/camera/CameraController'
 
 class CameraStore {
-  public minSpeed: number = 10
+  public minSpeed: number = MIN_CAMERA_SPEED_KM_S
   public maxSpeed: number = 150000000 * 30
   public speed: number = 100000
   public distanceTo: number = 0
@@ -39,9 +39,11 @@ class CameraStore {
     })
   }
 
-  public get formatSpeed(): { speed: number; unit: string } {
+  public get formatSpeed(): { speed: number; unit: string; precision?: number } {
     if (this.speed < LightSpeed) {
-      return { speed: this.speed, unit: 'km/s' }
+      const meters = this.speed < 1
+      const speed = meters ? this.speed * 1000 : this.speed
+      return { speed, unit: meters ? 'm/s' : 'km/s', precision: speed < 10 ? 1 : 0 }
     } else if (this.speed >= LightSpeed && this.speed < AU) {
       return { speed: this.speed / LightSpeed, unit: 'c' }
     } else {

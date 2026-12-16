@@ -97,6 +97,7 @@ function fixture(pending = false) {
   )
   const counts = { cloudUpdates: 0, shadowUpdates: 0 }
   const backend = {
+    hasPendingLinks: false,
     shadowCascadeCount: 3,
     prepare: vi.fn(() => true),
     get updateCounts() {
@@ -143,6 +144,36 @@ function fixture(pending = false) {
 }
 afterEach(() => resourceStorage.deleteAllTextures())
 describe('scene cloud runtime', () => {
+  it.each(['linked', 'context loss', 'teardown'])(
+    'releases a second, still linking shader after a planet switch on %s',
+    (end) => {
+      const f = fixture(),
+        target = new WebGLRenderTarget()
+      f.backend.hasPendingLinks = true
+      f.backend.prepare.mockReturnValue(false)
+      const preparedRelease = vi.spyOn(f.prepared, 'dispose')
+      try {
+        expect(f.runtime.prepareVolume({} as never, target, f.begin()!)).toBe(false)
+        f.runtime.setOptions(false, 'medium')
+        expect(f.begin()).toBeNull()
+        expect(f.backend.dispose).not.toHaveBeenCalled()
+        expect(preparedRelease).toHaveBeenCalledOnce()
+        if (end === 'teardown') f.runtime.dispose()
+        else if (end === 'context loss') f.runtime.setContextLost(true)
+        else {
+          f.backend.hasPendingLinks = false
+          f.begin()
+        }
+        expect(f.backend.dispose).toHaveBeenCalledOnce()
+        f.runtime.dispose()
+        expect(f.backend.dispose).toHaveBeenCalledOnce()
+      } finally {
+        f.runtime.dispose()
+        target.dispose()
+      }
+    }
+  )
+
   it('refreshes near material state after preparation while retaining receiver attribution', () => {
     const f = fixture(),
       target = new WebGLRenderTarget(),

@@ -1,8 +1,12 @@
 import type { Actor } from '@/core/models/Actor'
+import type { IPlanetRenderingObject } from '@/core/models/types'
 import { terrainDataOf } from '@/core/terrain/terrainClassPresets'
+import { isLandform } from './landformProfiles'
 
 /** Параметры средней полосы и геометрических уступов; переопределяются данными тела. */
 export interface MidbandParams {
+  landform: NonNullable<IPlanetRenderingObject['landform']>
+  landformSeed: number
   /** Сила геометрических уступов, [0,1]; 0 — отключены независимо от средней полосы. */
   bedrockStrength: number
   /** Вертикальный шаг пластов, метры. */
@@ -30,6 +34,8 @@ export interface MidbandParams {
 }
 
 export const MIDBAND_DEFAULTS: MidbandParams = {
+  landform: 'none',
+  landformSeed: 0,
   bedrockStrength: 0,
   bedrockStepMeters: 800,
   bedrockWeathering: 0,
@@ -50,7 +56,7 @@ const TEXEL_TO_WAVELENGTH = 1.2
 
 type Raw = { [K in keyof MidbandParams]?: unknown }
 
-export function resolveMidbandParams(data: unknown, context: string): MidbandParams {
+export function resolveMidbandParams(data: unknown, context: string, actorId = 0): MidbandParams {
   const raw = (data ?? {}) as Raw
   const num = (field: keyof MidbandParams, fallback: number): number => {
     const v = raw[field]
@@ -87,7 +93,13 @@ export function resolveMidbandParams(data: unknown, context: string): MidbandPar
     waterLevelMeters = waterLevelRaw
   }
 
+  const landform = raw.landform === undefined ? 'none' : raw.landform
+  if (!isLandform(landform))
+    throw new Error(`terrain ${context}: landform — неизвестный профиль ${String(landform)}`)
+
   const params: MidbandParams = {
+    landform,
+    landformSeed: landform !== 'none' && Number.isInteger(actorId) ? actorId : 0,
     bedrockStrength: num('bedrockStrength', MIDBAND_DEFAULTS.bedrockStrength),
     bedrockStepMeters: num('bedrockStepMeters', MIDBAND_DEFAULTS.bedrockStepMeters),
     bedrockWeathering: num('bedrockWeathering', MIDBAND_DEFAULTS.bedrockWeathering),
@@ -124,7 +136,10 @@ export function resolveMidbandParams(data: unknown, context: string): MidbandPar
 
 /** Единая точка чтения для RenderableFactory и CameraCollision — иначе кеш полей разойдётся; данные — с пресетом класса. */
 export function midbandParamsOf(model: Actor): MidbandParams {
-  return resolveMidbandParams(terrainDataOf(model), model.getAttribute?.('name', '?') ?? '?')
+  // Экземпляры с общей картой и одной записью облика используют одно поле
+  // высот и в главном потоке, и в воркере. ID экземпляра у клона может меняться.
+  const ownerId = model.renderingObject?.getAttribute('actorId') ?? model.getAttribute?.('id')
+  return resolveMidbandParams(terrainDataOf(model), model.getAttribute?.('name', '?') ?? '?', ownerId)
 }
 
 /** Базовая длина волны, метры: под текселем карты, в коридоре 0.8..3 км; явная ручка — как есть. */
@@ -137,6 +152,8 @@ export function midbandWavelengthMeters(equatorTexelMeters: number, params: Midb
 /** Ключ кеша поля высот: midbandShade сюда НЕ входит — ручка пиксельная (альбедо в шейдере), геометрия от неё не зависит. */
 export function midbandCacheKey(params: MidbandParams): string {
   return [
+    params.landform,
+    params.landformSeed,
     params.bedrockStrength,
     params.bedrockStepMeters,
     params.bedrockWeathering,

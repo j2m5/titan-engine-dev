@@ -1,3 +1,5 @@
+import { BEDROCK_STEP_RADIANS } from '@/core/terrain/cubeSphere'
+
 /**
  * Нормаль из slope-карты: тела с честным рельефом (height-ресурс) держат
  * геометрию с радиальными вершинными нормалями, а весь наклон поверхности
@@ -25,7 +27,19 @@
 export const slopeNormalUniforms = `uniform float uSlopeRange;`
 
 export const slopeNormalFunctions = `
+  #ifdef USE_ROCK_DETAIL
+    // У карты есть мипы, у интерполированного наклона сетки их нет. Считаем
+    // след пикселя в ячейках модели, включая растяжение у горизонта.
+    float terrainTiltWeight(vec3 up) {
+      float cells = length(fwidth(up)) * ${(1 / BEDROCK_STEP_RADIANS).toFixed(6)};
+      return 1.0 - smoothstep(0.9, 5.5, cells);
+    }
+  #endif
+
   vec3 perturbNormalFromSlope(vec3 surfNormal, vec3 east, vec2 uv, vec3 extraSlope, out vec2 mapSlopeOut) {
+    #ifdef USE_ROCK_DETAIL
+      extraSlope *= terrainTiltWeight(surfNormal);
+    #endif
     float len = length(east);
     if (len < 1e-4) {
       mapSlopeOut = vec2(0.0);
