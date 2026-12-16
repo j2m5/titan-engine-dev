@@ -21,6 +21,9 @@ export const NEBULA_SHAPE_IDS: Readonly<Record<NebulaShape, number>> = {
 }
 export type NebulaLOD = 'raymarch' | 'impostor' | 'auto'
 
+/** Shared shader array capacity for additive lobes and subtractive cavities. */
+export const NEBULA_MAX_LOBES = 8
+
 export interface ColorStop {
   t: number // 0..1 position along density
   color: Color

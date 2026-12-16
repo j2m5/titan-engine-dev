@@ -79,12 +79,10 @@ class NebulaRaymarchMaterial extends AbstractShaderMaterial {
     u.uPalette1.value.copy(pal.stops[1]?.color ?? lastStop)
     u.uPalette2.value.copy(pal.stops[2]?.color ?? lastStop)
     u.uPalette3.value.copy(pal.stops[3]?.color ?? lastStop)
-    u.uPaletteT.value.set(
-      pal.stops[0]?.t ?? 0,
-      pal.stops[1]?.t ?? 0.45,
-      pal.stops[2]?.t ?? 0.8,
-      pal.stops[3]?.t ?? 1
-    )
+    // Repeated colors extend a short gradient. Pad beyond the sampled range
+    // to avoid smoothstep(1, 1, t) when the last authored stop is at 1.
+    if (pal.stops.length === 0) u.uPaletteT.value.set(0, 0.45, 0.8, 1)
+    else u.uPaletteT.value.set(pal.stops[0].t, pal.stops[1]?.t ?? 2, pal.stops[2]?.t ?? 3, pal.stops[3]?.t ?? 4)
     u.uSecondaryColor.value.copy(pal.secondary)
     u.uSecondaryThreshold.value = pal.secondaryThreshold
     u.uRadialMix.value = pal.radialMix

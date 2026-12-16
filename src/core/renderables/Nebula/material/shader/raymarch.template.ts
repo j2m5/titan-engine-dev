@@ -5,6 +5,7 @@ import { nebulaDensityChunk } from './chunks/NebulaDensity'
 import { nebulaColorChunk } from './chunks/NebulaColor'
 import { nebulaUpsamplingChunk } from './chunks/NebulaUpsampling'
 import { NEBULA_BLUE_NOISE_SIZE } from '../blueNoiseData'
+import { NEBULA_MAX_LOBES } from '../../NebulaParams'
 import { sceneDepthFunctions, sceneDepthUniforms } from '@/core/materials/shaders/lib/chunks/SceneDepth'
 
 // Fresh uniform set per shader instance. Module-level Uniform singletons would be
@@ -57,11 +58,11 @@ export function createNebulaUniforms(): Record<string, IUniform> {
     uSceneDepthEnabled: new Uniform(0.0),
     // lobes / cavities (field-level composition) + Worley filaments
     uLobeCount: new Uniform(0),
-    uLobeData: new Uniform(Array.from({ length: 8 }, () => new Vector4())),
-    uLobeWeight: new Uniform(new Array<number>(8).fill(0)),
+    uLobeData: new Uniform(Array.from({ length: NEBULA_MAX_LOBES }, () => new Vector4())),
+    uLobeWeight: new Uniform(new Array<number>(NEBULA_MAX_LOBES).fill(0)),
     uCavityCount: new Uniform(0),
-    uCavityData: new Uniform(Array.from({ length: 8 }, () => new Vector4())),
-    uCavityStrength: new Uniform(new Array<number>(8).fill(0)),
+    uCavityData: new Uniform(Array.from({ length: NEBULA_MAX_LOBES }, () => new Vector4())),
+    uCavityStrength: new Uniform(new Array<number>(NEBULA_MAX_LOBES).fill(0)),
     uWorleyStrength: new Uniform(0.4),
     // palette + secondary + dust + cheap white light
     uPalette0: new Uniform(new Color(0x06141c)),

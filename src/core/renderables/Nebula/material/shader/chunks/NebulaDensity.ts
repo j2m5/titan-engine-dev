@@ -1,9 +1,11 @@
+import { NEBULA_MAX_LOBES } from '../../../NebulaParams'
+
 // GLSL chunk: analytic boundary + warped fbm density + lobes/cavities/Worley.
 // Mirror of fields/NebulaField.ts (boundary + noiseField + lobes + cavities).
 // Worley cell-wall carving is GPU-only (needs cellular3d from <noiseFunctions>);
 // the CPU mirror covers lobe placement + analytic cavities, not Worley.
 export const nebulaDensityChunk = `
-  #define NEB_MAX_LOBES 8  // nebula-program-local define; not the shared Noise.ts
+  #define NEB_MAX_LOBES ${NEBULA_MAX_LOBES}
 
   uniform int   uShape;        // 0 ellipsoid, 1 disk, 2 shell, 3 torus, 4 hourglass
   uniform vec3  uInvAxis;

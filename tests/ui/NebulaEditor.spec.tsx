@@ -103,6 +103,28 @@ it('keeps explicit zero and null distinct for seeds and anisotropy', () => {
   expect(data().lighting).toEqual({ anisotropy: null })
 })
 
+it('edits gas filaments and adaptive baking without changing the other noise settings', () => {
+  edit('Filament seed', '0')
+  edit('Filament frequency', '10')
+  edit('Filament strength', '0.4')
+  edit('Adaptive quality', 'true')
+  edit('Bake above (px)', '3')
+  expect(data().noise).toMatchObject({ filamentSeed: 0, filamentFrequency: 10, filamentStrength: 0.4 })
+  expect(data().quality).toMatchObject({ adaptive: true, deferBelowPx: 3, maxSteps: 96 })
+  edit('Filament seed', '')
+  expect(data().noise).toMatchObject({ filamentSeed: null })
+})
+
+it('retains oversized JSON for repair and points to the first unsupported entry', async () => {
+  const text = JSON.stringify({ size: 30, lobes: Array(9).fill({}) })
+  await act(async () => { input(container.querySelector('textarea')!, text); await editor.save() })
+  expect(saveSpy).not.toHaveBeenCalled()
+  expect(container.querySelector('textarea')!.value).toBe(text)
+  expect(container.querySelector('.nebula-editor-error')?.textContent).toContain('lobes[8]')
+  act(() => input(container.querySelector('textarea')!, JSON.stringify({ size: 30, lobes: Array(8).fill({}) })))
+  expect(editor.hasFieldErrors).toBe(false)
+})
+
 it('changes inherited preset values, retains overrides and supports per-field reset', () => {
   edit('Gas density', '2')
   edit('Preset', 'reflection')

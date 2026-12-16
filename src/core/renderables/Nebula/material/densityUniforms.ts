@@ -1,5 +1,5 @@
 import { IUniform, Matrix3, Vector3, Vector4 } from 'three'
-import { NEBULA_SHAPE_IDS, NebulaParams } from '@/core/renderables/Nebula/NebulaParams'
+import { NEBULA_MAX_LOBES, NEBULA_SHAPE_IDS, NebulaParams } from '@/core/renderables/Nebula/NebulaParams'
 import { shapeRotationMatrix } from '@/core/renderables/Nebula/fields/NebulaField'
 import { hash3 } from '@/core/renderables/Nebula/fields/valueNoise'
 
@@ -55,12 +55,11 @@ export function applyDensityUniforms(u: Record<string, IUniform>, params: Nebula
   const cavData = u.uCavityData.value as Vector4[]
   const cavStrength = u.uCavityStrength.value as number[]
 
-  const lobes = params.lobes.slice(0, 8)
-  const cavities = params.cavities.slice(0, 8)
-  u.uLobeCount.value = lobes.length
-  u.uCavityCount.value = cavities.length
+  const { lobes, cavities } = params
+  u.uLobeCount.value = Math.min(lobes.length, NEBULA_MAX_LOBES)
+  u.uCavityCount.value = Math.min(cavities.length, NEBULA_MAX_LOBES)
 
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < NEBULA_MAX_LOBES; i++) {
     const lobe = lobes[i]
     if (lobe) {
       lobeData[i].set(lobe.center.x, lobe.center.y, lobe.center.z, lobe.radius)
