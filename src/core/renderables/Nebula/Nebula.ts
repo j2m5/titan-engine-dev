@@ -87,8 +87,8 @@ class Nebula extends Object3D {
     this.bakeFailed = false
     this.baker?.invalidate()
     this.clearTextures()
-    if (this.baker) this.queueDensity()
-    else if (!this.deferBake) this.ensureBakers()
+    if (this.baker) this.startDensity()
+    else if (this.volume.visible && !this.deferBake) this.ensureBakers()
   }
 
   private get deferBake(): boolean {
@@ -107,18 +107,22 @@ class Nebula extends Object3D {
       if (this.params.quality.bake3DTexture) {
         this.densityBaker = new NebulaDensityBaker(this.renderer, this.params.quality.bakeResolution)
       }
-      this.queueDensity()
+      this.startDensity()
     } catch (error) {
       this.failBaking()
       throw error
     }
   }
 
-  private queueDensity(): void {
+  private startDensity(): void {
     const baker = this.densityBaker
     this.densityPending = baker !== null
     if (!baker) return
     baker.start(this.params)
+    if (this.volume.visible) this.enqueueDensity(baker)
+  }
+
+  private enqueueDensity(baker: NebulaDensityBaker): void {
     this.bakeQueue.enqueue(this.densityJob, () => {
       try {
         if (!baker.step()) return false
@@ -174,12 +178,16 @@ class Nebula extends Object3D {
     }
     if (adaptive && (!this.visible || !this.view.inView(camera, this._center, this.boundingRadius * this.volume.boundingRadius))) {
       this.volume.visible = false
+      // Density is view-independent. Keep completed slices, but let visible
+      // clouds use the queue until this one re-enters the frame.
+      if (this.densityPending) this.bakeQueue.cancel(this.densityJob)
       if (this.baker?.pending) {
         this.bakeQueue.cancel(this.impostorJob)
         this.baker.invalidate()
       }
       return
     }
+    if (!this.volume.visible && this.densityPending && this.densityBaker) this.enqueueDensity(this.densityBaker)
     this.volume.visible = true
     const moving = adaptive && this.view.moving(camera, this._center, this._cameraWorld, this.boundingRadius)
     const u = this.volume.material.uniforms

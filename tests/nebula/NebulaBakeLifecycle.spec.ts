@@ -122,6 +122,30 @@ describe('Nebula bake lifecycle', () => {
     } finally { nebula.dispose() }
   })
 
+  it.each([false, true])('pauses offscreen density and resumes only valid slices (restore=%s)', (restore) => {
+    const { renderer, camera, queue, canvas, frame, render, volumeOf } = setup()
+    const nebula = new Nebula(renderer, { size: 1, quality: { adaptive: true, bakeResolution: 64 } }, null, queue)
+    const ready = volumeOf(nebula).material.uniforms.uDensityReady
+    try {
+      frame(nebula)
+      expect(render).toHaveBeenCalledTimes(4)
+      camera.lookAt(0, 0, 2e6)
+      frame(nebula)
+      expect(queue.pendingCount).toBe(0)
+      if (restore) canvas.dispatchEvent(new Event('webglcontextrestored'))
+      queue.pumpFrame()
+      expect(queue.pendingCount).toBe(0)
+      expect(render).toHaveBeenCalledTimes(4)
+      camera.lookAt(0, 0, 0)
+      const remainingFrames = restore ? 16 : 15
+      for (let i = 0; i < remainingFrames - 1; i++) frame(nebula)
+      expect(ready.value).toBe(0)
+      frame(nebula)
+      expect(ready.value).toBe(1)
+      expect(render).toHaveBeenCalledTimes(restore ? 68 : 64)
+    } finally { nebula.dispose() }
+  })
+
   it('keeps the live fallback after an initial bake failure and prepares the other nebula', async () => {
     const { create, volumeOf, render, queue } = setup()
     const first = create(), second = create()
