@@ -9,6 +9,11 @@ import { nebulaParamsFromData } from '@/core/renderables/Nebula/NebulaRenderingD
 const { saveSpy } = vi.hoisted(() => ({ saveSpy: vi.fn() }))
 vi.mock('@/ui/editor/saveDatabaseFiles', () => ({ saveDatabaseFiles: saveSpy }))
 
+const preview = vi.hoisted(() => ({
+  start: vi.fn(), step: vi.fn(() => true), rotate: vi.fn(), reset: vi.fn(), dispose: vi.fn()
+}))
+vi.mock('@/ui/editor/forms/nebula/nebulaPreviewRenderer', () => ({ createNebulaPreview: () => preview }))
+
 let container: HTMLDivElement
 let root: Root
 let editor: UseEditorDraft
@@ -63,6 +68,55 @@ beforeEach(() => {
   act(() => root.render(<Editor />)); selectRow()
 })
 afterEach(() => { act(() => root.unmount()); container.remove() })
+
+it('keeps editing available when the browser lacks WebGL2', () => {
+  expect(container.textContent).toContain('Preview requires WebGL2')
+  edit('Gas density', '0.8')
+  expect(data().density).toBe(0.8)
+})
+
+it('previews only the most recent valid draft, cancels incomplete work and releases the renderer', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', class {})
+  vi.useFakeTimers()
+  const flush = async () => act(async () => {
+    await vi.advanceTimersByTimeAsync(300)
+    await vi.dynamicImportSettled()
+    await vi.advanceTimersByTimeAsync(40)
+  })
+  try {
+    click('Toggle table')
+    click('Toggle table')
+    selectRow()
+    const canvas = container.querySelector('canvas[aria-label="Nebula preview"]')
+    expect(canvas).toBeTruthy()
+    edit('Gas density', '0.4')
+    edit('Gas density', '0.8')
+    await flush()
+    expect(preview.start).toHaveBeenCalledTimes(1)
+    expect(preview.start).toHaveBeenCalledWith(expect.objectContaining({ density: 0.8 }))
+    click('Reset view')
+    expect(preview.reset).toHaveBeenCalled()
+    edit('Gas density', '')
+    await flush()
+    expect(preview.start).toHaveBeenCalledTimes(1)
+    preview.step.mockReturnValue(false)
+    act(() => input(container.querySelector('textarea')!, '{"size":30,"density":2}'))
+    await flush()
+    expect(preview.start).toHaveBeenLastCalledWith({ size: 30, density: 2 })
+    act(() => input(container.querySelector('textarea')!, '{invalid'))
+    const steps = preview.step.mock.calls.length
+    await flush()
+    expect(preview.step).toHaveBeenCalledTimes(steps)
+    expect(container.textContent).toContain('Preview paused')
+    click('Toggle table')
+    expect(preview.dispose).toHaveBeenCalledTimes(1)
+    expect(saveSpy).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    preview.step.mockReturnValue(true)
+  }
+})
 
 it('uses the actor category and displays inherited preset values without writing them', () => {
   expect(field('Gas density').value).toBe('0')
