@@ -45,7 +45,6 @@ describe('туманность Helix — форма', () => {
   it('плотность пикует в СРЕДНЕМ слое — это и есть определение оболочки', () => {
     // Главная проверка формы, и она не про числа каверн, а про профиль: у
     // заполненного облака максимум в центре, у оболочки — в кольцевом слое.
-    // Замер при написании: пик 0.64 на r = 0.6..0.7, центр ровно 0
     const radii: number[] = Array.from({ length: 21 }, (_, i) => i * 0.05)
     const profile: number[] = radii.map((r) => densityAtRadius(field, r))
     const peak: number = Math.max(...profile)
@@ -60,7 +59,7 @@ describe('туманность Helix — форма', () => {
 
   it('экватор плотнее меридиана — с полюса читается кольцом', () => {
     // Сплюснутость по axisRatios.y даёт кольцевой вид при взгляде с полюса, но
-    // объём при этом остаётся. Замер: на r = 0.8 экватор 0.23 против 0.06
+    // объём при этом остаётся.
     const equator: number = field.sampleDensity(new Vector3(0.8, 0, 0))
     const meridian: number = field.sampleDensity(new Vector3(0, 0.8, 0))
 
@@ -94,18 +93,23 @@ describe('туманность Helix — узлы и запекание', () => 
   })
 
   it('поднятая частота идёт В ПАРЕ с поднятым разрешением запекания', () => {
-    // Несущая связка, и она не очевидна из данных. Поле запекается один раз в
-    // 3D-текстуру (UnsignedByteType + RedFormat, байт на воксель), и на
-    // дефолтных 128^3 предел Найквиста лежит НИЖЕ того, что дают повышенная
-    // частота с Ворлеем: поднять один шум — получить не тонкие узлы, а алиасную
-    // кашу. Разведи эти два числа — и правка молча ухудшит картинку
+    // Для мелких узлов в общей RG8-текстуре нужна более частая сетка.
     expect(params.noise.frequency).toBeGreaterThan(defaults.noise.frequency)
     expect(params.quality.bakeResolution).toBeGreaterThan(defaults.quality.bakeResolution)
   })
 
-  it('контраст не выходит за предел восьмибитного запекания', () => {
-    // pow(contrast) применяется ДО квантования в байт, поэтому выше ~2.6
-    // разреженная периферия начинает полосить. Это ограничение формата, а не вкуса
-    expect(params.noise.contrast).toBeLessThanOrEqual(2.6)
+  it('периферия сохраняет полутона после восьмибитного квантования', () => {
+    const field = new NebulaField(params)
+    const levels = new Set<number>()
+    let signal = 0, lost = 0
+    for (let i = 0; i < 1024; i++) {
+      const r = 0.85 + 0.15 * (i % 32) / 31
+      const d = field.sampleDensity(new Vector3(r * Math.cos(i), 0, r * Math.sin(i)))
+      levels.add(Math.round(d * 255))
+      signal += d
+      if (Math.round(d * 255) === 0) lost += d
+    }
+    expect(levels.size).toBeGreaterThan(64)
+    expect(lost / signal).toBeLessThan(0.01)
   })
 })

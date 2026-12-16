@@ -2,6 +2,7 @@ import { Color, Vector3 } from 'three'
 import { toAstronomicalUnits } from '@/core/helpers/scaling'
 import { makeDefaultNebulaParams, NEBULA_SHAPE_IDS } from '@/core/renderables/Nebula/NebulaParams'
 import { makeNebulaParams } from '@/core/renderables/Nebula/presets'
+import { nebulaDataProblems } from '@/core/renderables/Nebula/nebulaDataProblems'
 import type { NebulaRenderingData } from '@/core/renderables/Nebula/NebulaRenderingData'
 
 type GroupKey = 'gas' | 'dust' | 'structure' | 'noise' | 'palette' | 'lighting' | 'quality'
@@ -58,7 +59,10 @@ export const NEBULA_EDITOR_GROUPS: Group[] = [
     number('noise.lacunarity', 'Noise lacunarity', { positive: true }), number('noise.gain', 'Noise gain', unitRange),
     number('noise.warpStrength', 'Noise warp', { min: 0 }), number('noise.boundaryWarp', 'Boundary warp', unitRange),
     number('noise.ridged', 'Ridged noise', unitRange), number('noise.contrast', 'Noise contrast', { positive: true }),
-    number('noise.worleyStrength', 'Worley strength', unitRange)
+    number('noise.worleyStrength', 'Worley strength', unitRange),
+    number('noise.filamentFrequency', 'Filament frequency', { min: 0.01, max: 32 }),
+    number('noise.filamentStrength', 'Filament strength', { ...unitRange, help: 'Adds fine ridges to gas. Zero disables them.' }),
+    number('noise.filamentSeed', 'Filament seed', { integer: true, nullable: 'Inherit main seed' })
   ] },
   { title: 'Lighting', help: 'The optional star position is a fixed world-space point in engine units. It does not follow a moving star.', fields: [
     { path: 'lighting.starPosition', label: 'Star position', kind: 'vector', nullable: 'No star light' },
@@ -74,6 +78,8 @@ export const NEBULA_EDITOR_GROUPS: Group[] = [
     number('quality.resolutionScale', 'Resolution scale', { min: 0.25, max: 1 }),
     number('quality.temporalBlend', 'Temporal blend', { min: 0, max: 0.95 }),
     { path: 'quality.forceLOD', label: 'LOD mode', kind: 'select', options: options(['auto', 'raymarch', 'impostor']) },
+    { path: 'quality.adaptive', label: 'Adaptive quality', kind: 'boolean', help: 'Auto LOD reduces samples during camera motion.' },
+    number('quality.deferBelowPx', 'Bake above (px)', { min: 0, max: 32, help: 'Auto LOD waits for this screen radius. Zero bakes at startup.' }),
     { path: 'quality.bake3DTexture', label: 'Bake density texture', kind: 'boolean' },
     number('quality.bakeResolution', 'Bake resolution', { min: 64, max: 256, integer: true })
   ] }
@@ -165,5 +171,5 @@ export function controlError(data: unknown, drafts: ControlDrafts): string | nul
     const error = fieldError(field, draftedValue(field, effectiveValue(data, defaults, field.path), drafts))
     if (error) return `${field.label}: ${error}`
   }
-  return null
+  return nebulaDataProblems(data as Record<string, unknown>)[0] ?? null
 }

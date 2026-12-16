@@ -114,7 +114,8 @@ describe('сцена Краб: пульсар и остаток', () => {
     const { r: ir, g: ig, b: ib } = new Color(shell.palette!.innerColor!)
     const { r: or, g: og, b: ob } = new Color(shell.palette!.outerColor!)
 
-    expect(shell.palette!.radialMix!).toBeGreaterThanOrEqual(0.4)
+    expect(shell.palette!.radialMix).toBe(0.3)
+    expect(shell.noise!.filamentStrength).toBeGreaterThan(0)
     expect(or).toBeGreaterThan(og + ob) // кромка — красная
     expect(ig + ib).toBeGreaterThan(2 * ir) // центр — зелёно-голубой
     expect(shell.noise!.frequency!).toBeGreaterThanOrEqual(3)

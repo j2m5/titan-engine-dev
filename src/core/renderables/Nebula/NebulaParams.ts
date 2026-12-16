@@ -21,6 +21,9 @@ export const NEBULA_SHAPE_IDS: Readonly<Record<NebulaShape, number>> = {
 }
 export type NebulaLOD = 'raymarch' | 'impostor' | 'auto'
 
+/** Shared shader array capacity for additive lobes and subtractive cavities. */
+export const NEBULA_MAX_LOBES = 8
+
 export interface ColorStop {
   t: number // 0..1 position along density
   color: Color
@@ -92,6 +95,9 @@ export interface NebulaParams {
      */
     boundaryWarp: number
     ridged: number // 0..1 billow<->ridged mix
+    filamentFrequency: number // cycles per local unit, independent of the envelope
+    filamentStrength: number // 0 disables fine gas ridges
+    filamentSeed: number | null // null follows the nebula seed
     contrast: number
     worleyStrength: number // 0..1 Worley cell-wall carving (GPU-only filaments)
   }
@@ -142,6 +148,8 @@ export interface NebulaParams {
   }
 
   quality: {
+    adaptive: boolean // cap samples while moving and fade in completed automatic LODs
+    deferBelowPx: number // projected CSS radius for lazy baking, 0 = prepare at startup
     maxSteps: number
     lightSteps: number // midpoint samples toward the star, integer [1,16]
     resolutionScale: number
@@ -217,6 +225,9 @@ export function makeDefaultNebulaParams(): NebulaParams {
       warpStrength: 0.35,
       boundaryWarp: 0,
       ridged: 0.4,
+      filamentFrequency: 12,
+      filamentStrength: 0,
+      filamentSeed: null,
       contrast: 1.6,
       worleyStrength: 0.4
     },
@@ -261,6 +272,8 @@ export function makeDefaultNebulaParams(): NebulaParams {
       shadowStrength: 0
     },
     quality: {
+      adaptive: false,
+      deferBelowPx: 0,
       // 64 keeps full-screen interior cost ~33% below 96; dithering hides the
       // extra banding. Raise again once per-step cost drops (3D-texture bake).
       maxSteps: 64,
@@ -332,6 +345,10 @@ export function mergeNebulaParams(
   }
 
   Object.assign(result.noise, overrides.noise)
+  const noise = result.noise
+  noise.filamentFrequency = Number.isFinite(noise.filamentFrequency) ? clamp(noise.filamentFrequency, 0.01, 32) : 12
+  noise.filamentStrength = Number.isFinite(noise.filamentStrength) ? clamp(noise.filamentStrength, 0, 1) : 0
+  noise.filamentSeed = noise.filamentSeed !== null && Number.isFinite(noise.filamentSeed) ? Math.round(noise.filamentSeed) : null
   result.noise.boundaryWarp = clamp(result.noise.boundaryWarp, 0, 1)
   if (overrides.palette) {
     if (overrides.palette.stops)
@@ -386,6 +403,7 @@ export function mergeNebulaParams(
   result.lighting.anisotropy = g !== null && Number.isFinite(g) ? clamp(g, -0.9, 0.9) : null
   result.lighting.shadowStrength = Number.isFinite(result.lighting.shadowStrength) ? clamp(result.lighting.shadowStrength, 0, 1) : 0
   Object.assign(result.quality, overrides.quality)
+  result.quality.deferBelowPx = Number.isFinite(result.quality.deferBelowPx) ? clamp(result.quality.deferBelowPx, 0, 32) : 0
 
   result.quality.lightSteps = Number.isFinite(result.quality.lightSteps) ? clamp(Math.round(result.quality.lightSteps), 1, 16) : 6
   result.quality.resolutionScale = Number.isFinite(result.quality.resolutionScale) ? clamp(result.quality.resolutionScale, 0.25, 1) : 1

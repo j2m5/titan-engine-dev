@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import TitanInput from '@titanui/components/TitanInput'
 import TitanSelect from '@titanui/components/TitanSelect'
 import JsonField, { type JsonFieldProps, type JsonInputState } from '@/ui/editor/forms/JsonField'
+import type { NebulaRenderingData } from '@/core/renderables/Nebula/NebulaRenderingData'
+import NebulaPreview from './NebulaPreview'
 import {
   NEBULA_EDITOR_GROUPS, controlError, draftedValue, editorDefaults, effectiveValue, fieldError,
   isRecord, patchPath, readPath, structureError, type ControlDrafts, type NebulaEditorField
@@ -94,7 +96,8 @@ export default function NebulaDataField({ value, inputState, onInputChange, cont
   }
 
   return <div className="nebula-editor">
-    <p className="nebula-editor-hint">Nebula parameters · Reset restores the inherited value. Save changes, then reload the scenario to see them.</p>
+    <NebulaPreview data={json.error || error ? null : value as NebulaRenderingData} />
+    <p className="nebula-editor-hint">Live draft · Isolated object, fitted to view, up to 96³ voxels. Scene effects and adaptive quality apply in the simulation. Reset restores the inherited value.</p>
     {json.error && <p className="nebula-editor-error" role="alert">Correct Advanced JSON before editing parameters.</p>}
     {error && <p className="nebula-editor-error" role="alert">{error}</p>}
     {!malformed && <fieldset className="nebula-editor-fields" disabled={!!json.error}>

@@ -10,7 +10,7 @@ import {
   IRotationObject,
   IActorResource
 } from '@/core/models/types'
-import { NEBULA_SHAPE_IDS } from '@/core/renderables/Nebula/NebulaParams'
+import { nebulaDataProblems } from '@/core/renderables/Nebula/nebulaDataProblems'
 import { ringMoonletProblems } from '@/core/renderables/DetailedRingStreamingSystem/ringMoonlets'
 import { LinearSRGBColorSpace, NoColorSpace, SRGBColorSpace } from 'three'
 import { resolveCloudConfig } from '@/core/clouds/validateCloudConfig'
@@ -447,23 +447,6 @@ function checkAtmosphereExtent(
   }
 }
 
-/**
- * Формы берутся из ЕДИНОГО источника, а не из копии списка. Копия уже разошлась
- * однажды: shell, torus и hourglass завелись в NebulaShape и в шейдере, а
- * валидатор продолжал знать только два имени и забраковал всю поставляемую базу.
- */
-const NEBULA_SHAPES = new Set<string>(Object.keys(NEBULA_SHAPE_IDS))
-const NEBULA_PRESET_NAMES = new Set(['emission', 'reflection', 'dark'])
-const HEX_COLOR = /^#[0-9a-fA-F]{6}$/
-
-function isPositiveTriple(value: unknown): boolean {
-  return (
-    Array.isArray(value) &&
-    value.length === 3 &&
-    value.every((n: unknown) => typeof n === 'number' && Number.isFinite(n) && n > 0)
-  )
-}
-
 /** Сужение свободного JSON до объекта: null, массивы и примитивы дают undefined */
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -487,88 +470,13 @@ function checkNebulaShapes(
 
     const data: Record<string, unknown> = asRecord(row.data) ?? {}
 
-    const bad = (field: string, reason: string): void => {
+    for (const problem of nebulaDataProblems(data)) {
       issues.push({
         level: 'error',
         collection: 'renderingObjects',
         entity: row.id,
-        message: `renderingObjects#${row.id} (actor ${row.actorId}) nebula data.${field} ${reason}`
+        message: `renderingObjects#${row.id} (actor ${row.actorId}) nebula data.${problem}`
       })
-    }
-
-    const size = data.size
-    if (typeof size !== 'number' || !Number.isFinite(size) || size <= 0) {
-      bad('size', 'must be a positive number (astronomical units)')
-    }
-
-    const shape = data.shape
-    if (shape !== undefined && (typeof shape !== 'string' || !NEBULA_SHAPES.has(shape))) {
-      bad('shape', `must be one of: ${[...NEBULA_SHAPES].join(', ')}`)
-    }
-
-    const preset = data.preset
-    if (preset !== undefined && (typeof preset !== 'string' || !NEBULA_PRESET_NAMES.has(preset))) {
-      bad('preset', `must be one of: ${[...NEBULA_PRESET_NAMES].join(', ')}`)
-    }
-
-    if (data.axisRatios !== undefined && !isPositiveTriple(data.axisRatios)) {
-      bad('axisRatios', 'must be a triple of positive finite numbers')
-    }
-
-    const palette = asRecord(data.palette)
-    const dust = asRecord(data.dust)
-    if (data.palette !== undefined && !palette) bad('palette', 'must be an object')
-
-    const checkEntries = (
-      field: string, value: unknown, check: (entry: Record<string, unknown>, path: string) => void
-    ): void => {
-      if (value === undefined) return
-      if (!Array.isArray(value)) {
-        bad(field, 'must be an array')
-        return
-      }
-      value.forEach((entry: unknown, index: number) => {
-        const path = `${field}[${index}]`
-        const record = asRecord(entry)
-        if (!record) bad(path, 'must be an object')
-        else check(record, path)
-      })
-    }
-
-    for (const field of ['lobes', 'cavities']) {
-      checkEntries(field, data[field], (entry, path) => {
-        if (entry.center !== undefined && (!Array.isArray(entry.center) || entry.center.length !== 3 ||
-          !entry.center.every((n: unknown) => typeof n === 'number' && Number.isFinite(n)))) {
-          bad(`${path}.center`, 'must be a triple of finite numbers')
-        }
-        const numbers = field === 'lobes' ? ['radius', 'weight', 'seed'] : ['radius', 'strength']
-        for (const key of numbers) {
-          if (entry[key] !== undefined && (typeof entry[key] !== 'number' || !Number.isFinite(entry[key]))) {
-            bad(`${path}.${key}`, 'must be a finite number')
-          }
-        }
-      })
-    }
-
-    const colors: Array<[string, unknown]> = [
-      ['palette.secondary', palette?.secondary],
-      ['dust.color', dust?.color]
-    ]
-
-    checkEntries('palette.stops', palette?.stops, (stop, path) => {
-      if (typeof stop.color !== 'string' || !HEX_COLOR.test(stop.color)) {
-        bad(`${path}.color`, 'must be a "#rrggbb" hex color string')
-      }
-      const t = stop.t
-      if (typeof t !== 'number' || !Number.isFinite(t) || t < 0 || t > 1) {
-        bad(`${path}.t`, 'must be a number within [0, 1]')
-      }
-    })
-
-    for (const [field, value] of colors) {
-      if (value !== undefined && (typeof value !== 'string' || !HEX_COLOR.test(value))) {
-        bad(field, 'must be a "#rrggbb" hex color string')
-      }
     }
   }
 }

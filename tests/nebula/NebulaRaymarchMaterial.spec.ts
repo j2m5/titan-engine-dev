@@ -6,6 +6,23 @@ import { sceneDepthFunctions, sceneDepthUniforms } from '@/core/materials/shader
 describe('NebulaRaymarchMaterial: перекрытие по глубине сцены', () => {
   const make = () => new NebulaRaymarchMaterial(mergeNebulaParams())
 
+  it('keeps the legacy grayscale fallback in range for an empty gradient', () => {
+    const material = new NebulaRaymarchMaterial(mergeNebulaParams({ palette: { stops: [] } }))
+    expect(material.uniforms.uPaletteT.value.toArray()).toEqual([0, 0.45, 0.8, 1])
+    material.dispose()
+  })
+
+  it('pads a short gradient with strictly increasing smoothstep intervals and the final color', () => {
+    const material = new NebulaRaymarchMaterial(mergeNebulaParams({ palette: { stops: [{ t: 0 }, { t: 1 }] } }))
+    const u = material.uniforms
+    const [a, b, c, d] = u.uPaletteT.value.toArray()
+    expect([a, b]).toEqual([0, 1])
+    expect(c).toBeGreaterThan(b)
+    expect(d).toBeGreaterThan(c)
+    expect(u.uPalette3.value).toEqual(u.uPalette1.value)
+    material.dispose()
+  })
+
   it('depthTest и depthWrite выключены: перекрытие считает марш, а не аппаратный тест', () => {
     // Бинарный тест глубины давал либо жёсткие вырезы (глубина дальней стенки
     // прокси), либо туман поверх всего. Объём рисует DepthVolumePass после сцены

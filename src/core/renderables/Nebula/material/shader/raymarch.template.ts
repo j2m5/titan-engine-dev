@@ -5,6 +5,7 @@ import { nebulaDensityChunk } from './chunks/NebulaDensity'
 import { nebulaColorChunk } from './chunks/NebulaColor'
 import { nebulaUpsamplingChunk } from './chunks/NebulaUpsampling'
 import { NEBULA_BLUE_NOISE_SIZE } from '../blueNoiseData'
+import { NEBULA_MAX_LOBES } from '../../NebulaParams'
 import { sceneDepthFunctions, sceneDepthUniforms } from '@/core/materials/shaders/lib/chunks/SceneDepth'
 
 // Fresh uniform set per shader instance. Module-level Uniform singletons would be
@@ -38,6 +39,9 @@ export function createNebulaUniforms(): Record<string, IUniform> {
     uWarpStrength: new Uniform(0.35),
     uBoundaryWarp: new Uniform(0),
     uRidged: new Uniform(0.4),
+    uFilamentOffset: new Uniform(new Vector3()),
+    uFilamentFrequency: new Uniform(12),
+    uFilamentStrength: new Uniform(0),
     uContrast: new Uniform(1.6),
     uEmissiveIntensity: new Uniform(1.6),
     uDensityScale: new Uniform(4.0), // gas amount per unit of local path length
@@ -54,11 +58,11 @@ export function createNebulaUniforms(): Record<string, IUniform> {
     uSceneDepthEnabled: new Uniform(0.0),
     // lobes / cavities (field-level composition) + Worley filaments
     uLobeCount: new Uniform(0),
-    uLobeData: new Uniform(Array.from({ length: 8 }, () => new Vector4())),
-    uLobeWeight: new Uniform(new Array<number>(8).fill(0)),
+    uLobeData: new Uniform(Array.from({ length: NEBULA_MAX_LOBES }, () => new Vector4())),
+    uLobeWeight: new Uniform(new Array<number>(NEBULA_MAX_LOBES).fill(0)),
     uCavityCount: new Uniform(0),
-    uCavityData: new Uniform(Array.from({ length: 8 }, () => new Vector4())),
-    uCavityStrength: new Uniform(new Array<number>(8).fill(0)),
+    uCavityData: new Uniform(Array.from({ length: NEBULA_MAX_LOBES }, () => new Vector4())),
+    uCavityStrength: new Uniform(new Array<number>(NEBULA_MAX_LOBES).fill(0)),
     uWorleyStrength: new Uniform(0.4),
     // palette + secondary + dust + cheap white light
     uPalette0: new Uniform(new Color(0x06141c)),
@@ -107,12 +111,14 @@ export const nebulaRaymarchVertex = `
     // The world-space varying that used to live here was dead — declared in both
     // stages, assigned, never read: the raymarch works off vLocalPos.
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-    // gl_Position.z stays the standard projective value: only near/far CLIPPING of
-    // this large proxy box depends on it (a per-vertex z-remap used to corrupt the
-    // near-plane clip of triangles straddling a camera INSIDE the box). Depth is
-    // neither tested nor written — occlusion is resolved by the marcher against the
-    // scene depth (DepthVolumePass), see the fragment shader.
     gl_Position = projectionMatrix * mvPosition;
+    // Infinite far plane for the raster proxy only. For a standard perspective
+    // matrix, 2 * P[3][2] / (1 - P[2][2]) = -2 * near. This stays linear across
+    // triangles crossing the eye, preserves near clipping and leaves occlusion
+    // to the scene depth sampled by the marcher.
+    if (projectionMatrix[2][3] == -1.0 && projectionMatrix[2][2] <= -1.0) {
+      gl_Position.z = gl_Position.w + 2.0 * projectionMatrix[3][2] / (1.0 - projectionMatrix[2][2]);
+    }
   }
 `
 

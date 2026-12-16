@@ -1,6 +1,6 @@
 import { Euler, Matrix3, Matrix4, Vector3 } from 'three'
 import { NebulaParams } from '@/core/renderables/Nebula/NebulaParams'
-import { fbm3 } from '@/core/renderables/Nebula/fields/valueNoise'
+import { fbm3, valueNoise3 } from '@/core/renderables/Nebula/fields/valueNoise'
 
 // Disk vertical falloff is steeper than radial so a disk reads as genuinely
 // flatter than an ellipsoid at equal axisRatios.
@@ -123,11 +123,16 @@ export class NebulaField {
     const qy = p.y + n.warpStrength * w.y
     const qz = p.z + n.warpStrength * w.z
 
-    let base = fbm3({ x: qx * n.frequency, y: qy * n.frequency, z: qz * n.frequency }, this.p.seed, n.octaves, n.lacunarity, n.gain)
-    // billow <-> ridged mix
-    const billow = Math.abs(base)
-    const ridged = 1 - Math.abs(base)
-    base = (1 - n.ridged) * billow + n.ridged * ridged
+    const raw = fbm3({ x: qx * n.frequency, y: qy * n.frequency, z: qz * n.frequency }, this.p.seed, n.octaves, n.lacunarity, n.gain)
+    const billow = Math.abs(raw), r = n.ridged
+    // At r=0.5 the two absolute terms cancel. Retain the signed noise there.
+    let base = (1 - r) * billow + r * (1 - billow) + 2 * r * (1 - r) * raw
+    if (n.filamentStrength > 0) {
+      const f = n.filamentFrequency
+      const detail = valueNoise3(p.x * f, p.y * f, p.z * f, (n.filamentSeed ?? this.p.seed) + 911)
+      const ridge = Math.max(0, 1 - 2.5 * Math.abs(detail))
+      base *= 1 + n.filamentStrength * (ridge * ridge - 0.25)
+    }
     return Math.min(1, Math.max(0, base))
   }
 

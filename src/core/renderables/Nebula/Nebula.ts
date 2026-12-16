@@ -1,10 +1,11 @@
-import { Vector2, Vector3, Object3D, PerspectiveCamera, WebGLRenderer } from 'three'
+import { Vector2, Vector3, Object3D, PerspectiveCamera, WebGLRenderer, type Data3DTexture } from 'three'
 import { DeepPartial, NebulaParams, mergeNebulaParams } from '@/core/renderables/Nebula/NebulaParams'
 import { NebulaVolume } from '@/core/renderables/Nebula/volume/NebulaVolume'
 import { ImpostorBaker } from '@/core/renderables/Nebula/volume/ImpostorBaker'
 import { NebulaDensityBaker } from '@/core/renderables/Nebula/volume/NebulaDensityBaker'
 import { NebulaBakeQueue } from '@/core/renderables/Nebula/volume/NebulaBakeQueue'
-import { IMPOSTOR_FRAME_FILL, selectLOD } from '@/core/renderables/Nebula/volume/lod'
+import { IMPOSTOR_FRAME_FILL, NebulaView, selectLOD } from '@/core/renderables/Nebula/volume/lod'
+import { tinyDensityTexture } from './volume/tinyDensityTexture'
 import type { DepthVolumeRegistry } from '@/core/services/DepthVolumeRegistry'
 
 const REBAKE_ANGLE = 0.15 // rad (~8.6°): rebake the impostor past this view-dir change
@@ -19,8 +20,10 @@ const IMPOSTOR_RESOLUTION = 512
 class Nebula extends Object3D {
   public readonly params: NebulaParams
   private readonly volume: NebulaVolume
+  private readonly tinyDensity: Data3DTexture | null
   private readonly impostor = new Object3D()
-  private impostorReady = false
+  private readonly view = new NebulaView()
+  private impostorWeight = 0
   private baker: ImpostorBaker | null = null
   private densityBaker: NebulaDensityBaker | null = null
   private densityPending = false
@@ -65,7 +68,9 @@ class Nebula extends Object3D {
     // billboard quad spans the bake frame so the baked sphere maps 1:1 onto it.
     this.impostor.scale.setScalar(this.params.size / IMPOSTOR_FRAME_FILL)
 
-    this.ensureBakers()
+    this.tinyDensity = this.deferBake && this.params.quality.bake3DTexture ? tinyDensityTexture(this.params) : null
+    if (this.tinyDensity) this.volume.material.setBakedDensityTexture(this.tinyDensity)
+    if (!this.deferBake) this.ensureBakers()
 
     // optional call: renderer stubs in tests expose a domElement without addEventListener
     this.renderer.domElement?.addEventListener?.('webglcontextrestored', this.onContextRestored)
@@ -81,11 +86,14 @@ class Nebula extends Object3D {
     this.bakeQueue.cancel(this.impostorJob)
     this.bakeFailed = false
     this.baker?.invalidate()
-    this.impostorReady = false
-    this.volume.material.setBakedDensityTexture(null)
-    this.volume.material.uniforms.uLodBlend.value = 1
-    if (this.baker) this.queueDensity()
-    else this.ensureBakers()
+    this.clearTextures()
+    if (this.baker) this.startDensity()
+    else if (this.volume.visible && !this.deferBake) this.ensureBakers()
+  }
+
+  private get deferBake(): boolean {
+    const q = this.params.quality
+    return q.forceLOD === 'auto' && q.deferBelowPx > 0
   }
 
   /** Reserve the maximum resident texture footprint before creating any targets. */
@@ -99,18 +107,22 @@ class Nebula extends Object3D {
       if (this.params.quality.bake3DTexture) {
         this.densityBaker = new NebulaDensityBaker(this.renderer, this.params.quality.bakeResolution)
       }
-      this.queueDensity()
+      this.startDensity()
     } catch (error) {
       this.failBaking()
       throw error
     }
   }
 
-  private queueDensity(): void {
+  private startDensity(): void {
     const baker = this.densityBaker
     this.densityPending = baker !== null
     if (!baker) return
     baker.start(this.params)
+    if (this.volume.visible) this.enqueueDensity(baker)
+  }
+
+  private enqueueDensity(baker: NebulaDensityBaker): void {
     this.bakeQueue.enqueue(this.densityJob, () => {
       try {
         if (!baker.step()) return false
@@ -137,9 +149,13 @@ class Nebula extends Object3D {
 
   private failBaking(): void {
     this.bakeFailed = true
-    this.impostorReady = false
     this.releaseBakers()
-    this.volume.material.setBakedDensityTexture(null)
+    this.clearTextures()
+  }
+
+  private clearTextures(): void {
+    this.impostorWeight = 0
+    this.volume.material.setBakedDensityTexture(this.tinyDensity)
     this.volume.material.uniforms.uImpostorMap.value = null
     this.volume.material.uniforms.uLodBlend.value = 1
   }
@@ -150,37 +166,78 @@ class Nebula extends Object3D {
     // Projection runs before either renderer refreshes the camera matrices.
     camera.updateWorldMatrix(true, false)
     camera.getWorldPosition(this._cameraWorld)
-    const { blend } = selectLOD(this.projectedScreenRadius(camera), this.params.quality.forceLOD)
+    const q = this.params.quality
+    const adaptive = q.adaptive && q.forceLOD === 'auto'
+    const radius = this.projectedScreenRadius(camera)
+    // Release on retreat even when flying away with the cloud behind us.
+    // Half the admission radius gives hysteresis around the threshold.
+    const deferred = this.deferBake && radius < q.deferBelowPx * (this.baker ? 0.5 : 1)
+    if (deferred && this.baker) {
+      this.releaseBakers()
+      this.clearTextures()
+    }
+    if (adaptive && (!this.visible || !this.view.inView(camera, this._center, this.boundingRadius * this.volume.boundingRadius))) {
+      this.volume.visible = false
+      // Density is view-independent. Keep completed slices, but let visible
+      // clouds use the queue until this one re-enters the frame.
+      if (this.densityPending) this.bakeQueue.cancel(this.densityJob)
+      if (this.baker?.pending) {
+        this.bakeQueue.cancel(this.impostorJob)
+        this.baker.invalidate()
+      }
+      return
+    }
+    if (!this.volume.visible && this.densityPending && this.densityBaker) this.enqueueDensity(this.densityBaker)
+    this.volume.visible = true
+    const moving = adaptive && this.view.moving(camera, this._center, this._cameraWorld, this.boundingRadius)
+    const u = this.volume.material.uniforms
+    const steps = moving ? Math.min(48, q.maxSteps) : q.maxSteps
+    const lightSteps = moving ? Math.min(4, q.lightSteps) : q.lightSteps
+    if (steps !== u.uMaxSteps.value || lightSteps !== u.uLightSteps.value) this.volume.material.temporalRevision++
+    u.uMaxSteps.value = steps
+    u.uLightSteps.value = lightSteps
+    u.uOpacityScale.value = 1
+    if (deferred) return
+    const { blend } = selectLOD(radius, q.forceLOD)
     this.desiredBlend = blend
     this.ensureBakers()
     const baker = this.baker
     // Finish density first: every tile in an impostor must see the same field.
-    if (blend < 1 && baker && !this.densityPending && !baker.pending &&
-        baker.shouldRebake(this._center, this._cameraWorld, REBAKE_ANGLE)) {
+    const stale = !baker || baker.shouldRebake(this._center, this._cameraWorld, REBAKE_ANGLE)
+    if (blend < 1 && baker && !this.densityPending && !baker.pending && stale) {
       baker.begin(this.volume, camera, this._center, this.boundingRadius)
       this.bakeQueue.enqueue(this.impostorJob, () => this.stepImpostor(baker))
     }
 
-    // Final crossfade state for the main render.
-    this.volume.visible = true
-    this.volume.material.uniforms.uOpacityScale.value = 1
-    this.volume.material.uniforms.uLodBlend.value = this.impostorReady ? blend : 1
+    this.applyBlend(stale)
+  }
+
+  private applyBlend(stale: boolean): void {
+    const q = this.params.quality
+    const fade = q.adaptive && q.forceLOD === 'auto'
+    this.impostorWeight = stale ? 0 : fade ? Math.min(1, this.impostorWeight + 1 / 8) : 1
+    this.volume.material.uniforms.uLodBlend.value = 1 - (1 - this.desiredBlend) * this.impostorWeight
   }
 
   private stepImpostor(baker: ImpostorBaker): boolean {
     const u = this.volume.material.uniforms
     const prevVisible = this.volume.visible
     const prevOpacity = u.uOpacityScale.value
+    const prevBlend = u.uLodBlend.value
+    const prevSteps = u.uMaxSteps.value
+    const prevLightSteps = u.uLightSteps.value
     let complete = false
     try {
       this.volume.visible = true
       u.uOpacityScale.value = 1
       u.uLodBlend.value = 1
+      // Motion may start or stop between tiles. Bake a single quality level.
+      u.uMaxSteps.value = this.params.quality.maxSteps
+      u.uLightSteps.value = this.params.quality.lightSteps
       complete = baker.step()
       if (complete) {
         this.volume.setImpostor(baker.texture, this.impostor)
         this.impostor.quaternion.copy(baker.orientation)
-        this.impostorReady = true
       }
     } catch (error) {
       this.failBaking()
@@ -188,8 +245,12 @@ class Nebula extends Object3D {
     } finally {
       this.volume.visible = prevVisible
       u.uOpacityScale.value = prevOpacity
-      u.uLodBlend.value = this.impostorReady ? this.desiredBlend : 1
+      u.uMaxSteps.value = prevSteps
+      u.uLightSteps.value = prevLightSteps
+      u.uLodBlend.value = this.bakeFailed ? 1 : prevBlend
     }
+    // The camera may have moved again since the first tile was submitted.
+    if (complete) this.applyBlend(baker.shouldRebake(this._center, this._cameraWorld, REBAKE_ANGLE))
     return complete
   }
 
@@ -219,6 +280,7 @@ class Nebula extends Object3D {
     this.volume.dispose()
     this.volume.geometry.dispose()
     this.volume.material.dispose()
+    this.tinyDensity?.dispose()
     this.releaseBakers()
   }
 }

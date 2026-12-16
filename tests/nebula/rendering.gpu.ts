@@ -8,6 +8,11 @@ import { NebulaDensityBaker } from '@/core/renderables/Nebula/volume/NebulaDensi
 import { ImpostorBaker } from '@/core/renderables/Nebula/volume/ImpostorBaker'
 import { DEPTH_VOLUME_LAYER } from '@/core/graphic/passes/DepthVolume'
 import { Nebula } from '@/core/renderables/Nebula'
+import { nebulaParamsFromData, type NebulaRenderingData } from '@/core/renderables/Nebula/NebulaRenderingData'
+import { RenderingObjects } from '@storage/database/renderingObjects'
+import { Scenarios } from '@/config/scenarios'
+import { three } from '@/config/three'
+import { fromAstronomicalUnits } from '@/core/helpers/scaling'
 
 const SIZE = 64
 
@@ -27,6 +32,80 @@ function capture(renderer: WebGLRenderer, scene: Scene, camera: PerspectiveCamer
     renderer.setRenderTarget(null)
     target.dispose()
   }
+}
+
+/** A previous view turns edge-on while the new 16-tile impostor is unpublished. */
+export function checkNebulaCameraTurn(): number[] {
+  const renderer = new WebGLRenderer()
+  renderer.setSize(256, 256)
+  renderer.setClearColor(0, 0)
+  const scene = new Scene()
+  const camera = new PerspectiveCamera(50, 1, 0.01, 100)
+  camera.layers.enable(DEPTH_VOLUME_LAYER)
+  const signals: number[] = []
+  try {
+    for (const id of [72, 91]) { // Ring and W26
+      const params = nebulaParamsFromData(RenderingObjects.find(row => row.id === id)!.data as NebulaRenderingData)
+      params.size = 1
+      params.quality.bakeResolution = 64
+      const nebula = new Nebula(renderer, params)
+      const volume = nebula.children[0] as NebulaVolume
+      scene.add(nebula)
+      try {
+        camera.position.set(0, 0, 5.8)
+        camera.lookAt(0, 0, 0)
+        const frame = () => { nebula.updateView(camera); nebula.bakeQueue.pumpFrame() }
+        for (let i = 0; i < 160 && volume.material.uniforms.uLodBlend.value !== 0; i++) frame()
+        if (volume.material.uniforms.uLodBlend.value !== 0) throw new Error('Expected an initial far impostor')
+        camera.position.set(5.8, 0, 0)
+        camera.lookAt(0, 0, 0)
+        frame()
+        if (!nebula.bakeQueue.pendingCount) throw new Error('Expected an incomplete camera turn bake')
+        const rgb = () => capture(renderer, scene, camera, false).reduce((sum, v, i) => sum + (i % 4 === 3 ? 0 : v), 0)
+        const first = rgb()
+        nebula.params.quality.forceLOD = 'raymarch'
+        nebula.updateView(camera)
+        const live = rgb()
+        if (live <= 0 || first < live * 0.8) throw new Error(`Nebula ${id} disappeared during turn: ${first} vs ${live}`)
+        signals.push(first / live)
+      } finally { scene.remove(nebula); nebula.dispose() }
+    }
+    return signals
+  } finally { renderer.dispose(); renderer.forceContextLoss() }
+}
+
+/** The production near/far ratio can mask proxy clipping when projected z rounds to w. */
+export function checkNebulaDistantViews(): number[] {
+  const renderer = new WebGLRenderer()
+  renderer.setSize(SIZE, SIZE)
+  renderer.setClearColor(0, 0)
+  const scene = new Scene()
+  const camera = new PerspectiveCamera(three.camera.fov, 1, fromAstronomicalUnits(1), three.camera.far)
+  camera.layers.enable(DEPTH_VOLUME_LAYER)
+  const baker = new NebulaDensityBaker(renderer, 64)
+  const errors: number[] = []
+  try {
+    for (const [scenario, rowId] of [[9, 70], [10, 72], [11, 74]]) {
+      const params = nebulaParamsFromData(RenderingObjects.find(row => row.id === rowId)!.data as NebulaRenderingData)
+      const volume = new NebulaVolume(params)
+      scene.add(volume)
+      try {
+        volume.scale.setScalar(params.size)
+        volume.material.setBakedDensityTexture(baker.bake(params))
+        camera.position.set(...Scenarios.find(item => item.id === scenario)!.defaultCameraPosition)
+        camera.lookAt(0, 0, 0)
+        camera.far = fromAstronomicalUnits(400000)
+        camera.updateProjectionMatrix()
+        const reference = capture(renderer, scene, camera)
+        camera.far = three.camera.far
+        camera.updateProjectionMatrix()
+        const error = relativeError(reference, capture(renderer, scene, camera, false))
+        if (error > 0.002) throw new Error(`Nebula ${rowId} clipped by far plane: ${error}`)
+        errors.push(error)
+      } finally { disposeVolume(volume) }
+    }
+    return errors
+  } finally { baker.dispose(); renderer.dispose(); renderer.forceContextLoss() }
 }
 
 /** Homogeneous media have an analytic integral independent of march subdivisions. */

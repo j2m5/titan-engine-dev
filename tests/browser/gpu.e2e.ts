@@ -67,6 +67,8 @@ const probes: { title: string; path: string; name: string; args?: unknown[] }[] 
   { title: 'nebula temporal baked', path: 'nebula/temporal', name: 'checkNebulaTemporal', args: [true] },
   { title: 'nebula temporal procedural', path: 'nebula/temporal', name: 'checkNebulaTemporal', args: [false] },
   { title: 'nebula LOD composition', path: 'nebula/rendering', name: 'checkNebulaLodComposition' },
+  { title: 'nebula camera turn', path: 'nebula/rendering', name: 'checkNebulaCameraTurn' },
+  { title: 'nebula distant views', path: 'nebula/rendering', name: 'checkNebulaDistantViews' },
   {
     title: 'nebula emission LOD',
     path: 'nebula/rendering',

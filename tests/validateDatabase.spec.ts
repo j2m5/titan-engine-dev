@@ -989,6 +989,23 @@ describe('validateDatabase — форма конфига туманности', 
     expect(result.errors.filter((e) => /nebula/i.test(e.message))).toEqual([])
   })
 
+  it.each([
+    ['lobes[8]', { lobes: Array(9).fill({}) }],
+    ['cavities[8]', { cavities: Array(9).fill({}) }],
+    ['palette.stops[4]', { palette: { stops: [0, 0.2, 0.5, 0.8, 1].map(t => ({ t, color: '#ffffff' })) } }],
+    ['palette.stops[1].t', { palette: { stops: [0.4, 0.4].map(t => ({ t, color: '#ffffff' })) } }],
+    ['palette.stops[1].t', { palette: { stops: [1, 0].map(t => ({ t, color: '#ffffff' })) } }],
+    ['noise.filamentFrequency', { noise: { filamentFrequency: 0 } }],
+    ['noise.filamentStrength', { noise: { filamentStrength: 2 } }],
+    ['noise.filamentSeed', { noise: { filamentSeed: 1.5 } }],
+    ['quality.adaptive', { quality: { adaptive: 'false' } }],
+    ['quality.deferBelowPx', { quality: { deferBelowPx: -1 } }]
+  ] as const)('reports the unsupported nebula field %s', (path, patch) => {
+    const row = nebulaRow()
+    Object.assign(row.data, patch)
+    expect(validateDatabase(snapshotWith(row)).errors.some(e => e.message.includes(`data.${path}`))).toBe(true)
+  })
+
   it('ловит отсутствующий size', () => {
     const row = nebulaRow()
     delete row.data.size
