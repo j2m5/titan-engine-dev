@@ -38,6 +38,9 @@ export function createNebulaUniforms(): Record<string, IUniform> {
     uWarpStrength: new Uniform(0.35),
     uBoundaryWarp: new Uniform(0),
     uRidged: new Uniform(0.4),
+    uFilamentOffset: new Uniform(new Vector3()),
+    uFilamentFrequency: new Uniform(12),
+    uFilamentStrength: new Uniform(0),
     uContrast: new Uniform(1.6),
     uEmissiveIntensity: new Uniform(1.6),
     uDensityScale: new Uniform(4.0), // gas amount per unit of local path length

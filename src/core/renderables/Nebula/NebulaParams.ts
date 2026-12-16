@@ -92,6 +92,9 @@ export interface NebulaParams {
      */
     boundaryWarp: number
     ridged: number // 0..1 billow<->ridged mix
+    filamentFrequency: number // cycles per local unit, independent of the envelope
+    filamentStrength: number // 0 disables fine gas ridges
+    filamentSeed: number | null // null follows the nebula seed
     contrast: number
     worleyStrength: number // 0..1 Worley cell-wall carving (GPU-only filaments)
   }
@@ -219,6 +222,9 @@ export function makeDefaultNebulaParams(): NebulaParams {
       warpStrength: 0.35,
       boundaryWarp: 0,
       ridged: 0.4,
+      filamentFrequency: 12,
+      filamentStrength: 0,
+      filamentSeed: null,
       contrast: 1.6,
       worleyStrength: 0.4
     },
@@ -336,6 +342,10 @@ export function mergeNebulaParams(
   }
 
   Object.assign(result.noise, overrides.noise)
+  const noise = result.noise
+  noise.filamentFrequency = Number.isFinite(noise.filamentFrequency) ? clamp(noise.filamentFrequency, 0.01, 32) : 12
+  noise.filamentStrength = Number.isFinite(noise.filamentStrength) ? clamp(noise.filamentStrength, 0, 1) : 0
+  noise.filamentSeed = noise.filamentSeed !== null && Number.isFinite(noise.filamentSeed) ? Math.round(noise.filamentSeed) : null
   result.noise.boundaryWarp = clamp(result.noise.boundaryWarp, 0, 1)
   if (overrides.palette) {
     if (overrides.palette.stops)

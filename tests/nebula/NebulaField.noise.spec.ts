@@ -3,6 +3,34 @@ import { NebulaField } from '@/core/renderables/Nebula/fields/NebulaField'
 import { mergeNebulaParams } from '@/core/renderables/Nebula/NebulaParams'
 
 describe('NebulaField noise', () => {
+  const points = Array.from({ length: 41 }, (_, i) => new Vector3((i - 20) / 50, 0.1, -0.15))
+
+  it('keeps detail halfway between billow and ridged without changing either endpoint', () => {
+    const sample = (ridged: number, frequency = 2) => {
+      const field = new NebulaField(mergeNebulaParams({ noise: { ridged, contrast: 1, frequency } }))
+      return points.map(p => field.sampleDensity(p))
+    }
+    const billow = sample(0), ridged = sample(1), middle = sample(0.5)
+    for (let i = 0; i < points.length; i++) expect(billow[i] + ridged[i]).toBeCloseTo(1)
+    expect(Math.max(...middle) - Math.min(...middle)).toBeGreaterThan(0.05)
+    expect(sample(0.5, 5)).not.toEqual(middle)
+  })
+
+  it('tunes filament frequency and seed independently of the gas envelope and dust', () => {
+    const field = (filamentStrength: number, filamentSeed: number, filamentFrequency = 12) =>
+      new NebulaField(mergeNebulaParams({ noise: { filamentStrength, filamentSeed, filamentFrequency, boundaryWarp: 0.1 } }))
+    const a = field(0.8, 1), b = field(0.8, 2)
+    const gas = (f: NebulaField) => points.map(p => f.sampleDensity(p))
+    expect(gas(a)).not.toEqual(gas(b))
+    expect(gas(a)).not.toEqual(gas(field(0.8, 1, 21)))
+    expect(gas(a)).toEqual(gas(field(0.8, 1)))
+    expect(gas(field(0, 1))).toEqual(gas(field(0, 2, 20)))
+    for (const p of points) {
+      expect(a.sampleDustDensity(p)).toEqual(b.sampleDustDensity(p))
+      expect(a.boundaryAt(p)).toEqual(b.boundaryAt(p))
+    }
+  })
+
   it('introduces spatial variation inside the proxy', () => {
     const field = new NebulaField(mergeNebulaParams({ noise: { warpStrength: 0.4 } }))
     const samples: number[] = []

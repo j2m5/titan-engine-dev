@@ -140,6 +140,8 @@ export function checkNebulaGasDustFields(): Record<string, number> {
   const reseeded = mergeNebulaParams({ dust: { seed: 67 } }, base)
   const restructured = mergeNebulaParams({ dust: { frequency: 3, contrast: 2, threshold: 0.7 } }, base)
   const changedGas = mergeNebulaParams({ noise: { frequency: 3.1, contrast: 2.5 } }, base)
+  const middle = mergeNebulaParams({ noise: { ridged: 0.5 } }, base)
+  const filaments = mergeNebulaParams({ noise: { filamentFrequency: 9, filamentStrength: 0.7, filamentSeed: 9 } }, middle)
   const disabledDust = mergeNebulaParams({ dust: { threshold: 1 } }, base)
   const render = (params: NebulaParams, channel: 'gas' | 'dust', texture: Texture | null = null): Float32Array => {
     const volume = new NebulaVolume(mergeNebulaParams({ density: channel === 'gas' ? 1 : 0, dust: { strength: channel === 'dust' ? 1 : 0 } }, params))
@@ -150,6 +152,14 @@ export function checkNebulaGasDustFields(): Record<string, number> {
   }
   try {
     const gas = render(base, 'gas'), dust = render(base, 'dust')
+    const frequencyDelta = relativeError(render(middle, 'gas'), render(mergeNebulaParams({ noise: { frequency: 4 } }, middle), 'gas'))
+    const filamentGas = render(filaments, 'gas')
+    const seedDelta = relativeError(filamentGas, render(mergeNebulaParams({ noise: { filamentSeed: 33 } }, filaments), 'gas'))
+    const filamentDust = relativeError(dust, render(filaments, 'dust'))
+    const filamentBake = relativeError(filamentGas, render(filaments, 'gas', baker.bake(filaments)))
+    if (frequencyDelta < 0.01 || seedDelta < 0.005 || filamentDust !== 0 || filamentBake > 0.05) {
+      throw new Error(`Nebula noise: ${JSON.stringify({ frequencyDelta, seedDelta, filamentDust, filamentBake })}`)
+    }
     if (gas.reduce((a, b) => a + b, 0) < 1 || dust.reduce((a, b) => a + b, 0) < 1) throw new Error('Empty gas/dust field probe')
     const gasIndependence = Math.max(...[reseeded, restructured, disabledDust].map(params => relativeError(gas, render(params, 'gas'))))
     const dustIndependence = relativeError(dust, render(changedGas, 'dust'))

@@ -1,7 +1,13 @@
-import { IUniform, Matrix3, Vector4 } from 'three'
+import { IUniform, Matrix3, Vector3, Vector4 } from 'three'
 import { NEBULA_SHAPE_IDS, NebulaParams } from '@/core/renderables/Nebula/NebulaParams'
 import { shapeRotationMatrix } from '@/core/renderables/Nebula/fields/NebulaField'
 import { hash3 } from '@/core/renderables/Nebula/fields/valueNoise'
+
+function setNoiseOffset(offset: Vector3, seed: number): void {
+  // Preserve the original pattern for the default seed.
+  if ((seed | 0) === 1337) offset.set(0, 0, 0)
+  else offset.set(hash3(1, 0, 0, seed) * 128, hash3(0, 1, 0, seed) * 128, hash3(0, 0, 1, seed) * 128)
+}
 
 /**
  * Set the density-FIELD uniforms (boundary / noise / lobes / cavities / Worley) on a
@@ -11,15 +17,11 @@ import { hash3 } from '@/core/renderables/Nebula/fields/valueNoise'
  */
 export function applyDensityUniforms(u: Record<string, IUniform>, params: NebulaParams): void {
   // Hash on the CPU to keep arbitrary integer seeds out of float32 GLSL math.
-  // Keep the original pattern for the default seed; other seeds now select
-  // distinct noise domains in both the live marcher and the density bake.
-  const seed = params.seed | 0
-  if (seed === 1337) u.uNoiseOffset.value.set(0, 0, 0)
-  else u.uNoiseOffset.value.set(hash3(1, 0, 0, seed) * 128, hash3(0, 1, 0, seed) * 128, hash3(0, 0, 1, seed) * 128)
-
-  const dustSeed = (params.dust.seed ?? params.seed) | 0
-  if (dustSeed === 1337) u.uDustNoiseOffset.value.set(0, 0, 0)
-  else u.uDustNoiseOffset.value.set(hash3(1, 0, 0, dustSeed) * 128, hash3(0, 1, 0, dustSeed) * 128, hash3(0, 0, 1, dustSeed) * 128)
+  setNoiseOffset(u.uNoiseOffset.value, params.seed)
+  setNoiseOffset(u.uDustNoiseOffset.value, params.dust.seed ?? params.seed)
+  setNoiseOffset(u.uFilamentOffset.value, (params.noise.filamentSeed ?? params.seed) + 911)
+  u.uFilamentFrequency.value = params.noise.filamentFrequency
+  u.uFilamentStrength.value = params.noise.filamentStrength
   u.uDustFrequency.value = params.dust.frequency
   u.uDustThreshold.value = params.dust.threshold
   u.uDustContrast.value = params.dust.contrast

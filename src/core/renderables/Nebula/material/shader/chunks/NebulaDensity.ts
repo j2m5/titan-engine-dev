@@ -17,6 +17,9 @@ export const nebulaDensityChunk = `
   uniform float uWarpStrength;
   uniform float uBoundaryWarp;  // 0..1 варп самого контура формы тем же вектором варпа
   uniform float uRidged;
+  uniform vec3  uFilamentOffset;
+  uniform float uFilamentFrequency;
+  uniform float uFilamentStrength;
   uniform float uContrast;
   uniform vec3  uDustNoiseOffset;
   uniform float uDustFrequency;
@@ -174,10 +177,14 @@ export const nebulaDensityChunk = `
       w = nebWarpVector(structureP, uLacunarity, uGain);
     }
     vec3 q = (structureP + uWarpStrength * w) * uFrequency;
-    float base = nebFbm(q, uOctaves, uLacunarity, uGain);
-    float billow = abs(base);
-    float ridged = 1.0 - abs(base);
-    base = mix(billow, ridged, uRidged);
+    float raw = nebFbm(q, uOctaves, uLacunarity, uGain);
+    // Signed detail survives the midpoint where billow and ridged cancel.
+    float base = mix(abs(raw), 1.0 - abs(raw), uRidged) + 2.0 * uRidged * (1.0 - uRidged) * raw;
+    if (uFilamentStrength > 0.0) {
+      float detail = snoise(structureP * uFilamentFrequency + uFilamentOffset);
+      float ridge = max(0.0, 1.0 - 2.5 * abs(detail));
+      base *= 1.0 + uFilamentStrength * (ridge * ridge - 0.25);
+    }
     float d = b * (clamp(base, 0.0, 1.0) + nebLobes(p));
     float carve = nebCavities(p, structureP);
     d *= carve;
