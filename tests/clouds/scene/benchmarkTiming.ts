@@ -1,10 +1,14 @@
-import { TextureUtils, type Texture } from 'three'
+import { DepthFormat, DepthStencilFormat, UnsignedShortType, TextureUtils, type Texture } from 'three'
 
 /** Resident texel payload, excluding allocator padding and driver bookkeeping. */
 export function cloudTextureBytes(textures: Iterable<Texture>): number {
   let total = 0
   for (const texture of new Set(textures)) {
     const { width, height, depth = 1 } = texture.image as { width: number; height: number; depth?: number }
+    if (texture.format === DepthFormat || texture.format === DepthStencilFormat) {
+      total += width * height * depth * (texture.type === UnsignedShortType ? 2 : 4)
+      continue
+    }
     const levels = texture.generateMipmaps ? 1 + Math.floor(Math.log2(Math.max(width, height))) : 1
     for (let i = 0; i < levels; ++i) {
       total +=

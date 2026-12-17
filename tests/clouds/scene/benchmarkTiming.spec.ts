@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { DataTexture } from 'three'
+import { DataTexture, DepthTexture, UnsignedIntType } from 'three'
 import { cloudTextureBytes, assertHardwareRenderer, collectGpuSamples, summarizeGpuSamples } from './benchmarkTiming'
 
 test.each([
@@ -173,4 +173,5 @@ test('counts active cloud texture storage once including mip levels', () => {
   const mask = new DataTexture(new Uint8Array(32), 4, 2)
   mask.generateMipmaps = true
   expect(cloudTextureBytes([mask, mask])).toBe(44)
+  expect(cloudTextureBytes([new DepthTexture(4, 2, UnsignedIntType)])).toBe(32)
 })
