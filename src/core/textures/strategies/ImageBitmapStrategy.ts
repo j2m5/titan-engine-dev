@@ -4,6 +4,12 @@ import type { TextureLoadStrategy, TextureRequest } from '@/core/textures/types'
 import { BitmapTransport, ownBitmaps, type BitmapLoader } from '@/core/textures/BitmapTransport'
 import { abortError, checkAborted } from '@/core/textures/cancellation'
 
+// The generated coverage is optional in clean checkouts and can be served
+// from Storage like any other texture once it has been published.
+const bundledCoverage = import.meta.glob<string>('/storage/images/textures/planets/StarWars/yavin/iv/yavin4_coverage.png', {
+  eager: true, import: 'default', query: '?url'
+})
+
 const RASTER_EXTENSIONS: ReadonlySet<string> = new Set(['jpg', 'jpeg', 'png', 'webp'])
 
 class ImageBitmapStrategy implements TextureLoadStrategy {
@@ -20,7 +26,9 @@ class ImageBitmapStrategy implements TextureLoadStrategy {
   public async load(request: TextureRequest, signal?: AbortSignal): Promise<Texture<ImageBitmap>> {
     checkAborted(signal)
     // ImageBitmap ignores texture.flipY/premultiplyAlpha at GPU upload time.
-    const bitmap = await this.loader.loadAsync(Storage.url(request.paths[0]), signal, {
+    const path = request.paths[0]
+    const url = bundledCoverage['/storage/images/textures/' + path] ?? Storage.url(path)
+    const bitmap = await this.loader.loadAsync(url, signal, {
       imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none'
     })
     if (signal?.aborted) {

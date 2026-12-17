@@ -7,6 +7,7 @@ import { createUranusCloudProfile } from '@/core/clouds/profiles/uranusCloudProf
 import { createNeptuneCloudProfile } from '@/core/clouds/profiles/neptuneCloudProfile'
 import { createTitanCloudProfile, titanCloudMap } from '@/core/clouds/profiles/titanCloudProfile'
 import { createExtrasolarGiantCloudPresets } from '@/core/clouds/profiles/extrasolarGiantCloudProfiles'
+import { createYavinCloudProfile, yavinCloudMap } from '@/core/clouds/profiles/yavinCloudProfile'
 import { createKorribanCloudProfile } from '@/core/clouds/profiles/korribanCloudProfile'
 
 function farMap(resourceId: number): SurfaceCloudMap {
@@ -26,5 +27,6 @@ export const sceneCloudPresets: ReadonlyMap<number, SceneCloudPreset> = new Map(
   [13, { volume: createNeptuneCloudProfile(), far: farMap(37), qualityProfile: 'giant' }],
   [29, { volume: createTitanCloudProfile(), far: structuredClone(titanCloudMap), qualityProfile: 'terrestrial' }],
   ...createExtrasolarGiantCloudPresets(),
+  [83, { volume: createYavinCloudProfile(), far: structuredClone(yavinCloudMap), qualityProfile: 'terrestrial' }],
   [88, { volume: createKorribanCloudProfile(), far: farMap(113), qualityProfile: 'terrestrial' }]
 ])

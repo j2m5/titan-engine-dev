@@ -1239,7 +1239,7 @@ export async function run(): Promise<SceneCloudProbeReport> {
     for (const [scenarioId, actorIds] of [
       [3, [57]],
       [4, [63, 64]],
-      [5, [82]],
+      [5, [82, 83]],
       [12, [120]],
       [13, [130]]
     ] as const) {

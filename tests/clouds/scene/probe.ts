@@ -44,6 +44,7 @@ export const sceneCloudProbeRegistry: Partial<
       'planet-profile-63',
       'planet-profile-64',
       'planet-profile-82',
+      'planet-profile-83',
       'planet-profile-88',
       'planet-profile-90',
       'planet-profile-120',
