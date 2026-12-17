@@ -43,7 +43,7 @@ export function bindCloudAppearance(
       original.shader,
       index === 0 ? 'cloud' : 'shadow',
       config.layers.length,
-      config.layers.some((l) => l.form != null)
+      config.layers.some((l) => l.form != null) ? config.layers.map((l) => l.form) : undefined
     )
   )
   const layer = config.layers[0]

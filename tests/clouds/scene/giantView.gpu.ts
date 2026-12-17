@@ -1,5 +1,6 @@
 import {
   Color,
+  DataUtils,
   DoubleSide,
   Group,
   Mesh,
@@ -86,7 +87,8 @@ export async function run(): Promise<SceneCloudProbeReport> {
     camera.updateMatrixWorld()
     post.render(1 / 60, 'complete')
   }
-  let hdrMax = 0
+  let hdrMax = 0,
+    centerLight = 0
   class Observe extends Pass {
     constructor() {
       super('Darkness')
@@ -95,6 +97,7 @@ export async function run(): Promise<SceneCloudProbeReport> {
     override render(r: WebGLRenderer, input: WebGLRenderTarget) {
       const pixels = new Uint16Array(17 * 17 * 4)
       r.readRenderTargetPixels(input, 0, 0, 17, 17, pixels)
+      centerLight = DataUtils.fromHalfFloat(pixels[4 * (8 * 17 + 8)])
       hdrMax = Math.max(...pixels.filter((_, i) => i % 4 !== 3))
     }
   }
@@ -141,6 +144,19 @@ export async function run(): Promise<SceneCloudProbeReport> {
     go(-60)
     check(hdrMax > downward, `the deck only blocks inward rays, down ${downward}, up ${hdrMax}`)
     check(hdrMax > 0 && surfaceDraws === 0 && impostorDraws === 0, 'restore and ascend')
+    // A grazing ray moving just 500 m in impact altitude must not jump
+    // directly from the HDR sky to the solid interior of a giant.
+    const limb: number[] = []
+    for (let depth = 0; depth <= 110; depth += 0.5) {
+      camera.rotation.y = Math.asin((69911 - depth) / (69911 + 40))
+      go(-40)
+      limb.push(centerLight)
+    }
+    const jump = Math.max(...limb.slice(1).map((v, i) => Math.abs(v - limb[i])))
+    check(
+      limb[0] > 8 && limb.at(-1)! < 1 && jump < 1,
+      'soft giant limb ' + JSON.stringify([limb[0], limb.at(-1), jump])
+    )
     report.cases.push('giant-first-dark-frame')
   } finally {
     post.dispose()

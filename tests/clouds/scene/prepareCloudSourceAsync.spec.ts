@@ -7,6 +7,33 @@ import { prepareCloudSourceAsync } from '@/core/clouds/appearance/prepareCloudSo
 import { createCloudReduction } from '@/core/clouds/appearance/cloudPreparationSteps'
 
 describe('resumable cloud preparation', () => {
+  it('continues CPU slices when GPU frames are delayed and cancels outstanding callbacks', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal(
+      'requestAnimationFrame',
+      vi.fn(() => 42)
+    )
+    const cancel = vi.fn()
+    vi.stubGlobal('cancelAnimationFrame', cancel)
+    const source = new DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1)
+    const controller = new AbortController()
+    try {
+      const job = prepareCloudSourceAsync(createEarthCloudProfile(), () => source, {
+        signal: controller.signal,
+        budgetMs: 0
+      })
+      const rejected = expect(job).rejects.toMatchObject({ name: 'AbortError' })
+      await vi.advanceTimersByTimeAsync(35)
+      controller.abort()
+      await rejected
+      expect(cancel.mock.calls.length).toBeGreaterThan(1)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      source.dispose()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
   it('prepares the jitter mask in cancellable slices only on the first cold start', async () => {
     vi.resetModules()
     const { prepareCloudSourceAsync: prepareCold } = await import('@/core/clouds/appearance/prepareCloudSourceAsync')

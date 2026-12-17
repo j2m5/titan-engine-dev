@@ -201,7 +201,11 @@ it('builds a usable Jupiter profile with fresh nested data', () => {
   const profile = createJupiterCloudProfile()
   expect(resolveCloudConfig(profile, new Set([32])).state).toBe('invalid')
   expect(resolveCloudConfig(profile, new Set([32]), -500000).state).toBe('configured')
-  expect(profile.layers[0]).toMatchObject(validCloudConfig().layers[0])
+  const legacy = validCloudConfig().layers[0]
+  expect(profile.layers[0]).toMatchObject({
+    ...legacy,
+    detail: { ...legacy.detail, shapeScaleMeters: 78000, erosionScaleMeters: 5900, stretch: 3.8 }
+  })
   profile.layers[0].detail.seed = 1
   expect(createJupiterCloudProfile().layers[0].detail.seed).toBe(0x4a757069)
 })

@@ -11,7 +11,7 @@ root.innerHTML = `
     <a class="back-link" href="./">← TitanEngine</a>
     <p class="eyebrow">ЭКСПЕРИМЕНТ · 01</p>
     <h1>Юпитер<span>Объёмные облака</span></h1>
-    <p class="description">С орбиты — исходная текстура Юпитера. Объёмный слой 10–30 км плавно появляется при сближении.</p>
+    <p class="description">С орбиты видны пояса Юпитера. Вблизи проявляются верхние полосы, облачные башни и нижний ярус.</p>
     <div class="view-buttons" role="group" aria-label="Положение камеры">
       <button data-view="orbit" aria-pressed="true">Орбита</button>
       <button data-view="approach" aria-pressed="false">Переход</button>

@@ -21,7 +21,7 @@ export function checkCloudForms(
   try {
     const source = (pass: 'cloud' | 'shadow') => {
       const mat = pass === 'cloud' ? effect.cloudsPass.currentMaterial : effect.shadowPass.currentMaterial
-      const code = adaptCloudAppearanceShader(mat.fragmentShader, pass, 3, true)
+      const code = adaptCloudAppearanceShader(mat.fragmentShader, pass, 3, ['cumulus', 'stratocumulus', 'cirrus'])
       const body = code.match(/\/\/ cloud forms begin[^]*?\/\/ cloud forms end/)?.[0]
       if (!body) throw Error('Missing layer silhouettes')
       return `uniform sampler3D shapeTexture,shapeDetailTexture;

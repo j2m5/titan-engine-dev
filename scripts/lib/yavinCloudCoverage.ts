@@ -1,4 +1,4 @@
-import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js'
+import { ImprovedNoise } from 'three/examples/jsm/math/ImprovedNoise.js'
 import type { HeightMapData } from '../../src/core/terrain/heightMapFormat'
 
 export const YAVIN_CLOUD_SEED = 0x59415634

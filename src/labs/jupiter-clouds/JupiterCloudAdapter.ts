@@ -58,8 +58,8 @@ export function createJupiterClouds(camera: PerspectiveCamera, atmosphere: Atmos
   const datumMeters = atmosphere.bottomRadius + 1000 * (giantDescent(10)!.limitKm + 1)
   applyPlanetCloudLayer(clouds, cloudLayersAtBottom(createJupiterCloudProfile(), datumMeters, atmosphere.bottomRadius))
   clouds.coverage = 0.45
-  clouds.shapeRepeat.setScalar(1 / 120000)
-  clouds.shapeDetailRepeat.setScalar(1 / 12000)
+  clouds.shapeRepeat.setScalar(1 / defaultLayer.detail.shapeScaleMeters)
+  clouds.shapeDetailRepeat.setScalar(1 / defaultLayer.detail.erosionScaleMeters)
   setJupiterCloudQuality(clouds, 'medium')
 
   return clouds

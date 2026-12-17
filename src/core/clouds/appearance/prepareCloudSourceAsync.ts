@@ -25,11 +25,17 @@ function frameYield(signal?: AbortSignal): Promise<void> {
       return
     }
     signal?.addEventListener('abort', cancel, { once: true })
+    // When the GPU stalls, keep delivering small CPU slices instead of
+    // stretching every 4 ms of work across a whole slow render frame.
+    const resume = () => {
+      cancelAnimationFrame(frame)
+      signal?.removeEventListener('abort', cancel)
+      resolve()
+    }
+    timer = setTimeout(resume, 32)
     frame = requestAnimationFrame(() => {
-      timer = setTimeout(() => {
-        signal?.removeEventListener('abort', cancel)
-        resolve()
-      }, 0)
+      clearTimeout(timer)
+      timer = setTimeout(resume, 0)
     })
   })
 }

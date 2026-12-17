@@ -1,3 +1,4 @@
+import type { CloudForm } from '../CloudConfig'
 import { cloudFormsGLSL } from './cloudFormsShader'
 export function replaceExactlyOnce(
   source: string,
@@ -55,7 +56,12 @@ uniform vec3 cloudLayerTint[4];
 uniform vec4 cloudLayerStrength;
 `
 
-export function adaptCloudAppearanceShader(source: string, pass: 'cloud' | 'shadow', count = 1, forms = false): string {
+export function adaptCloudAppearanceShader(
+  source: string,
+  pass: 'cloud' | 'shadow',
+  count = 1,
+  forms?: readonly (CloudForm | undefined)[]
+): string {
   let shader = replaceExactlyOnce(source, /vec2 getGlobeUv\([^]*?\}/g, geographyShader, pass, 'getGlobeUv')
   shader = replaceExactlyOnce(shader, /float getMipLevel\([^]*?\}/g, mipShader, pass, 'getMipLevel')
   shader = replaceExactlyOnce(
@@ -93,13 +99,13 @@ export function adaptCloudAppearanceShader(source: string, pass: 'cloud' | 'shad
     shader = replaceExactlyOnce(
       shader,
       'struct WeatherSample {',
-      cloudFormsGLSL + '\nstruct WeatherSample {',
+      cloudFormsGLSL(forms) + '\nstruct WeatherSample {',
       pass,
       'cloud forms'
     )
     shader = replaceExactlyOnce(
       shader,
-      /  vec4 density = weather\.density;[^]*?(?=  \/\/ Apply the density profiles\.)/g,
+      / {2}vec4 density = weather\.density;[^]*?(?= {2}\/\/ Apply the density profiles\.)/g,
       '  vec4 density = cloudFormDensity(cloudECEFToPlanet * position, weather.heightFraction, weather.density, mipLevel);\n',
       pass,
       'layer shapes'

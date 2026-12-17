@@ -40,6 +40,11 @@ describe('Jupiter cloud adapter', () => {
     const binding = bindCloudAppearance(clouds, cloudLayersAtBottom(profile, 69911000, 69410000), maps)
     binding.setPlanetRotation(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), 0.6))
     const matrix = (clouds.cloudsPass.currentMaterial.uniforms.cloudECEFToPlanet.value as Matrix3).clone()
+    // Only the three active forms should remain in the inner raymarch.
+    for (const material of [clouds.cloudsPass.currentMaterial, clouds.shadowPass.currentMaterial]) {
+      const calls = material.fragmentShader.match(/sampleCloudLayer\([0-3], [0-5],/g)
+      expect(calls).toEqual(['sampleCloudLayer(0, 5,', 'sampleCloudLayer(1, 1,', 'sampleCloudLayer(2, 4,'])
+    }
     const seed = clouds.shapeOffset.clone(),
       detailSeed = clouds.shapeDetailOffset.clone()
     try {

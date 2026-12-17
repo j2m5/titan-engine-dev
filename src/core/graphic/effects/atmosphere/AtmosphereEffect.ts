@@ -1,3 +1,4 @@
+import { giantExtinctionPerKm } from './giantMediumShader'
 import type { GiantView } from '@/core/graphic/clouds/giantView'
 import { BlendFunction, Effect, EffectAttribute, EffectPass } from 'postprocessing'
 import { DataTexture, PerspectiveCamera, Uniform, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget } from 'three'
@@ -135,7 +136,10 @@ export class AtmosphereEffect extends Effect {
     this.giant = view
     this.uniforms.get('giantRadius')!.value = view ? view.body.datumRadiusMeters * 0.001 : 0
     this.uniforms.get('giantSlot')!.value = -1
-    this.uniforms.get('giantDetail')!.value = detail
+    // The volume is composited after the absorbing interior. An upward
+    // ray must still cross at least this much dense gas to reach it.
+    const pathKm = view ? Math.max(0, view.depthKm - view.profile.deckKm) : 0
+    this.uniforms.get('giantDetail')!.value = detail * Math.exp(-giantExtinctionPerKm * pathKm)
     if (!view) return
     this.uniforms.get('giantCenter')!.value.copy(view.centerKm)
     this.uniforms.get('giantDepth')!.value = view.depthKm

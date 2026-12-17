@@ -16,10 +16,10 @@ export function createJupiterCloudProfile(): EnabledCloudConfig {
     color: { kind: 'map', map: { resourceId: 32 }, strength: 1 },
     detail: {
       seed: 0x4a757069,
-      shapeScaleMeters: 120000,
-      erosionScaleMeters: 12000,
+      shapeScaleMeters: 78000,
+      erosionScaleMeters: 5900,
       erosionStrength: 0.4,
-      stretch: 5.2
+      stretch: 3.8
     },
     castsShadow: true
   }
@@ -39,7 +39,7 @@ export function createJupiterCloudProfile(): EnabledCloudConfig {
         extinctionPerMeter: 0.0006,
         detail: {
           seed: 0x546f7765,
-          shapeScaleMeters: 195000,
+          shapeScaleMeters: 121000,
           erosionScaleMeters: 8900,
           erosionStrength: 0.48,
           verticalProfileBias: 0.67

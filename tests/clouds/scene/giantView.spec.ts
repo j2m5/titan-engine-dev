@@ -1,5 +1,7 @@
 import { it, expect } from 'vitest'
 import { Color, Object3D, PerspectiveCamera } from 'three'
+import { AtmosphereEffect } from '@/core/graphic/effects/atmosphere/AtmosphereEffect'
+import { AtmosphereRegistry } from '@/core/services/AtmosphereRegistry'
 import { SpaceScale } from '@/core/constants'
 import { captureGiantView, withoutGiantSurface } from '@/core/graphic/clouds/giantView'
 import type { CloudBodyEntry } from '@/core/services/CloudRegistry'
@@ -51,4 +53,20 @@ it('honours the configured outermost top and restores exactly the surface group'
   surfaceLod.visible = false
   expect(withoutGiantSurface(v, () => 42)).toBe(42)
   expect(surfaceLod.visible).toBe(false)
+})
+it('extinguishes the lit volume overlay before the first fully black frame', () => {
+  const { at } = fixture()
+  const effect = new AtmosphereEffect(new PerspectiveCamera(), new AtmosphereRegistry())
+  try {
+    const weight = (depth: number) => {
+      effect.setGiantView(at(depth), 0.7)
+      return effect.uniforms.get('giantDetail')!.value as number
+    }
+    expect(weight(90)).toBeCloseTo(0.7)
+    expect(weight(125)).toBeLessThan(0.35)
+    expect(weight(349)).toBeLessThan(1 / 65535)
+    expect(weight(40)).toBeCloseTo(0.7)
+  } finally {
+    effect.dispose()
+  }
 })
