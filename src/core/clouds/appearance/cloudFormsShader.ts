@@ -47,7 +47,9 @@ vec4 cloudFormDensity(vec3 planetMeters, vec4 heights, vec4 coverage, float mipL
     if (f.x==5.) {
       // Continuous zonal bands, including the two ends of the longitude map.
       p.xz*=d.z;
-      p.y+=0.7*sin(p.z*0.71+sin(p.x*0.63));
+      // Displace the latitude along contours of the local map. Coverage
+      // already includes the vertical taper; use the same bend for shadows.
+      p.y+=1.2*c+0.36*sin(p.z*0.71+sin(p.x*0.63));
     } else {
       p+=direction*dot(p,direction)*(d.z-1.);
     }

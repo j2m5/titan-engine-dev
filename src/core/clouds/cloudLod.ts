@@ -2,9 +2,15 @@ import type { CloudLayerConfig, EnabledCloudConfig } from './CloudConfig'
 
 export function cloudShellDistance(
   altitudeMeters: number,
-  layers: readonly Pick<CloudLayerConfig, 'baseAltitudeMeters' | 'thicknessMeters'>[]
+  layers: readonly Pick<CloudLayerConfig, 'baseAltitudeMeters' | 'thicknessMeters'>[],
+  minBaseMeters = 0
 ): number {
-  if (!Number.isFinite(altitudeMeters) || !Array.isArray(layers) || layers.length === 0) {
+  if (
+    !Number.isFinite(minBaseMeters) ||
+    !Number.isFinite(altitudeMeters) ||
+    !Array.isArray(layers) ||
+    layers.length === 0
+  ) {
     throw new RangeError('Finite altitude and nonempty shells required')
   }
   let distance = Infinity
@@ -12,7 +18,7 @@ export function cloudShellDistance(
     if (
       !layer ||
       !Number.isFinite(layer.baseAltitudeMeters) ||
-      layer.baseAltitudeMeters < 0 ||
+      layer.baseAltitudeMeters < minBaseMeters ||
       !Number.isFinite(layer.thicknessMeters) ||
       layer.thicknessMeters <= 0 ||
       !Number.isFinite(layer.baseAltitudeMeters + layer.thicknessMeters)

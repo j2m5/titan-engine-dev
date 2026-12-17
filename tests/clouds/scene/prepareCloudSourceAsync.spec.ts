@@ -53,7 +53,7 @@ describe('resumable cloud preparation', () => {
     const dispose = vi.spyOn(source, 'dispose')
     const version = [source.version, source.source.version]
     for (const config of [createEarthCloudProfile(), createJupiterCloudProfile()]) {
-      config.layers[0].color = { kind: 'map', map: { resourceId: 99 }, strength: 0.7 }
+      for (const layer of config.layers) layer.color = { kind: 'map', map: { resourceId: 99 }, strength: 0.7 }
       const resolver = (id: number) => (id === 99 ? color : source)
       const sync = prepareCloudSource(config, resolver)
       let yields = 0

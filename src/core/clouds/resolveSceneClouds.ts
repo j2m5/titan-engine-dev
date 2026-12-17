@@ -1,3 +1,4 @@
+import { giantDescent } from '@/config/giantDescent'
 import { sceneCloudPresets } from '@/config/clouds'
 import type { EnabledCloudConfig } from './CloudConfig'
 import type { SceneCloudDescriptor, SurfaceCloudMap } from './SceneCloudConfig'
@@ -19,7 +20,8 @@ export function resolveSceneClouds(
   const preset = sceneCloudPresets.get(actorId)
   const qualityProfile = preset?.qualityProfile ?? 'terrestrial'
   const empty = { volume: null, far: null, qualityProfile, issues: [] } as const
-  const explicit = resolveCloudConfig(value, availableResourceIds)
+  const minBaseMeters = -1000 * (giantDescent(actorId)?.limitKm ?? 0)
+  const explicit = resolveCloudConfig(value, availableResourceIds, minBaseMeters)
   if (explicit.state === 'off') return { ...empty, state: 'off' }
 
   if (explicit.state === 'unconfigured' && !preset) return { ...empty, state: 'unconfigured' }
@@ -36,7 +38,7 @@ export function resolveSceneClouds(
     return { ...empty, state: 'configured', volume: explicit.config, far }
   }
   if (explicit.state === 'invalid') return { ...empty, state: 'invalid', far: checkedFar.far, issues: explicit.issues }
-  const volume = preset?.volume ? resolveCloudConfig(preset.volume, availableResourceIds) : null
+  const volume = preset?.volume ? resolveCloudConfig(preset.volume, availableResourceIds, minBaseMeters) : null
   const issues = [...checkedFar.issues, ...(volume?.state === 'invalid' ? volume.issues : [])]
   if (
     volume?.state === 'configured' &&

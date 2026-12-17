@@ -129,6 +129,13 @@ export class SceneCloudBackend {
         this.frame.datumRadiusMeters,
         this.atmosphere.config.bottomRadius * 1000
       )
+      const extent = (this.atmosphere.config.topRadius - this.atmosphere.config.bottomRadius) * 1000
+      if (
+        config.layers.some(
+          (layer) => !(layer.baseAltitudeMeters >= 0 && layer.baseAltitudeMeters + layer.thicknessMeters <= extent)
+        )
+      )
+        throw new RangeError('Cloud layer exceeds the atmosphere LUT extent')
       this.appearance = bindCloudAppearance(effect, config, this.prepared.textures)
       this.patches = installSceneCloudPatches(
         effect,

@@ -1,3 +1,6 @@
+import { cloudLayersAtBottom } from '@/core/clouds/takram/planetCloudAdapter'
+import { resolveSceneClouds } from '@/core/clouds/resolveSceneClouds'
+import { cloudShellDistance } from '@/core/clouds/cloudLod'
 import { describe, expect, it } from 'vitest'
 import {
   PerspectiveCamera,
@@ -21,13 +24,20 @@ import {
 } from '@/labs/jupiter-clouds/JupiterCloudAdapter'
 
 describe('Jupiter cloud adapter', () => {
+  it('accepts negative bases only on giants', () => {
+    const config = createJupiterCloudProfile()
+    expect(config.layers.map((l) => l.baseAltitudeMeters)).toEqual([10000, -20000, -90000])
+    expect(resolveSceneClouds(10, config, new Set([32])).state).toBe('configured')
+    expect(resolveSceneClouds(6, config, new Set([32])).state).toBe('invalid')
+    expect(cloudShellDistance(-50000, config.layers, -500000)).toBe(0)
+  })
   it('keeps configured geometry, physical density and seeded geography through quality changes', () => {
     const profile = createJupiterCloudProfile()
     const layer = profile.layers[0]
     const source = new DataTexture(new Uint8Array([180, 140, 100, 255]), 1, 1, RGBAFormat)
     const maps = prepareCloudAppearanceTextures(layer, () => source)
     const clouds = createJupiterClouds(new PerspectiveCamera(), createJupiterAtmosphere().atmosphere)
-    const binding = bindCloudAppearance(clouds, profile, maps)
+    const binding = bindCloudAppearance(clouds, cloudLayersAtBottom(profile, 69911000, 69410000), maps)
     binding.setPlanetRotation(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), 0.6))
     const matrix = (clouds.cloudsPass.currentMaterial.uniforms.cloudECEFToPlanet.value as Matrix3).clone()
     const seed = clouds.shapeOffset.clone(),
@@ -36,8 +46,8 @@ describe('Jupiter cloud adapter', () => {
       for (const quality of ['medium', 'low', 'high', 'medium'] as const) {
         setJupiterCloudQuality(clouds, quality)
         const active = Array.from(clouds.cloudLayers).filter((entry) => entry.height > 0)
-        expect(active).toHaveLength(1)
-        expect(active[0].altitude).toBe(layer.baseAltitudeMeters)
+        expect(active).toHaveLength(3)
+        expect(active[0].altitude).toBe(layer.baseAltitudeMeters + 501000)
         expect(active[0].height).toBe(layer.thicknessMeters)
         expect(active[0].shadow).toBe(layer.castsShadow)
         expect(clouds.scatteringCoefficient).toBe(layer.extinctionPerMeter)
@@ -81,13 +91,12 @@ describe('Jupiter cloud adapter', () => {
     view.dispose()
     source.dispose()
   })
-  it('replaces all terrestrial layers with one Jupiter layer', () => {
+  it('replaces terrestrial layers with the full Jupiter stack', () => {
     const { atmosphere } = createJupiterAtmosphere()
     const clouds = createJupiterClouds(new PerspectiveCamera(), atmosphere)
     try {
       const activeLayers = Array.from(clouds.cloudLayers).filter((layer) => layer.height > 0)
-      expect(activeLayers).toHaveLength(1)
-      expect(activeLayers[0].altitude).toBe(10000)
+      expect(activeLayers.map((l) => l.altitude)).toEqual([511000, 481000, 411000])
       expect(activeLayers[0].height).toBe(20000)
     } finally {
       clouds.dispose()
@@ -95,10 +104,11 @@ describe('Jupiter cloud adapter', () => {
   })
   it('converts planet radii to metres while keeping the atmosphere shader in kilometres', () => {
     const { config, atmosphere } = createJupiterAtmosphere()
-    expect(atmosphere.bottomRadius).toBe(69911000)
+    expect(atmosphere.bottomRadius).toBe(69410000)
+    expect(createJupiterAtmosphere().datumMeters).toBe(69911000)
     expect(atmosphere.topRadius).toBe(73232000)
     const shader = atmosphere.toUniform().value
-    expect(shader.bottom_radius).toBe(69911)
+    expect(shader.bottom_radius).toBe(69410)
     expect(shader.top_radius).toBe(73232)
     expect(shader.rayleigh_scattering.toArray()).toEqual(config.rayleighScattering)
     expect(shader.mie_density.layers[1].exp_scale).toBe(config.mieDensity[1].expScale)
@@ -114,7 +124,7 @@ describe('Jupiter cloud adapter', () => {
     const clouds = createJupiterClouds(camera, atmosphere)
     try {
       clouds.cloudsPass.currentMaterial.copyCameraSettings(camera)
-      expect(clouds.cloudsPass.currentMaterial.uniforms.cameraHeight.value).toBeCloseTo(height, 5)
+      expect(clouds.cloudsPass.currentMaterial.uniforms.cameraHeight.value).toBeCloseTo(height + 501000, 5)
     } finally {
       clouds.dispose()
     }
@@ -129,7 +139,7 @@ describe('Jupiter cloud adapter', () => {
     try {
       clouds.worldToECEFMatrix.makeTranslation(-1200, 400, 69925200)
       clouds.cloudsPass.currentMaterial.copyCameraSettings(camera)
-      expect(clouds.cloudsPass.currentMaterial.uniforms.cameraHeight.value).toBeCloseTo(15000, 5)
+      expect(clouds.cloudsPass.currentMaterial.uniforms.cameraHeight.value).toBeCloseTo(516000, 5)
     } finally {
       clouds.dispose()
     }

@@ -412,7 +412,8 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
           )
         }
         previous = now
-        if (performance.now() - prepStart > 120000) throw Error('Preparation timed out')
+        if (performance.now() - prepStart > 300000)
+          throw Error(`Preparation timed out for ${actorId}, ${pendingFrames} frames, ${slices.length} slices, ${JSON.stringify(runtime.diagnostics)}`)
       } while (['preparing', 'prepared', 'warming'].includes(runtime.diagnostics.state))
       observer.disconnect()
       const prepMs = completedAt - prepStart

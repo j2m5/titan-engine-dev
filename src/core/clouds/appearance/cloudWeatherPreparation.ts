@@ -131,6 +131,16 @@ export function* createWeatherSteps(
     }
     if (!data) data = job.output
     if (channels.length === 1 && channels[0] === 0) continue
+    // Measure the front on the unsplit mask. Preserve that input while the
+    // output is packed in place, including the neighbours across longitude 0.
+    const bands = channels.some((k) => layers[k].form === 'band')
+    const field = bands ? new Uint8Array(width * height) : null
+    if (field)
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) field[y * width + x] = job.output[(y * width + x) * 4]
+        yield
+        check()
+      }
     const weights = new Array<number>(channels.length),
       values: number[] = []
     const longitude = normalized.mapping.longitudeOffsetRadians
@@ -155,6 +165,16 @@ export function* createWeatherSteps(
         if (!c) continue
         for (let k = 0; k < channels.length; k++)
           weights[k] = cloudRegionWeight(layers[channels[k]], sx[i] * cos, y, sz[i] * cos)
+        if (field) {
+          const dx = field[j * width + ((i + 1) % width)] - field[j * width + ((i + width - 1) % width)]
+          const dy = field[Math.min(height - 1, j + 1) * width + i] - field[Math.max(0, j - 1) * width + i]
+          const front = Math.min(1, (Math.abs(dx) + Math.abs(dy)) / 17)
+          for (let k = 0; k < channels.length; k++) {
+            const layer = layers[channels[k]]
+            if (layer.form === 'cumulus') weights[k] *= front * front * 3.4
+            if (layer.form === 'band') weights[k] *= 1.6 - 0.42 * front
+          }
+        }
         splitCoverage(c / 255, weights, values)
         for (let k = 0; k < channels.length; k++) data[offset + channels[k]] = Math.round(255 * values[k])
       }

@@ -13,7 +13,10 @@ type RecordValue = Record<string, unknown>
 
 class CloudReader {
   readonly issues: CloudConfigIssue[] = []
-  constructor(private readonly resourceIds: ReadonlySet<number>) {}
+  constructor(
+    private readonly resourceIds: ReadonlySet<number>,
+    private readonly minBaseMeters = 0
+  ) {}
 
   issue(path: string, message: string): void {
     this.issues.push({ path, message })
@@ -141,7 +144,7 @@ class CloudReader {
     const detail = this.object(data.detail, path + '.detail')
     const seed = this.number(detail.seed, path + '.detail.seed')
     if (!Number.isInteger(seed)) this.issue(path + '.detail.seed', 'Expected an integer seed')
-    const baseAltitudeMeters = this.number(data.baseAltitudeMeters, path + '.baseAltitudeMeters', 0)
+    const baseAltitudeMeters = this.number(data.baseAltitudeMeters, path + '.baseAltitudeMeters', this.minBaseMeters)
     const thicknessMeters = this.number(data.thicknessMeters, path + '.thicknessMeters', 0, Infinity, true)
     if (!Number.isFinite(baseAltitudeMeters + thicknessMeters)) {
       this.issue(path + '.thicknessMeters', 'Shell upper altitude must be finite')
@@ -196,9 +199,13 @@ class CloudReader {
   }
 }
 
-export function resolveCloudConfig(value: unknown, availableResourceIds: ReadonlySet<number>): CloudConfigResult {
+export function resolveCloudConfig(
+  value: unknown,
+  availableResourceIds: ReadonlySet<number>,
+  minBaseMeters = 0
+): CloudConfigResult {
   if (value === undefined) return { state: 'unconfigured' }
-  const reader = new CloudReader(availableResourceIds)
+  const reader = new CloudReader(availableResourceIds, Number.isFinite(minBaseMeters) ? minBaseMeters : 0)
   const data = reader.object(value, 'clouds')
   if (data.enabled === false) return { state: 'off' }
   if (data.enabled !== true) {

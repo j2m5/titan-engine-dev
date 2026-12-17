@@ -1,9 +1,16 @@
+import { withGiantFloor } from '@/core/renderables/Atmosphere/giantFloor'
+import { giantDescent } from '@/config/giantDescent'
 import type { AtmosphereParameters } from '@takram/three-atmosphere'
 import type { CloudsEffect, CloudsQualityPreset } from '@takram/three-clouds'
 import { PerspectiveCamera, Texture, RepeatWrapping, ClampToEdgeWrapping } from 'three'
 import { RenderingObjects } from '@storage/database'
 import type { AtmosphereConfig } from '@/core/renderables/Atmosphere/AtmosphereConfig'
-import { createPlanetCloudEffect, toTakramAtmosphere } from '@/core/clouds/takram/planetCloudAdapter'
+import {
+  createPlanetCloudEffect,
+  toTakramAtmosphere,
+  applyPlanetCloudLayer,
+  cloudLayersAtBottom
+} from '@/core/clouds/takram/planetCloudAdapter'
 import { adaptCloudDepth } from '@/labs/jupiter-clouds/planetDepth'
 import { createCloudTextureView } from '@/core/clouds/appearance/cloudImagePixels'
 import { setCloudQuality } from '@/core/clouds/takram/cloudQuality'
@@ -28,11 +35,16 @@ export function createCloudSurfaceView(source: Texture, longitudeOffsetRadians: 
 }
 
 /** Takram's radii are metres, but Bruneton's density profiles and coefficients remain in kilometres. */
-export function createJupiterAtmosphere(): { config: AtmosphereConfig; atmosphere: AtmosphereParameters } {
+export function createJupiterAtmosphere(): {
+  config: AtmosphereConfig
+  atmosphere: AtmosphereParameters
+  datumMeters: number
+} {
   const row = RenderingObjects.find((entry) => entry.actorId === 49)
   if (!row) throw new Error('Jupiter atmosphere configuration is missing')
-  const config = structuredClone(row.data) as unknown as AtmosphereConfig
-  return { config, atmosphere: toTakramAtmosphere(config) }
+  const source = structuredClone(row.data) as unknown as AtmosphereConfig
+  const config = withGiantFloor(source, giantDescent(10)!)
+  return { config, atmosphere: toTakramAtmosphere(config), datumMeters: source.bottomRadius * 1000 }
 }
 
 export function setJupiterCloudQuality(clouds: CloudsEffect, quality: CloudsQualityPreset): void {
@@ -43,17 +55,8 @@ export function setJupiterCloudQuality(clouds: CloudsEffect, quality: CloudsQual
 export function createJupiterClouds(camera: PerspectiveCamera, atmosphere: AtmosphereParameters): CloudsEffect {
   const clouds = createPlanetCloudEffect(camera, atmosphere)
   adaptCloudDepth(clouds)
-  clouds.cloudLayers.reset().set([
-    {
-      channel: 'r',
-      altitude: CLOUD_BASE_METRES,
-      height: CLOUD_HEIGHT_METRES,
-      densityScale: 0.0008,
-      shapeAmount: 1,
-      shapeDetailAmount: 0.4,
-      shadow: true
-    }
-  ])
+  const datumMeters = atmosphere.bottomRadius + 1000 * (giantDescent(10)!.limitKm + 1)
+  applyPlanetCloudLayer(clouds, cloudLayersAtBottom(createJupiterCloudProfile(), datumMeters, atmosphere.bottomRadius))
   clouds.coverage = 0.45
   clouds.shapeRepeat.setScalar(1 / 120000)
   clouds.shapeDetailRepeat.setScalar(1 / 12000)

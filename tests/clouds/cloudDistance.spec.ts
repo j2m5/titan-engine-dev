@@ -4,15 +4,15 @@ import { createJupiterCloudProfile } from '@/core/clouds/profiles/jupiterCloudPr
 import { cloudShellDistance, cloudVolumeOpacity } from '@/core/clouds/cloudLod'
 
 describe('distance-limited cloud detail', () => {
-  it('uses distance to the lower boundary for a narrow custom range', () => {
-    expect(cloudOpacityAtAltitude(5000, { full: 0, cutoff: 10000 })).toBeCloseTo(0.5)
+  it('keeps detail in the convective layer for a narrow custom range', () => {
+    expect(cloudOpacityAtAltitude(5000, { full: 0, cutoff: 10000 })).toBe(1)
   })
 
   it('retains the existing default distance transition with the profile', () => {
     const profile = createJupiterCloudProfile()
     for (const altitude of [5000, 20000, 45000, 130000, 580000, 1030000, 90000000]) {
       expect(cloudOpacityAtAltitude(altitude)).toBeCloseTo(
-        cloudVolumeOpacity(cloudShellDistance(altitude, profile.layers), profile.lod),
+        cloudVolumeOpacity(cloudShellDistance(altitude, profile.layers, -500000), profile.lod),
         10
       )
     }

@@ -1,3 +1,5 @@
+import { cloudLayersAtBottom } from '@/core/clouds/takram/planetCloudAdapter'
+import { giantDescent } from '@/config/giantDescent'
 import { prepareCloudSource } from '@/core/clouds/appearance/prepareCloudSource'
 import { prepareCloudTargets } from '@/core/clouds/takram/prepareCloudTargets'
 import type { CloudsEffectChangeEvent, CloudsQualityPreset } from '@takram/three-clouds'
@@ -118,7 +120,7 @@ export class JupiterCloudLab {
         this.onError(new Error('Графический контекст потерян. Перезагрузите сцену.'))
       }
       this.renderer.domElement.addEventListener('webglcontextlost', this.contextLost)
-      const radius = this.planetConfig.atmosphere.bottomRadius
+      const radius = this.planetConfig.datumMeters
       this.clouds.worldToECEFMatrix.makeTranslation(0, 0, radius)
       applyAnalyticPlanetDepth(this.clouds)
       this.clouds.shapeTexture = this.textures.shape
@@ -194,13 +196,17 @@ export class JupiterCloudLab {
       // Recoverable appearance preparation must leave the planet and atmosphere usable.
       try {
         const ids = new Set(ActorResource.filter((entry) => entry.actorId === 10).map((entry) => entry.resourceId))
-        const result = resolveCloudConfig(this.profile, ids)
+        const result = resolveCloudConfig(this.profile, ids, -1000 * giantDescent(10)!.limitKm)
         if (result.state !== 'configured') throw new Error('Invalid Jupiter cloud profile')
         assertCloudAppearanceSupport(result.config)
         const textureById = new Map<number, Texture>([[32, surfaceTexture]])
         const prepared = prepareCloudSource(result.config, options.resolveCloudTexture ?? ((id) => textureById.get(id)))
         this.appearanceTextures = prepared.textures
-        this.appearanceBinding = bindCloudAppearance(this.clouds, prepared.config, this.appearanceTextures)
+        this.appearanceBinding = bindCloudAppearance(
+          this.clouds,
+          cloudLayersAtBottom(prepared.config, radius, this.planetConfig.atmosphere.bottomRadius),
+          this.appearanceTextures
+        )
         this.appearanceReady = true
       } catch (error) {
         this.appearanceBinding?.dispose()
@@ -249,7 +255,7 @@ export class JupiterCloudLab {
   }
 
   setView(view: CloudView): void {
-    applyCloudView(this.camera, view, this.planetConfig.atmosphere.bottomRadius)
+    applyCloudView(this.camera, view, this.planetConfig.datumMeters)
     this.clearHistory()
   }
 
