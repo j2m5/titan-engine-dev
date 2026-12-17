@@ -3,8 +3,11 @@ import type { SceneObserver } from '@/core/services/SceneObserver'
 import { CameraCollision } from '@/core/services/CameraCollision'
 
 export type ModelStub = {
+  getAttribute?(key: string): unknown
   physicalObject: { getAttribute: (key: string) => unknown } | null
-  resources: { where: (field: string, value: string) => { first: () => { getAttribute: (key: string) => unknown } | undefined } }
+  resources: {
+    where: (field: string, value: string) => { first: () => { getAttribute: (key: string) => unknown } | undefined }
+  }
   renderingObject: { getAttribute: (key: string) => unknown } | null
 }
 
@@ -31,9 +34,7 @@ export function makeModel(
 
   return {
     physicalObject:
-      radiusKm === null
-        ? null
-        : { getAttribute: (key: string): unknown => (key === 'radius' ? radiusKm : undefined) },
+      radiusKm === null ? null : { getAttribute: (key: string): unknown => (key === 'radius' ? radiusKm : undefined) },
     resources: {
       where: (_field: string, value: string) => ({
         first: () =>

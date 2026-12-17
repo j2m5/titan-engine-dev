@@ -98,6 +98,60 @@ describe('CameraCollision: проверка всего отрезка', () => {
     expect(camera.position.distanceTo(end)).toBeLessThan(toThreeJSUnits(0.0001))
   })
 })
+describe('giant camera stop', () => {
+  const r = toThreeJSUnits(69911 - 500)
+  const giant = () =>
+    makeBody('planet', 69911, new Vector3(), {
+      ...makeModel(69911),
+      getAttribute: (key) => (key === 'id' ? 10 : undefined)
+    })
+  it('stops an inward sweep from exact giant contact', () => {
+    const body = giant()
+    expect(collectColliders([body])[0].radius).toBe(r)
+    const { collision, camera } = makeCollision([body], new Vector3(0, 0, r))
+    collision.resolve()
+    camera.position.z = -2 * r
+    collision.resolve()
+    expect(camera.position.z / r).toBeCloseTo(1, 9)
+    const before = camera.position.z
+    camera.position.z += toThreeJSUnits(1)
+    collision.resolve()
+    expect((camera.position.z - before) / toThreeJSUnits(1)).toBeCloseTo(1, 6)
+  })
+  it('retains tangential travel and manual distance across the old datum', () => {
+    const body = giant(),
+      { collision, camera } = makeCollision([body], new Vector3(0, 0, r + toThreeJSUnits(505)))
+    collision.resolve()
+    camera.position.z -= toThreeJSUnits(500)
+    collision.resolve()
+    expect(collision.nearestSurface()!.altitude / toThreeJSUnits(1)).toBeCloseTo(5, 7)
+    camera.position.z = r
+    collision.resolve()
+    camera.position.x = toThreeJSUnits(3)
+    camera.position.z -= toThreeJSUnits(40)
+    collision.resolve()
+    expect(camera.position.x / toThreeJSUnits(1)).toBeCloseTo(3, 8)
+    expect(camera.position.z / r).toBeCloseTo(1, 9)
+  })
+  it('resolves an initial penetration, parent shift and long return', () => {
+    const body = giant(),
+      { collision, camera } = makeCollision([body], new Vector3())
+    collision.resolve()
+    expect(camera.position.z).toBeCloseTo(r, 10)
+    const shift = new Vector3(4, 3, 2)
+    body.position.add(shift)
+    camera.position.add(shift)
+    collision.translateReferenceFrame(shift)
+    camera.position.z -= 3 * r
+    collision.resolve()
+    expect(camera.position.z - shift.z).toBeCloseTo(r, 9)
+    for (let i = 0; i < 5; i++) {
+      camera.position.z -= toThreeJSUnits(1)
+      collision.resolve()
+      expect(camera.position.z - shift.z).toBeCloseTo(r, 9)
+    }
+  })
+})
 
 function seedHeightMap(
   values: number[],

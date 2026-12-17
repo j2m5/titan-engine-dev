@@ -959,6 +959,49 @@ export async function run(): Promise<SceneCloudProbeReport> {
     })
     cases.push('same-pose-far-near-reference')
     const jupiter = getBody(10)
+    const controls = privateField<{ movementSpeed: number; enabled: boolean; update(delta: number): void }>(
+      e,
+      'astroControls'
+    )
+    const movement = privateField<Vector3>(controls, 'moveVector')
+    const savedSpeed = e.camera.speed,
+      oldControlSpeed = controls.movementSpeed,
+      enabled = controls.enabled,
+      original = movement.clone()
+    try {
+      move(jupiter, 1)
+      e.camera.setFollowTarget(jupiter.object)
+      e.camera.setSpeed(100000)
+      const speedBefore = e.camera.speed
+      controls.enabled = true
+      controls.movementSpeed = speedBefore * SpaceScale
+      movement.set(0, 0, -1)
+      e.cameraCollision.resolve()
+      const start = e.renderCamera.position.clone()
+      controls.update(0.005)
+      e.cameraCollision.resolve()
+      const pathErrorKm = Math.abs(e.renderCamera.position.distanceTo(start) / SpaceScale - 500)
+      const speedAfter = e.camera.speed
+      assert(speedBefore === 100000 && speedAfter === speedBefore && pathErrorKm < 0.01, 'manual speed')
+      const origin = jupiter.object.getWorldPosition(new Vector3())
+      const altitude = () => e.renderCamera.position.distanceTo(origin) / SpaceScale - jupiter.datumRadiusMeters / 1000
+      for (const step of [2, 0.005, 0.005]) {
+        controls.update(step)
+        e.cameraCollision.resolve()
+        assert(Math.abs(altitude() + 500) < 0.01, 'deep stop without jitter')
+      }
+      movement.set(0, 0, 1)
+      controls.update(0.00001)
+      e.cameraCollision.resolve()
+      assert(Math.abs(altitude() + 499) < 0.01, 'immediate ascent while following')
+      cases.push('giant-manual-speed')
+    } finally {
+      movement.copy(original)
+      controls.enabled = enabled
+      controls.movementSpeed = oldControlSpeed
+      e.camera.setSpeed(savedSpeed)
+      e.camera.stopFollowing()
+    }
     move(jupiter, 1100)
     await settle(jupiter, false)
     for (const altitude of [1100, 1030, 900, 500, 130, 100, 30, 20, 10]) {
