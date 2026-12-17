@@ -67,7 +67,8 @@ describe('слот', () => {
   })
 
   it('каждое имя из SLOT_PARAM_NAMES объявлено юниформом слота', () => {
-    expect(SLOT_PARAM_NAMES).toHaveLength(17)
+    expect(SLOT_PARAM_NAMES).toHaveLength(18)
+    expect(SLOT_PARAM_NAMES).toContain('density_origin')
     for (const name of SLOT_PARAM_NAMES) {
       expect(slot).toMatch(new RegExp(`uniform \\w+ uSlot1_${name}(\\[5\\])?;`))
     }

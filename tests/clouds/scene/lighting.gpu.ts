@@ -1,3 +1,8 @@
+import { RenderingObjects } from '@storage/database'
+import { giantDescent } from '@/config/giantDescent'
+import { withGiantFloor } from '@/core/renderables/Atmosphere/giantFloor'
+import { createAtmosphereUniforms } from '@/core/renderables/Atmosphere/AtmosphereConfig'
+import { createParametricAtmosphereShader } from '@/core/renderables/Atmosphere/atmosphereParametric'
 import {
   Camera,
   Color,
@@ -367,6 +372,38 @@ void main() {
     report.cases.push('current-ray-intervals')
     checkSceneCloudDensityProfile(activeEffect().cloudsPass.currentMaterial.fragmentShader, draw, check)
     report.cases.push('linear-density-profile')
+    const dense = withGiantFloor(RenderingObjects.find((r) => r.id === 21)!.data as unknown as AtmosphereConfig, {
+      ...giantDescent(44)!,
+      limitKm: 1000
+    })
+    const deepGenerator = new AtmosphereLUTGenerator(renderer)
+    try {
+      const deep = deepGenerator.generate(dense)
+      const optical = draw(
+        createParametricAtmosphereShader() +
+          `
+        void main(){
+          AtmosphereParameters a=buildAtmosphere();
+          gl_FragColor=vec4(GetProfileDensity(a.mie_density,1001.,a.density_origin),
+           GetProfileDensity(a.mie_density,1002.,a.density_origin),
+           GetProfileDensity(a.mie_density,1021.,a.density_origin),
+           GetProfileDensity(a.mie_density,1.,a.density_origin));
+        }`,
+        createAtmosphereUniforms(dense)
+      )
+      const maxDensityError = Math.max(
+        ...optical.map((value, i) => Math.abs(value - Math.exp(dense.mieDensity[1].expScale * [0, 1, 20, 0][i])))
+      )
+      const finiteLut = [
+        ...sample(deep.transmittance),
+        ...sample(deep.irradiance),
+        ...sample(deep.scattering, true)
+      ].every(Number.isFinite)
+      check(maxDensityError < 1e-5 && finiteLut, `giant profiles ${optical}, LUT finite ${finiteLut}`)
+      report.cases.push('giant-density-origin')
+    } finally {
+      deepGenerator.dispose()
+    }
     checkCloudForms(draw, check)
     report.cases.push('forms-seam-shadow')
     checkSceneCloudStationaryWeather(activeEffect().cloudsPass.currentMaterial.fragmentShader, draw, check)

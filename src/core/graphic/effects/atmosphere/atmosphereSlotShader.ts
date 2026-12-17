@@ -18,6 +18,7 @@ export const SLOT_PARAM_NAMES = [
   'sun_angular_radius',
   'bottom_radius',
   'top_radius',
+  'density_origin',
   'rayleigh_layer0',
   'rayleigh_layer1',
   'rayleigh_scattering',
@@ -82,6 +83,7 @@ export function buildSlotGlsl(i: number): string {
   uniform float ${u('sun_angular_radius')};
   uniform float ${u('bottom_radius')};
   uniform float ${u('top_radius')};
+  uniform float ${u('density_origin')};
   uniform float ${u('rayleigh_layer0')}[5];
   uniform float ${u('rayleigh_layer1')}[5];
   uniform vec3 ${u('rayleigh_scattering')};
@@ -118,6 +120,7 @@ export function buildSlotGlsl(i: number): string {
       ${u('sun_angular_radius')},
       ${u('bottom_radius')},
       ${u('top_radius')},
+      ${u('density_origin')},
       DensityProfile(DensityProfileLayer[2](
         buildLayer(${u('rayleigh_layer0')}), buildLayer(${u('rayleigh_layer1')})
       )),

@@ -43,6 +43,7 @@ export function buildMainCloudAerialKernel(source = atmosphereShader): string {
       if (depth) throw new Error(`Scene cloud main aerial ${name}: incomplete body`)
       let definition = core
         .slice(start, end)
+        .replaceAll('atmosphere.density_origin', 'sceneCloudDensityOriginKm')
         .replace(/\bIN\((\w+)\)/g, 'const $1')
         .replace(/\bOUT\((\w+)\)/g, 'out $1')
       for (const dependency of names)
@@ -53,6 +54,7 @@ export function buildMainCloudAerialKernel(source = atmosphereShader): string {
 }
 
 export const sceneCloudAerialUniformsGlsl = `
+uniform float sceneCloudDensityOriginKm;
 uniform float sceneCloudAtmosphereExposure;
 uniform float sceneCloudAtmosphereHdrKnee;
 `

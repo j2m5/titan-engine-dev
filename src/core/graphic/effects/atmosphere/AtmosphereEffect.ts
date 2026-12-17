@@ -199,6 +199,7 @@ export class AtmosphereEffect extends Effect {
     u('sun_angular_radius').value = c.sunAngularRadius
     u('bottom_radius').value = c.bottomRadius
     u('top_radius').value = c.topRadius
+    u('density_origin').value = c.densityOriginKm ?? 0
     setLayer('rayleigh_layer0', c.rayleighDensity[0])
     setLayer('rayleigh_layer1', c.rayleighDensity[1])
     setVec3('rayleigh_scattering', c.rayleighScattering)

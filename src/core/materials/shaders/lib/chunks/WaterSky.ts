@@ -46,7 +46,7 @@ export const waterSkyFunctions = /* glsl */ `
       DensityProfileLayer zeroLayer = DensityProfileLayer(0.0, 0.0, 0.0, 0.0, 0.0);
       DensityProfile unusedDensity = DensityProfile(DensityProfileLayer[2](zeroLayer, zeroLayer));
       AtmosphereParameters atmosphere = AtmosphereParameters(
-        vec3(1.0), uAtmoSunAngularRadius, uAtmoBottomRadius, uAtmoTopRadius,
+        vec3(1.0), uAtmoSunAngularRadius, uAtmoBottomRadius, uAtmoTopRadius, 0.0,
         unusedDensity, uWaterSkyRayleigh, unusedDensity, uWaterSkyMie, vec3(0.0),
         uWaterSkyMieG, unusedDensity, vec3(0.0), vec3(0.0), uWaterSkyMuSMin
       );

@@ -259,6 +259,7 @@ ${sceneReferenceLighting ? sourceUniformsGlsl + sourceTintFunctions + sceneCloud
     sceneCloudEclipseStar: { value: new Vector3() },
     sceneCloudEclipseStarRadius: { value: 0 },
     sceneCloudEclipseUmbra: { value: Array.from({ length: MAX_OCCLUDERS }, () => new Vector4()) },
+    sceneCloudDensityOriginKm: { value: 0 },
     sceneCloudAtmosphereExposure: { value: 1 },
     sceneCloudAtmosphereHdrKnee: { value: 1 },
     ...(sceneReferenceLighting ? sourceUniforms : {})
@@ -313,6 +314,7 @@ ${sceneReferenceLighting ? sourceUniformsGlsl + sourceTintFunctions + sceneCloud
         sourceUniforms.sceneCloudSourceDatumKm.value = light.datumRadiusKm
         sourceUniforms.sceneCloudSourceSunAngularRadius.value = light.sunAngularRadius
       }
+      uniforms.sceneCloudDensityOriginKm.value = atmosphere.config.densityOriginKm ?? 0
       uniforms.sceneCloudAtmosphereExposure.value = atmosphere.config.exposure ?? 10
       uniforms.sceneCloudAtmosphereHdrKnee.value = Math.max(0, atmosphere.config.hdrKnee ?? 1)
       const e = atmosphere.eclipse

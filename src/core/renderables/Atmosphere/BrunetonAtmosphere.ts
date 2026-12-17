@@ -1,3 +1,5 @@
+import { giantDescent } from '@/config/giantDescent'
+import { withGiantFloor } from './giantFloor'
 import { Object3D, WebGLRenderer } from 'three'
 import { Acceptable } from '@/core/services/visitors/Acceptable'
 import { IObject3DVisitor } from '@/core/services/visitors/IObject3DVisitor'
@@ -44,7 +46,11 @@ class BrunetonAtmosphere extends Object3D implements Acceptable<IObject3DVisitor
     // Пол берётся из САМОГО конфига (ручка данных), а не из реестра карт
     // высот: карта с гейтом приезжает только на подлёте, здесь её нет
     // НИКОГДА. См. докблок terrainFloorMeters.
-    const floorAdjusted: AtmosphereConfig = adjustAtmosphereForTerrainFloor(config, config.terrainFloorMeters ?? 0)
+    const bodyActorId = this.model.getAttribute('parentId', -1) as number
+    const giant = giantDescent(bodyActorId)
+    const floorAdjusted: AtmosphereConfig = giant
+      ? withGiantFloor(config, giant)
+      : adjustAtmosphereForTerrainFloor(config, config.terrainFloorMeters ?? 0)
 
     // Цвет излучения — из звезды, тем же правилом, что прямой свет поверхности
     // (lightColorOf): в данных у всех EARTH_SOLAR, окраску даёт подписка
@@ -70,7 +76,7 @@ class BrunetonAtmosphere extends Object3D implements Acceptable<IObject3DVisitor
       object: this,
       config: adjusted,
       lut,
-      bodyActorId: this.model.getAttribute('parentId', -1) as number
+      bodyActorId
     })
   }
 

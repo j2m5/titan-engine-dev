@@ -31,6 +31,7 @@ const ATMOSPHERE_UNIFORMS_GLSL = /* glsl */ `
   uniform float u_sun_angular_radius;
   uniform float u_bottom_radius;
   uniform float u_top_radius;
+  uniform float u_density_origin;
 
   uniform float u_rayleigh_layer0[5];
   uniform float u_rayleigh_layer1[5];
@@ -59,6 +60,7 @@ const ATMOSPHERE_UNIFORMS_GLSL = /* glsl */ `
       u_sun_angular_radius,
       u_bottom_radius,
       u_top_radius,
+      u_density_origin,
       DensityProfile(DensityProfileLayer[2](
         buildLayer(u_rayleigh_layer0), buildLayer(u_rayleigh_layer1)
       )),
