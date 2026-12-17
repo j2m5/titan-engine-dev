@@ -5,6 +5,18 @@ import { applyPlanetCloudLayer } from '@/core/clouds/takram/planetCloudAdapter'
 import type { CloudAppearanceTextures } from './cloudAppearanceTextures'
 import { adaptCloudAppearanceShader } from './cloudAppearanceShader'
 
+export function assertCloudSourceSupport(config: EnabledCloudConfig): void {
+  const { layers, farAppearance } = config
+  const colors = new Set(layers.flatMap((l) => (l.color.kind === 'map' ? [l.color.map.resourceId] : [])))
+  if (
+    !layers.length ||
+    layers.length > 4 ||
+    colors.size > 1 ||
+    layers.some((l) => l.pattern.kind !== (farAppearance === 'base-texture' ? 'appearance' : 'mask'))
+  )
+    throw new Error('Unsupported cloud appearance: expected one to four mapped layers with a shared color map')
+}
+
 export function assertCloudAppearanceSupport(config: EnabledCloudConfig): void {
   if (
     config.layers.length !== 1 ||
