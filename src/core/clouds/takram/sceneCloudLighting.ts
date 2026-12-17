@@ -1,3 +1,4 @@
+import { giantDescent } from '@/config/giantDescent'
 import type { CloudsEffect } from '@takram/three-clouds'
 import { Vector3, Vector4 } from 'three'
 import { MAX_OCCLUDERS } from '@/core/eclipse/eclipseMath'
@@ -299,6 +300,14 @@ ${sceneReferenceLighting ? sourceUniformsGlsl + sourceTintFunctions + sceneCloud
       uniforms.sceneCloudUnitsToMeters.value = depth.sceneUnitsToMeters
       uniforms.sceneCloudDatumKm.value = frame.datumRadiusMeters * 0.001
       uniforms.sceneCloudLightColor.value.set(frame.lightColor.r, frame.lightColor.g, frame.lightColor.b)
+      const giant = giantDescent(frame.actorId)
+      if (giant) {
+        const depthKm = (frame.datumRadiusMeters - frame.camera.position.length()) * 0.001
+        const t = Math.min(1, Math.max(0, (depthKm - giant.deckKm) / (giant.darkKm - giant.deckKm)))
+        uniforms.sceneCloudLightColor.value.multiplyScalar(
+          (1 - t * t * (3 - 2 * t)) * Math.exp(-Math.max(0, depthKm - giant.deckKm) * 0.045)
+        )
+      }
       uniforms.sceneCloudLambert.value = frame.lambert
       if (sceneReferenceLighting) {
         const light = frame.sceneLight

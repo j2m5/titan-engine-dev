@@ -106,6 +106,7 @@ export const sceneCloudProbeRegistry: Partial<
       'receiver-link-failure-recovery',
       'earth-main-composition',
       'jupiter-main-composition',
+      'giant-first-dark-frame',
       'far-fallback',
       'responsive-large-source',
       'linear-hdr-mix',

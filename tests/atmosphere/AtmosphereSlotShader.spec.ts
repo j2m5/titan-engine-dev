@@ -145,8 +145,8 @@ describe('фрагмент эффекта', () => {
     expect(frag).not.toContain('vec4 clip = vec4(uv * 2.0 - 1.0, 1.0, 1.0);')
   })
 
-  it('uCount == 0 — копия входа до любых выборок', () => {
-    const early = frag.indexOf('if (uCount == 0) { outputColor = inputColor; return; }')
+  it('без атмосферы и покрова копирует вход до любых выборок', () => {
+    const early = frag.indexOf('if (uCount == 0 && giantRadius == 0.) { outputColor = inputColor; return; }')
     expect(early).toBeGreaterThan(-1)
     expect(early).toBeLessThan(frag.indexOf('texture2D(depthBuffer'))
   })

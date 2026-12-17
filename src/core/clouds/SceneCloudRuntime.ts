@@ -1,3 +1,4 @@
+import { captureGiantView, type GiantView } from '@/core/graphic/clouds/giantView'
 import type { PerspectiveCamera, ShaderMaterial, Texture, Vector2, WebGLRenderer, WebGLRenderTarget } from 'three'
 import { CloudRegistry, type CloudBodyEntry } from '@/core/services/CloudRegistry'
 import type { AtmosphereEntry } from '@/core/services/AtmosphereRegistry'
@@ -256,6 +257,23 @@ export class SceneCloudRuntime {
     this.stats.effectiveWeight = 0
     this.useEndpoint(null, null)
     return null
+  }
+  private darkBody: number | null = null
+  public giantView(camera: PerspectiveCamera): GiantView | null {
+    const view = captureGiantView(this.registry.entries(), camera)
+    const darkBody = view?.black ? view.body.actorId : null
+    if (darkBody !== this.darkBody) {
+      this.resetHistory()
+      this.activationSeconds = 0
+      this.darkBody = darkBody
+      if (darkBody !== null) {
+        this.stats.state = 'waiting'
+        this.stats.actorId = darkBody
+        this.stats.requestedWeight = 0
+        this.stats.reason = null
+      }
+    }
+    return view
   }
   public beginFrame(
     camera: PerspectiveCamera,

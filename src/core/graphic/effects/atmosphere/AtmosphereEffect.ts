@@ -1,3 +1,4 @@
+import type { GiantView } from '@/core/graphic/clouds/giantView'
 import { BlendFunction, Effect, EffectAttribute, EffectPass } from 'postprocessing'
 import { DataTexture, PerspectiveCamera, Uniform, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget } from 'three'
 import { SpaceScale } from '@/core/constants'
@@ -65,6 +66,15 @@ export class AtmosphereEffect extends Effect {
   public constructor(camera: PerspectiveCamera, registry: AtmosphereRegistry, options: { debugView?: number } = {}) {
     const uniforms = new Map<string, Uniform>([
       ['uCount', new Uniform(0)],
+      ['giantCenter', new Uniform(new Vector3())],
+      ['giantSun', new Uniform(new Vector3())],
+      ['giantTint', new Uniform(new Vector3())],
+      ['giantRadius', new Uniform(0)],
+      ['giantDeck', new Uniform(0)],
+      ['giantDark', new Uniform(0)],
+      ['giantDepth', new Uniform(0)],
+      ['giantDetail', new Uniform(1)],
+      ['giantSlot', new Uniform(-1)],
       ['uCameraWorldMatrix', new Uniform(camera.matrixWorld)],
       ['uProjectionInverse', new Uniform(camera.projectionMatrixInverse)],
       ['uLogFarFactor', new Uniform(Math.log2(camera.far + 1))],
@@ -120,6 +130,21 @@ export class AtmosphereEffect extends Effect {
     this.frame = snapshot
   }
 
+  private giant: GiantView | null = null
+  public setGiantView(view: GiantView | null, detail = 1): void {
+    this.giant = view
+    this.uniforms.get('giantRadius')!.value = view ? view.body.datumRadiusMeters * 0.001 : 0
+    this.uniforms.get('giantSlot')!.value = -1
+    this.uniforms.get('giantDetail')!.value = detail
+    if (!view) return
+    this.uniforms.get('giantCenter')!.value.copy(view.centerKm)
+    this.uniforms.get('giantDepth')!.value = view.depthKm
+    this.uniforms.get('giantDeck')!.value = view.profile.deckKm
+    this.uniforms.get('giantDark')!.value = view.profile.darkKm
+    const { r, g, b } = view.body.lightColor
+    this.uniforms.get('giantTint')!.value.set(r, g, b)
+  }
+
   public setCloudOverlay(output: SceneCloudOutput | null): void {
     this.cloudOverlay = output
   }
@@ -156,6 +181,16 @@ export class AtmosphereEffect extends Effect {
     this.clearSlotsFrom(chosen.length)
     this.filled = chosen.length
     this.uniforms.get('uCount')!.value = chosen.length
+    if (this.giant) {
+      const host = chosen.find((s) => s.entry.bodyActorId === this.giant!.body.actorId)
+      this.uniforms.get('giantSlot')!.value = host?.index ?? -1
+      const sun = this.uniforms.get('giantSun')!.value as Vector3
+      if (host) sun.copy(host.sunDirection)
+      else {
+        this.giant.body.object.getWorldPosition(sun).negate().normalize()
+        if (sun.lengthSq() === 0) sun.set(0, 0, 1)
+      }
+    }
     const cloud = this.cloudOverlay
     const cloudSlot =
       cloud && cloud.frame.serial === snapshot.serial

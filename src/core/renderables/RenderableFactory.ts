@@ -592,6 +592,7 @@ class RenderableFactory {
       const entry: CloudBodyEntry = {
         actorId: actor.getAttribute('id')!,
         object: node,
+        surfaceLod: lod,
         getSurface: () => node.renderable,
         datumRadiusMeters: actor.physicalObject!.getAttribute('radius')! * 1000,
         descriptor,

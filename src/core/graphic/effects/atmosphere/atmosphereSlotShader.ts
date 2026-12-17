@@ -1,3 +1,4 @@
+import { giantMediumGLSL } from './giantMediumShader'
 /**
  * atmosphereSlotShader.ts
  *
@@ -243,8 +244,10 @@ export function buildAtmosphereEffectFragment(): string {
     { length: ATMOSPHERE_SLOTS },
     (_, i) => `    if (uCount > ${i}) {
       applySlot${i}(dirWorld, distKm, color);
+      if (giantRadius > 0. && giantSlot == ${i}) color = giantMedium(dirWorld,distKm,color);
       if (sceneCloudSlot == ${i}) {
         vec4 cloud = texture2D(sceneCloudOverlay, uv);
+        if (giantSlot == ${i}) cloud *= giantDetail;
         color = color * (1.0 - cloud.a) + cloud.rgb;
       }
     }`
@@ -266,9 +269,10 @@ export function buildAtmosphereEffectFragment(): string {
   ${SLOT_HELPERS_GLSL}
   ${eclipseFunctions}
   ${slots}
+  ${giantMediumGLSL}
 
   void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
-    if (uCount == 0) { outputColor = inputColor; return; }
+    if (uCount == 0 && giantRadius == 0.) { outputColor = inputColor; return; }
 
     // Луч через пиксель: обратная проекция в view, поворот в мир (без переноса).
     // clip.z = 0, а НЕ 1: у обратной проекции строка w — это
@@ -300,6 +304,7 @@ export function buildAtmosphereEffectFragment(): string {
     }
 
     vec3 color = inputColor.rgb;
+    if (giantRadius > 0. && giantSlot < 0) color = giantMedium(dirWorld,distKm,color);
 ${calls}
 
     outputColor = vec4(color, inputColor.a);

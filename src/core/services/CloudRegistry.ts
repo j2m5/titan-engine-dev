@@ -5,6 +5,7 @@ import type { SceneCloudReceiver } from '@/core/clouds/receivers/SceneCloudRecei
 export interface CloudBodyEntry {
   actorId: number
   object: Object3D
+  surfaceLod?: Object3D
   getSurface(): Object3D | null
   datumRadiusMeters: number
   descriptor: SceneCloudDescriptor

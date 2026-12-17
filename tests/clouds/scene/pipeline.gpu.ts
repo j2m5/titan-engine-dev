@@ -1,3 +1,6 @@
+import { giantDescent } from '@/config/giantDescent'
+import { withGiantFloor } from '@/core/renderables/Atmosphere/giantFloor'
+import { run as checkGiantInterior } from './giantView.gpu'
 import {
   Camera,
   DataTexture,
@@ -69,6 +72,11 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
   const check = (value: boolean, label: string) => {
     if (!value) throw Error(label)
     report.checks++
+  }
+  if (fixture === 'full') {
+    const giant = await checkGiantInterior()
+    report.cases.push(...giant.cases)
+    report.checks += giant.checks
   }
   const renderer = createRenderer({ logarithmicDepthBuffer: true, antialias: false }, 1)
   renderer.setSize(33, 33)
@@ -283,7 +291,10 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
         unit = SpaceScale / 1000
       const atmosphereActor = actor.children.where('categoryId', 5).first()!
       const authored = readRenderingData<AtmosphereConfig>(atmosphereActor)!
-      const adjusted = adjustAtmosphereForTerrainFloor(authored, authored.terrainFloorMeters ?? 0)
+      const giant = giantDescent(actorId)
+      const adjusted = giant
+        ? withGiantFloor(authored, giant)
+        : adjustAtmosphereForTerrainFloor(authored, authored.terrainFloorMeters ?? 0)
       const config = {
         ...adjusted,
         solarIrradiance: tintSolarIrradiance(adjusted.solarIrradiance, resolveLightTint(atmosphereActor).color)
@@ -304,7 +315,7 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
       const foreground = new Object3D()
       foreground.position.copy(node.position).add(new Vector3(0, 0, (radius + 40000) * unit))
       foreground.updateMatrixWorld()
-      const foregroundConfig = { ...config, bottomRadius: 2, topRadius: 2.2 }
+      const foregroundConfig = { ...config, bottomRadius: 2, topRadius: 2.2, densityOriginKm: 0 }
       const foregroundGenerator = new AtmosphereLUTGenerator(renderer)
       const foregroundEntry: AtmosphereEntry = {
         actorId: -1000,
