@@ -11,6 +11,12 @@ export function splitCoverage(c: number, weights: readonly number[], result: num
     total += weights[i]
     if (weights[i] > weights[core]) core = i
   }
+  // A pair of regional masks (e.g. cirrus and stratocumulus) may both
+  // fade to zero. Retain the source front once in its first layer.
+  if (total === 0) {
+    for (let i = 0; i < weights.length; i++) result[i] = i === 0 ? c : 0
+    return result
+  }
   const tau = Math.log1p(-Math.min(c, 254 / 255))
   for (let i = 0; i < weights.length; i++) {
     result[i] = c === 0 || weights[i] === 0 ? 0 : c === 1 && i === core ? 1 : -Math.expm1((tau * weights[i]) / total)

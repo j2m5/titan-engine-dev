@@ -27,6 +27,16 @@ export type PreparedCloudSource = {
 type Group = { pattern: Extract<CloudPattern, { kind: 'mask' | 'appearance' }>; channels: number[] }
 let revision = 0
 
+// Identity follows the decoded samples, including the implicit scalar
+// encoding. Object property order has no effect on a shared mask.
+function coverageKey(pattern: Group['pattern']): string {
+  const id = pattern.map.resourceId
+  if (pattern.kind === 'mask' && pattern.encoding === 'rgb-cloud-map') return 'rgb:' + id
+  const { channel, inputRange, exponent, invert, sampleSpace } = pattern.decode
+  const range = pattern.kind === 'appearance' ? pattern.coverageRange : null
+  return JSON.stringify([id, channel, inputRange, exponent, invert, sampleSpace, range])
+}
+
 export function cloudResourceIds(config: EnabledCloudConfig): number[] {
   const ids = new Set<number>()
   for (const { pattern, color } of config.layers) {
@@ -89,7 +99,7 @@ export function* createWeatherSteps(
     const p = layer.pattern
     if (p.kind === 'uniform') continue
     if (p.kind !== 'mask' && p.kind !== 'appearance') throw Error('Unsupported cloud pattern')
-    const key = JSON.stringify(p)
+    const key = coverageKey(p)
     const group = groups.get(key) ?? { pattern: p, channels: [] as number[] }
     group.channels.push(index)
     groups.set(key, group)
