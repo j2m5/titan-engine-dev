@@ -3,6 +3,7 @@ import { Color, SRGBColorSpace, Matrix3, Matrix4, Quaternion, Vector3, Vector4 }
 import type { EnabledCloudConfig } from '@/core/clouds/CloudConfig'
 import { applyPlanetCloudLayer } from '@/core/clouds/takram/planetCloudAdapter'
 import type { CloudAppearanceTextures } from './cloudAppearanceTextures'
+import { cloudFormParameters, cloudDomainParameters } from './cloudFormsShader'
 import { adaptCloudAppearanceShader } from './cloudAppearanceShader'
 
 export function assertCloudSourceSupport(config: EnabledCloudConfig): void {
@@ -34,12 +35,19 @@ export function bindCloudAppearance(
   }))
   // Validate both passes before changing either pass or any effect parameter.
   const shaders = originals.map((original, index) =>
-    adaptCloudAppearanceShader(original.shader, index === 0 ? 'cloud' : 'shadow', config.layers.length)
+    adaptCloudAppearanceShader(
+      original.shader,
+      index === 0 ? 'cloud' : 'shadow',
+      config.layers.length,
+      config.layers.some((l) => l.form != null)
+    )
   )
   const layer = config.layers[0]
   const ecefToPlanet = new Matrix3()
   const channels = Array.from({ length: 4 }, (_, i) => config.layers[i])
   const shared = {
+    cloudForm: { value: channels.map(cloudFormParameters) },
+    cloudDomain: { value: channels.map(cloudDomainParameters) },
     cloudLayerTint: {
       value: channels.map((l) =>
         l?.color.kind === 'constant' ? new Color().setRGB(...l.color.srgb, SRGBColorSpace) : new Color(1, 1, 1)

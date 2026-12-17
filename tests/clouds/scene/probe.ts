@@ -173,6 +173,7 @@ export const sceneCloudProbeRegistry: Partial<
       'neutral-empty-shadow-rays',
       'current-ray-intervals',
       'linear-density-profile',
+      'forms-seam-shadow',
       'stationary-weather-evolution',
       'empty-density-detail-sampling',
       'shadow-empty-density-detail-sampling',

@@ -49,6 +49,7 @@ import { checkSceneCloudShadowOutput } from './shadowOutput.gpu'
 import { checkSceneCloudShadowNumerics } from './shadowNumerics.gpu'
 import { checkSceneCloudShadowEmptyRay } from './shadowEmptyRay.gpu'
 import { checkSceneCloudCurrentNumerics } from './currentNumerics.gpu'
+import { checkCloudForms } from './cloudForms.gpu'
 import { checkSceneCloudDensityProfile } from './densityProfile.gpu'
 import { checkSceneCloudStationaryWeather } from './stationaryWeather.gpu'
 import { checkSceneCloudEmptyDensityDetail } from './emptyDensityDetail.gpu'
@@ -362,6 +363,8 @@ void main() {
     report.cases.push('current-ray-intervals')
     checkSceneCloudDensityProfile(activeEffect().cloudsPass.currentMaterial.fragmentShader, draw, check)
     report.cases.push('linear-density-profile')
+    checkCloudForms(draw, check)
+    report.cases.push('forms-seam-shadow')
     checkSceneCloudStationaryWeather(activeEffect().cloudsPass.currentMaterial.fragmentShader, draw, check)
     report.cases.push('stationary-weather-evolution')
     checkSceneCloudEmptyDensityDetail(activeEffect().cloudsPass.currentMaterial.fragmentShader, draw, check)

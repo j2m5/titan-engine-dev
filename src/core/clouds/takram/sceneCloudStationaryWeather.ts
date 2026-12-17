@@ -12,6 +12,7 @@ export function adaptSceneCloudStationaryWeather(
     localWeatherVelocity: velocity
   }: Pick<CloudsEffect, 'localWeatherOffset' | 'localWeatherVelocity'>
 ): string {
+  if (source.includes('// cloud forms begin')) return source
   if (offset.x !== 0 || offset.y !== 0 || velocity.x !== 0 || velocity.y !== 0) return source
 
   return replaceExactlyOnce(

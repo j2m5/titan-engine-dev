@@ -5,6 +5,8 @@ import { replaceExactlyOnce } from '@/core/clouds/appearance/cloudAppearanceShad
  * marches without changing their texels, filtering or sample budget. Both
  * current and shadow passes skip detail only for exactly empty coarse density. */
 export function adaptSceneCloudDensityLookups(source: string): string {
+  // Multi-layer forms perform explicit LOD and empty-channel culling in their shared kernel.
+  if (source.includes('// cloud forms begin')) return source
   let shader = source
   for (const [sampler, position] of [
     ['shapeTexture', 'shapePosition'],
