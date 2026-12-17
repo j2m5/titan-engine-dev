@@ -10,6 +10,7 @@ export function createVenusCloudProfile(): EnabledCloudConfig {
     layers: [
       {
         id: 'venus-main',
+        form: 'deck',
         baseAltitudeMeters: 50000,
         thicknessMeters: 20000,
         extinctionPerMeter: 0.0012,
@@ -22,7 +23,9 @@ export function createVenusCloudProfile(): EnabledCloudConfig {
         color: { kind: 'map', map: { resourceId: 22 }, strength: 0.6 },
         detail: {
           seed: 0x56656e75,
-          shapeScaleMeters: 80000,
+          shapeScaleMeters: 160000,
+          stretch: 3.8,
+          bearingRadians: 0.24,
           erosionScaleMeters: 8000,
           erosionStrength: 0.2,
           verticalProfileBias: 0.8

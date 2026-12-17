@@ -91,7 +91,7 @@ export const SphereSurfaceShaderTemplate: ShaderProps = {
 
       vec2 uv = vUv;
 
-      vec3 diffuseSample = texture2D(diffuseMap, uv).rgb;
+      vec3 diffuseSample = planetBaseAlbedo(uv);
 
       #ifdef USE_GIANT_DETAIL
         // Деталь облаков гиганта под текселем — множитель альбедо

@@ -132,6 +132,7 @@ export const sceneCloudProbeRegistry: Partial<
       'oblique-datum',
       'body-rotation',
       'rgb-original-source',
+      'venus-no-duplicate-deck',
       'sphere-terrain-uv-handoff',
       'shoreline',
       'sphere-shadow',

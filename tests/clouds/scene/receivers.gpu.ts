@@ -41,10 +41,10 @@ import type { SceneCloudProbeReport } from './probe'
 import { withSceneCloudMaterials } from '@/core/graphic/clouds/sceneCloudMaterialScope'
 
 // Controlled geometry/model/map/shadow fixtures; the three color materials and their receivers are production code.
-function actor(): Actor {
+function actor(id?: number): Actor {
   const empty = { first: () => undefined, isNotEmpty: () => false }
   return {
-    getAttribute: (_key: string, fallback: unknown) => fallback,
+    getAttribute: (key: string, fallback: unknown) => (key === 'id' && id !== undefined ? id : fallback),
     physicalObject: { getAttribute: () => 6371 },
     renderingObject: { getAttribute: () => ({ emission: 1, bumpScale: 0, terrainLambert: 1 }) },
     children: { where: () => empty },
@@ -416,6 +416,44 @@ export async function run(): Promise<SceneCloudProbeReport> {
     }
     ground.geometry = geometry
     report.cases.push('shoreline')
+    sea.visible = false
+    const venus = new TerrainMaterial(actor(6))
+    const bright = new DataTexture(new Uint8Array([255, 244, 232, 255]), 1, 1)
+    bright.colorSpace = LinearSRGBColorSpace
+    bright.needsUpdate = true
+    try {
+      f = frame()
+      f.lambert = 1
+      ground.geometry = shoreGeometry
+      const surface = (owner: TerrainMaterial, near: boolean, texture: DataTexture) => {
+        owner.sceneCloudReceiver.setFarMap(null, null)
+        owner.sceneCloudReceiver.setEndpoint(f, null)
+        owner.uniforms.lightPosition.value.set(320, 0, 1000)
+        owner.uniforms.diffuseMap.value = texture
+        ground.material = owner.sceneCloudReceiver.getEndpointMaterial(near ? 'near' : 'far', 1)
+        return read()
+      }
+      const difference = (a: number[], b: number[]) => Math.max(...a.map((v, i) => Math.abs(v - b[i])))
+      const farDelta = difference(sample(surface(venus, false, base)), sample(surface(venus, false, bright)))
+      const nearGround = surface(venus, true, base)
+      const nearGroundDelta = difference(sample(nearGround), sample(surface(venus, true, bright)))
+      const nearReliefContrast = difference(sample(nearGround, 10), sample(nearGround, 22))
+      const otherPlanetDelta = difference(sample(surface(terrain, true, base)), sample(surface(terrain, false, base)))
+      check(farDelta > 0.05 && nearGroundDelta <= 1 / 255, `Venus ground ${farDelta} / ${nearGroundDelta}`)
+      check(
+        nearReliefContrast > 0 && otherPlanetDelta <= 1 / 255,
+        `terrain retained ${nearReliefContrast}/${otherPlanetDelta}`
+      )
+      report.cases.push('venus-no-duplicate-deck')
+    } finally {
+      ground.geometry = geometry
+      ground.material = terrain
+      terrain.uniforms.lightPosition.value.set(0, 0, 1000)
+      terrain.uniforms.diffuseMap.value = base
+      f = frame()
+      venus.dispose()
+      bright.dispose()
+    }
     // Scalar decoding and authored mapped color are independently specified from RGB-cloud decoding.
     sea.visible = false
     ground.material = terrain

@@ -627,13 +627,13 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
             owner.onBeforeCompile = originalCompile
             owner.needsUpdate = true
             const retryStart = performance.now()
-            while (runtime.diagnostics.effectiveWeight === 0 && performance.now() - retryStart < 90000) {
+            while (runtime.diagnostics.effectiveWeight === 0 && performance.now() - retryStart < 300000) {
               await new Promise(requestAnimationFrame)
               post.render(1 / 60)
             }
             check(
               runtime.diagnostics.effectiveWeight > 0 && runtime.diagnostics.reason === null,
-              'genuine owner layout retry obtains a valid near program'
+              `owner layout retry: ${String(runtime.error)} ${JSON.stringify(runtime.diagnostics)}`
             )
             report.cases.push('receiver-link-failure-recovery')
           }

@@ -27,6 +27,12 @@ it.each([
   expect(descriptor).toMatchObject({ state: 'configured', qualityProfile, issues: [] })
   expect(descriptor.volume).not.toBeNull()
   const config = descriptor.volume!
+  if (actorId === 6)
+    expect(config.layers[0]).toMatchObject({ form: 'deck', baseAltitudeMeters: 50000, thicknessMeters: 20000 })
+  if (actorId === 88) {
+    expect(config.layers).toHaveLength(1)
+    expect(config.layers[0]).toMatchObject({ baseAltitudeMeters: 26000, thicknessMeters: 5000 })
+  }
   if (qualityProfile === 'giant') {
     expect(config.layers.some((layer) => layer.baseAltitudeMeters < 0)).toBe(true)
     expect(new Set(config.layers.map((l) => l.id)).size).toBe(config.layers.length)

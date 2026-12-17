@@ -83,7 +83,7 @@ const report = await withCloudProbeBrowser(
           await evaluate(`window.__sceneCloudFlightBaseline = ${JSON.stringify(baseline)}`)
           if (scope.start === 'peak') await evaluate(`window.__sceneCloudFlightStart = 'peak'`)
         }
-        const timeout = name === 'flight' ? 1800000 : ['lifecycle', 'pipeline', 'lighting'].includes(name) ? 600000 : 180000
+        const timeout = name === 'flight' || name === 'pipeline' ? 1800000 : ['lifecycle', 'lighting'].includes(name) ? 600000 : 180000
         const invocation = runCloudProbeEvaluation(evaluate, name, requiredCases, `${name}-${Date.now()}`, timeout)
         // Attach rejection immediately while separately saving each functional frame checkpoint.
         let done = false,

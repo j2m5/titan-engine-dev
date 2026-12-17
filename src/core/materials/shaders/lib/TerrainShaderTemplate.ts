@@ -285,7 +285,7 @@ export const TerrainShaderTemplate: ShaderProps = {
       // береговая линия совпадает тексель-в-тексель (см. докблок terrainUvFunctions).
       vec3 dirLocal = normalize(vLocalDir);
       vec2 uv = terrainUv(dirLocal);
-      vec3 diffuseSample = texture2D(diffuseMap, uv).rgb;
+      vec3 diffuseSample = planetBaseAlbedo(uv);
       // Пертурбация нормали — в системе тела; normalMatrix применяется ровно
       // один раз, после всех слоёв (с поворотом коммутирует: она ортогональна
       // с точностью до масштаба, normalize его снимает).
