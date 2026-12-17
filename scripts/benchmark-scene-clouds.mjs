@@ -8,8 +8,9 @@ import { parseCloudBenchmarkOptions } from './lib/scene-cloud-benchmark.mjs'
 const args = process.argv.slice(2)
 if (args.length === 1 && args[0] === '--help') {
   console.log(`Usage: npm run benchmark:clouds -- [options]
+  --body=earth|jupiter             default earth
   --quality=all|low|medium|high       default all
-  --view=all|above|inside            default all (Earth, day, fixed cloud edge)
+  --view=all|above|inside            default all (day, fixed cloud edge)
   --stage=all|cloud-current|cloud-resolve|shadows|depth|frame
   --samples=512                     multiple of 64, range 64..4096
   --repeats=2                       range 1..10; each interval reported separately
@@ -60,7 +61,7 @@ No performance pass/fail threshold. Stage intervals are independent, not additiv
       },
       limits: [
         'Separate stage and frame intervals are not additive; GPU query overhead is included.',
-        'Stationary daytime Earth views, fixed render time; no motion or image-parity validation.',
+        'Stationary daytime views, fixed render time; no motion or image-parity validation.',
         'Warm timings exclude boot, compilation, screenshots and artifact writes.',
         'Compare matching GPU, browser, viewport, renderer pixel ratio, pose, assets and settings; dirty source requires recording the diff.',
         'No automatic speedup conclusion or universal hardware performance threshold.'
@@ -127,9 +128,9 @@ No performance pass/fail threshold. Stage intervals are independent, not additiv
           progress('environment', report.environment)
           for (const quality of options.qualities)
             for (const view of options.views) {
-              const id = `${quality}-${view}`
+              const id = `${options.body}-${quality}-${view}`
               progress('settling', { id })
-              const state = await invoke('setCase', [quality, view])
+              const state = await invoke('setCase', [quality, view, options.body])
               if (
                 state.state.drawingBuffer[0] !== options.width ||
                 state.state.drawingBuffer[1] !== options.height ||

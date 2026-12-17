@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
-import { assertHardwareRenderer, collectGpuSamples, summarizeGpuSamples } from './benchmarkTiming'
+import { DataTexture } from 'three'
+import { cloudTextureBytes, assertHardwareRenderer, collectGpuSamples, summarizeGpuSamples } from './benchmarkTiming'
 
 test.each([
   null,
@@ -167,4 +168,9 @@ test('GPU summary rejects incomplete, stale, skipped and nonfinite timings', () 
     expect(() => summarizeGpuSamples(s, 128)).toThrow(/Invalid|consecutive|balanced/)
   }
   expect(() => summarizeGpuSamples(samples(), 65)).toThrow(/multiple of 64/)
+})
+test('counts active cloud texture storage once including mip levels', () => {
+  const mask = new DataTexture(new Uint8Array(32), 4, 2)
+  mask.generateMipmaps = true
+  expect(cloudTextureBytes([mask, mask])).toBe(44)
 })

@@ -1,6 +1,13 @@
 import { expect, test } from 'vitest'
 import { parseCloudBenchmarkOptions } from '../../scripts/lib/scene-cloud-benchmark.mjs'
 
+test('selects a benchmark body without moving the default Earth baseline', () => {
+  expect(parseCloudBenchmarkOptions([]).body).toBe('earth')
+  expect(parseCloudBenchmarkOptions(['--body=jupiter']).body).toBe('jupiter')
+  expect(() => parseCloudBenchmarkOptions(['--body=83'])).toThrow(/Invalid/)
+  expect(() => parseCloudBenchmarkOptions(['--body=all'])).toThrow(/Invalid/)
+})
+
 test('benchmark accepts a scoped run and expands all selections', () => {
   const options = parseCloudBenchmarkOptions(['--quality=medium', '--view=inside', '--samples=128', '--repeats=1'])
   expect(options.qualities).toEqual(['medium'])
