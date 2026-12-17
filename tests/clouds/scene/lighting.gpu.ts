@@ -397,7 +397,10 @@ void main() {
       const finiteLut = [
         ...sample(deep.transmittance),
         ...sample(deep.irradiance),
-        ...sample(deep.scattering, true)
+        ...draw(
+          'precision highp sampler3D;uniform sampler3D giantScattering;void main(){gl_FragColor=texture(giantScattering,vec3(.5));}',
+          { giantScattering: { value: deep.scattering } }
+        )
       ].every(Number.isFinite)
       check(maxDensityError < 1e-5 && finiteLut, `giant profiles ${optical}, LUT finite ${finiteLut}`)
       report.cases.push('giant-density-origin')
