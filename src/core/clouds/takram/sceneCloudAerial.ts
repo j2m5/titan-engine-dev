@@ -1,3 +1,4 @@
+import { giantExtinctionPerKm, giantOpticsGLSL } from '../giantOptics'
 import { atmosphereShader } from '@/core/renderables/Atmosphere/atmosphere'
 import { replaceExactlyOnce } from '@/core/clouds/appearance/cloudAppearanceShader'
 
@@ -55,6 +56,7 @@ export function buildMainCloudAerialKernel(source = atmosphereShader): string {
 
 export const sceneCloudAerialUniformsGlsl = `
 uniform float sceneCloudDensityOriginKm;
+uniform float sceneCloudDeckKm;
 uniform float sceneCloudAtmosphereExposure;
 uniform float sceneCloudAtmosphereHdrKnee;
 `
@@ -64,6 +66,7 @@ export function adaptSceneCloudAerial(source: string): string {
   const replacement = `
 #undef GetSkyRadianceToPoint
 ${buildMainCloudAerialKernel()}
+${giantOpticsGLSL}
 #define GetSkyRadianceToPoint GetSkyLuminanceToPoint
 void applyAerialPerspective(
   const vec3 cameraPosition, const vec3 frontPosition,
@@ -108,6 +111,15 @@ void applyAerialPerspective(
   sceneCloudScatter = min(sceneCloudScatter, vec3(1.0)) + sceneCloudExcess * sceneCloudAtmosphereHdrKnee;
   sceneCloudScatter = min(sceneCloudScatter, vec3(64.0));
   color.rgb = color.rgb * transmittance + color.a * sceneCloudScatter;
+  if (sceneCloudDeckKm > 0.) {
+    // At grazing angles a cloud can be behind hundreds of km of opaque
+    // gas. Fade the entire premultiplied sample, including aerial scatter.
+    // The final compositor already accounts for the minimum vertical path.
+    float front, end;
+    float tau = giantOpticalDepth(-origin, dir, distKm, sceneCloudDatumKm, sceneCloudDeckKm, front, end);
+    float vertical = max(0., sceneCloudDatumKm - length(origin) - sceneCloudDeckKm);
+    color *= exp(-clamp(tau - vertical * ${giantExtinctionPerKm}, 0., 80.));
+  }
 }`
   return replaceExactlyOnce(
     source,

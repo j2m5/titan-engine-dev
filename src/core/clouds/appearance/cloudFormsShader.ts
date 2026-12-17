@@ -80,7 +80,10 @@ float sampleCloudLayer(int i, int form, vec3 planetMeters, vec3 radial, float h,
       float spine=h-.49-.105*warp;
       edge=(1.-smoothstep(.0,.175,abs(spine)))*smoothstep(.43,.75,mix(mass,fiber,.57)+.06*c);
     } else if(form==4) {
-      edge=mix(.58,1.,mass)*(1.-smoothstep(.69+warp*.22,1.,h));
+      // A continuous base below a folded roof. Keep ridges stretched with
+      // the deck's bearing while the top varies over a few kilometres.
+      float roof=clamp(.83+.65*warp+.46*(cell-.5),.59,1.);
+      edge=mix(.62,1.,mass)*(1.-smoothstep(roof-.14,roof,h));
     } else if(form==5) {
       float roof=clamp(.65+.44*warp+.34*(cell-.5),.22,.99);
       edge=smoothstep(.39,.66,mass+c*.28+.095*warp)*(1.-smoothstep(roof-.13,roof,h));

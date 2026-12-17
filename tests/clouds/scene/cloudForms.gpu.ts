@@ -21,7 +21,12 @@ export function checkCloudForms(
   try {
     const source = (pass: 'cloud' | 'shadow') => {
       const mat = pass === 'cloud' ? effect.cloudsPass.currentMaterial : effect.shadowPass.currentMaterial
-      const code = adaptCloudAppearanceShader(mat.fragmentShader, pass, 3, ['cumulus', 'stratocumulus', 'cirrus'])
+      const code = adaptCloudAppearanceShader(mat.fragmentShader, pass, 4, [
+        'cumulus',
+        'stratocumulus',
+        'cirrus',
+        'deck'
+      ])
       const body = code.match(/\/\/ cloud forms begin[^]*?\/\/ cloud forms end/)?.[0]
       if (!body) throw Error('Missing layer silhouettes')
       return `uniform sampler3D shapeTexture,shapeDetailTexture;
@@ -41,10 +46,10 @@ export function checkCloudForms(
         localWeatherTexture: { value: null },
         testPoint: { value: point },
         testH: { value: h },
-        testCover: { value: new Vector4(c, c, c, 0) },
-        cloudForm: { value: [1, 2, 3, 0].map((id) => new Vector4(id, 0.01, 0.02, 0.1)) },
+        testCover: { value: new Vector4(c, c, c, c) },
+        cloudForm: { value: [1, 2, 3, 4].map((id) => new Vector4(id, 0.01, 0.02, 0.1)) },
         cloudThickness: { value: new Vector4(3000, 1500, 4000, 3000) },
-        cloudDomain: { value: [1, 2, 9, 1].map((k) => new Vector4(1 / 8000, 1 / 700, 1 / k, 0.25)) }
+        cloudDomain: { value: [1, 2, 9, 3.8].map((k) => new Vector4(1 / 8000, 1 / 700, 1 / k, 0.25)) }
       })
     const point = new Vector3(-6371000, 0, 0)
     const c = sample(point, 0.44)
@@ -56,10 +61,14 @@ export function checkCloudForms(
     )
     const sweep = Array.from({ length: 48 }, (_, i) => sample(point.clone().setY(i * 759), 0.48, 0.65))
     check(
-      sweep.some((values) => Math.max(...values) > 0 && Math.max(...values) - Math.min(...values.slice(0, 3)) > 0.01),
+      sweep.some(
+        (values) =>
+          Math.max(...values.slice(0, 3)) > 0 &&
+          Math.max(...values.slice(0, 3)) - Math.min(...values.slice(0, 3)) > 0.01
+      ),
       'distinct silhouettes'
     )
-    const occupied = sweep.findIndex((values) => Math.max(...values) > 0.01)
+    const occupied = sweep.findIndex((values) => Math.max(...values.slice(0, 3)) > 0.01)
     check(
       delta(sweep[occupied], sample(point.clone().setY(occupied * 759), 0.48, 0.65, shadow)) < 1e-5,
       'shadow matches a filled cell'
@@ -75,6 +84,15 @@ export function checkCloudForms(
     const masses = Array.from({ length: 48 }, (_, i) => sample(point.clone().setY(i * 1711), 0.43, 0.57))
     for (const i of [0, 1, 2])
       check(masses.some((v) => v[i] < 0.025) && masses.some((v) => v[i] > 0.16), 'broken silhouettes for channel ' + i)
+    check(
+      masses.every((v) => v[3] > 0.25),
+      'dense cover beneath folds'
+    )
+    const folds = Array.from({ length: 20 }, (_, i) => sample(point.clone().setY(i * 1711), 0.8, 0.8)[3])
+    check(
+      Math.min(...folds) < 0.06 && Math.max(...folds) > 0.37,
+      'uneven deck roof ' + [Math.min(...folds), Math.max(...folds)]
+    )
     for (const p of [point, new Vector3(0, 6371000, 0)])
       check(
         delta(sample(p.clone().setZ(-0.02), 0.44), sample(p.clone().setZ(0.02), 0.44)) < 2 / 255,

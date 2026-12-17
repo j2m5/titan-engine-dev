@@ -6,9 +6,13 @@ import { abortError, checkAborted } from '@/core/textures/cancellation'
 
 // The generated coverage is optional in clean checkouts and can be served
 // from Storage like any other texture once it has been published.
-const bundledCoverage = import.meta.glob<string>('/storage/images/textures/planets/StarWars/yavin/iv/yavin4_coverage.png', {
-  eager: true, import: 'default', query: '?url'
-})
+const bundledCoverage = import.meta.glob<string>(
+  [
+    '/storage/images/textures/planets/StarWars/yavin/iv/yavin4_coverage.png',
+    '/storage/images/textures/planets/titan/titan_methane_coverage.png'
+  ],
+  { eager: true, import: 'default', query: '?url' }
+)
 
 const RASTER_EXTENSIONS: ReadonlySet<string> = new Set(['jpg', 'jpeg', 'png', 'webp'])
 

@@ -1,3 +1,4 @@
+import { giantExtinctionPerKm } from '../giantOptics'
 import { giantDescent } from '@/config/giantDescent'
 import type { CloudsEffect } from '@takram/three-clouds'
 import { Vector3, Vector4 } from 'three'
@@ -261,6 +262,7 @@ ${sceneReferenceLighting ? sourceUniformsGlsl + sourceTintFunctions + sceneCloud
     sceneCloudEclipseStarRadius: { value: 0 },
     sceneCloudEclipseUmbra: { value: Array.from({ length: MAX_OCCLUDERS }, () => new Vector4()) },
     sceneCloudDensityOriginKm: { value: 0 },
+    sceneCloudDeckKm: { value: 0 },
     sceneCloudAtmosphereExposure: { value: 1 },
     sceneCloudAtmosphereHdrKnee: { value: 1 },
     ...(sceneReferenceLighting ? sourceUniforms : {})
@@ -301,11 +303,12 @@ ${sceneReferenceLighting ? sourceUniformsGlsl + sourceTintFunctions + sceneCloud
       uniforms.sceneCloudDatumKm.value = frame.datumRadiusMeters * 0.001
       uniforms.sceneCloudLightColor.value.set(frame.lightColor.r, frame.lightColor.g, frame.lightColor.b)
       const giant = giantDescent(frame.actorId)
+      uniforms.sceneCloudDeckKm.value = giant?.deckKm ?? 0
       if (giant) {
         const depthKm = (frame.datumRadiusMeters - frame.camera.position.length()) * 0.001
         const t = Math.min(1, Math.max(0, (depthKm - giant.deckKm) / (giant.darkKm - giant.deckKm)))
         uniforms.sceneCloudLightColor.value.multiplyScalar(
-          (1 - t * t * (3 - 2 * t)) * Math.exp(-Math.max(0, depthKm - giant.deckKm) * 0.045)
+          (1 - t * t * (3 - 2 * t)) * Math.exp(-Math.max(0, depthKm - giant.deckKm) * giantExtinctionPerKm)
         )
       }
       uniforms.sceneCloudLambert.value = frame.lambert

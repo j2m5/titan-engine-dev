@@ -28,21 +28,21 @@ function bitmapLoaderReturning(bitmap: ImageBitmap) {
 
 describe('ImageBitmapStrategy', () => {
   const localCoverage = import.meta.glob<string>(
-    '/storage/images/textures/planets/StarWars/yavin/iv/yavin4_coverage.png',
+    [
+      '/storage/images/textures/planets/StarWars/yavin/iv/yavin4_coverage.png',
+      '/storage/images/textures/planets/titan/titan_methane_coverage.png'
+    ],
     { eager: true, query: '?url', import: 'default' }
   )
-  it.runIf(Object.keys(localCoverage).length > 0)(
-    'загружает собранную карту Явина IV до публикации в хранилище',
-    async () => {
+  for (const [file, url] of Object.entries(localCoverage)) {
+    const path = file.slice('/storage/images/textures/'.length)
+    it('загружает собранную карту до публикации в хранилище ' + path, async () => {
       const loader = bitmapLoaderReturning({ close: vi.fn() } as unknown as ImageBitmap)
-      const texture = await new ImageBitmapStrategy(loader).load({
-        ...single('planets/StarWars/yavin/iv/yavin4_coverage.png'),
-        resourceType: 'cloud'
-      })
-      expect(loader.loadAsync).toHaveBeenCalledWith(Object.values(localCoverage)[0], undefined, expect.anything())
+      const texture = await new ImageBitmapStrategy(loader).load({ ...single(path), resourceType: 'cloud' })
+      expect(loader.loadAsync).toHaveBeenCalledWith(url, undefined, expect.anything())
       texture.dispose()
-    }
-  )
+    })
+  }
   it('берёт одиночные растровые пути', () => {
     const strategy = new ImageBitmapStrategy(bitmapLoaderReturning({} as ImageBitmap))
 

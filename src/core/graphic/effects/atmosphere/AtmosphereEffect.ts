@@ -1,4 +1,4 @@
-import { giantExtinctionPerKm } from './giantMediumShader'
+import { giantExtinctionPerKm } from '@/core/clouds/giantOptics'
 import type { GiantView } from '@/core/graphic/clouds/giantView'
 import { BlendFunction, Effect, EffectAttribute, EffectPass } from 'postprocessing'
 import { DataTexture, PerspectiveCamera, Uniform, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget } from 'three'

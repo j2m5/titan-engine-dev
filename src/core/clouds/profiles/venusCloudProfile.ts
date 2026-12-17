@@ -23,10 +23,10 @@ export function createVenusCloudProfile(): EnabledCloudConfig {
         color: { kind: 'map', map: { resourceId: 22 }, strength: 0.6 },
         detail: {
           seed: 0x56656e75,
-          shapeScaleMeters: 160000,
+          shapeScaleMeters: 46000,
           stretch: 3.8,
           bearingRadians: 0.24,
-          erosionScaleMeters: 8000,
+          erosionScaleMeters: 3200,
           erosionStrength: 0.2,
           verticalProfileBias: 0.8
         },

@@ -650,6 +650,24 @@ void main() {
       report.cases.push(label)
     }
 
+    // The nearest cloud sample can lie on the far side of the dense
+    // interior along a grazing ray. Its lit overlay must vanish before it
+    // reaches the camera. Use the same LUT and a synthetic giant datum.
+    for (const distance of [10, 200000]) {
+      const origin = new Vector3(0, 0, RADIUS + 1000)
+      const endpoint = new Vector3(distance, 0, origin.z)
+      const f = { ...frame(origin, endpoint), actorId: 10, datumRadiusMeters: origin.z + 50000 }
+      const effect = recreate(f)
+      diagnostics(effect, aerialCall)
+      setEndpoints(effect, origin, endpoint)
+      const rgba = render(f)
+      check(
+        rgba.every(Number.isFinite) && (distance === 10 ? rgba[3] > 0.39 : rgba[3] < 0.23),
+        'giant slant absorption ' + distance + ' m: ' + rgba
+      )
+    }
+    report.cases.push('giant-slant-absorption')
+
     // Rebind white LUTs for endpoint parity with the actual generated main slot shader.
     entry.config.solarIrradiance = [1.474, 1.8504, 1.91198]
     entry.lut = generator.generate(entry.config)
