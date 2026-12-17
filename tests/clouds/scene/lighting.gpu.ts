@@ -115,7 +115,11 @@ export async function run(): Promise<SceneCloudProbeReport> {
   warmup.render(renderer, null, input)
   warmup.dispose()
   const sharedGeometryBaseline = renderer.info.memory.geometries
-  const prepared = prepareCloudSource(createEarthCloudProfile(), () => white)
+  // Keep a fixed single-layer fixture for the legacy lighting and datum assertions.
+  const legacy = createEarthCloudProfile()
+  legacy.layers = [{ ...legacy.layers[0], baseAltitudeMeters: 4000, thicknessMeters: 4000 }]
+  delete legacy.layers[0].form
+  const prepared = prepareCloudSource(legacy, () => white)
   owned.push(prepared)
   const registry = new AtmosphereRegistry()
   let serial = 0

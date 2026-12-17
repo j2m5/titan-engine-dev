@@ -46,6 +46,7 @@ export function bindCloudAppearance(
   const ecefToPlanet = new Matrix3()
   const channels = Array.from({ length: 4 }, (_, i) => config.layers[i])
   const shared = {
+    cloudThickness: { value: new Vector4().fromArray(channels.map((l) => l?.thicknessMeters ?? 0)) },
     cloudForm: { value: channels.map(cloudFormParameters) },
     cloudDomain: { value: channels.map(cloudDomainParameters) },
     cloudLayerTint: {

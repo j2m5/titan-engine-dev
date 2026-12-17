@@ -1,3 +1,4 @@
+import type { earthFormViews } from './earthCloudViews'
 import './style.css'
 import { EarthCloudLab, type EarthCloudLabStats } from './EarthCloudLab'
 import { loadEarthTextures } from './earthAssets'
@@ -15,14 +16,20 @@ function mount(): () => void {
     <a class="back-link" href="./">← TitanEngine</a>
     <p class="eyebrow">ЭКСПЕРИМЕНТ · 02</p>
     <h1>Земля<span>Объёмные облака</span></h1>
-    <p class="description">С орбиты — карта облаков. При сближении — объёмный слой 4–8 км и тени на поверхности.</p>
+    <p class="description">Нижние облака на высоте 1–4 км, перистые на 8–12 км. Выберите район и высоту для полёта.</p>
     <div class="view-buttons" role="group" aria-label="Положение камеры">
       <button data-view="orbit" aria-pressed="true" disabled>Орбита</button>
       <button data-view="approach" aria-pressed="false" disabled>Переход</button>
       <button data-view="above" aria-pressed="false" disabled>Над облаками</button>
-      <button data-view="inside" aria-pressed="false" disabled>Внутри слоя</button>
-      <button data-view="below" aria-pressed="false" disabled>Под облаками</button>
+      <button data-view="inside" aria-pressed="false" disabled>Между ярусами</button>
+      <button data-view="below" aria-pressed="false" disabled>В нижнем слое</button>
     </div>
+    <label class="control-row"><span>Участок</span><select id="form-view" disabled>
+      <option value="" selected disabled>Выбрать район</option>
+      <option value="A">А · Кучевые</option><option value="B">Б · Слоисто-кучевые</option>
+      <option value="V">В · Перистые</option><option value="G">Г · Два яруса</option>
+      <option value="clear">Ясно</option><option value="overcast">Пасмурно</option>
+    </select></label>
     <label class="control-row"><span>Облака</span><input id="clouds-enabled" type="checkbox" checked disabled /></label>
     <label class="control-row"><span>Качество</span><select id="quality" disabled>
       <option value="low">Низкое</option><option value="medium" selected>Среднее</option><option value="high">Высокое</option>
@@ -76,10 +83,20 @@ function mount(): () => void {
       `${stats.altitudeKm.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} км`
     root.querySelector<HTMLElement>('#frame-time')!.textContent = `${stats.frameMs.toFixed(1)} мс`
   }
+  const forms = root.querySelector<HTMLSelectElement>('#form-view')!
+  forms.addEventListener(
+    'change',
+    () => {
+      lab?.setFormView(forms.value as keyof typeof earthFormViews)
+      root.querySelectorAll('[data-view]').forEach((view) => view.setAttribute('aria-pressed', 'false'))
+    },
+    events
+  )
   root.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((button) => {
     button.addEventListener(
       'click',
       () => {
+        forms.value = ''
         lab?.setView(button.dataset.view as CloudView)
         root
           .querySelectorAll('[data-view]')

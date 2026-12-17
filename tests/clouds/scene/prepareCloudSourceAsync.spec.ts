@@ -160,6 +160,7 @@ describe('resumable cloud preparation', () => {
     const source = new DataTexture(new Uint8Array([64, 64, 64, 255]), 1, 1)
     const color = new DataTexture(new Uint8Array([255, 0, 0, 255]), 1, 1)
     const config = createEarthCloudProfile()
+    config.layers = config.layers.slice(0, 1)
     config.layers[0].color = { kind: 'map', map: { resourceId: 37 }, strength: 1 }
     let captured = true
     const result = await prepareCloudSourceAsync(

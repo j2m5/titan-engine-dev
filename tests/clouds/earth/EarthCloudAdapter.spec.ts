@@ -50,11 +50,23 @@ describe('Earth cloud adapter', () => {
     spies.forEach((spy) => spy.mockRestore())
     clouds.dispose()
   })
-  it('uses one Earth shell and disables volume on orbit', () => {
+  it('Earth keeps the upper deck clear of the lower groups', () => {
+    const layers = createEarthCloudProfile().layers
+    expect(layers.map((l) => l.form)).toEqual(['cumulus', 'stratocumulus', 'cirrus'])
+    expect(layers.map((l) => [l.baseAltitudeMeters, l.thicknessMeters])).toEqual([
+      [1000, 3000],
+      [1500, 1500],
+      [8000, 4000]
+    ])
+    expect(layers.every((l) => l.castsShadow && l.pattern.kind === 'mask' && l.pattern.map.resourceId === 26)).toBe(
+      true
+    )
+  })
+  it('keeps the orbit transition with three Earth layers', () => {
     const profile = createEarthCloudProfile()
     expect(resolveCloudConfig(profile, new Set([24, 26, 27, 91])).state).toBe('configured')
     expect(profile.farAppearance).toBe('surface-map')
-    expect(profile.layers).toHaveLength(1)
+    expect(profile.layers).toHaveLength(3)
     expect(profile.layers[0].color).toEqual({ kind: 'constant', srgb: [1, 1, 1] })
     for (const [height, weight] of [
       [20000000, 0],
@@ -102,8 +114,8 @@ describe('Earth cloud adapter', () => {
       clouds.cloudsPass.currentMaterial.copyCameraSettings(camera)
       expect(clouds.cloudsPass.currentMaterial.uniforms.cameraHeight.value).toBeCloseTo(15000, 5)
       const active = Array.from(clouds.cloudLayers).filter((layer) => layer.height > 0)
-      expect(active).toHaveLength(1)
-      expect(active[0]).toMatchObject({ altitude: 4000, height: 4000, densityScale: 1, shadow: true })
+      expect(active).toHaveLength(3)
+      expect(active[0]).toMatchObject({ altitude: 1000, height: 3000, densityScale: 1, shadow: true })
       expect(clouds.scatteringCoefficient).toBe(createEarthCloudProfile().layers[0].extinctionPerMeter)
       expect(clouds.absorptionCoefficient).toBe(0)
     } finally {
@@ -155,10 +167,10 @@ describe('Earth cloud adapter', () => {
         expect(clouds.turbulence).toBe(false)
         expect(clouds.shadow.maxFar).toBe(200000)
         const active = Array.from(clouds.cloudLayers).filter((layer) => layer.height > 0)
-        expect(active).toHaveLength(1)
+        expect(active).toHaveLength(3)
         expect(active[0]).toMatchObject({
-          altitude: 4000,
-          height: 4000,
+          altitude: 1000,
+          height: 3000,
           densityScale: 1,
           shapeDetailAmount: before.layers[0].detail.erosionStrength,
           shadow: true

@@ -183,6 +183,16 @@ export async function checkEarthLab(): Promise<EarthGpuProbeReport> {
           `${view} endpoint`
         )
       }
+      for (const key of ['A', 'B', 'V', 'clear', 'overcast', 'G'] as const) {
+        lab.setFormView(key)
+        const frame = render()
+        assert(frame.volumeWeight === 1 && frame.volumeState === 'ready', key + ' volume endpoint')
+      }
+      for (const pitch of [-40, 40]) {
+        lab.setFormView('G', pitch)
+        render()
+        assert(sample().every(Number.isFinite), 'Inter-layer view ' + pitch)
+      }
       lab.setView('above')
       render()
       const defaultAlpha = sample().filter((_, i) => i % 4 === 3)

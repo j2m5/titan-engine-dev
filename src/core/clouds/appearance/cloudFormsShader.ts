@@ -23,8 +23,14 @@ export function cloudDomainParameters(layer?: CloudLayerConfig): Vector4 {
 // pattern onto the shell keeps towers rooted while the small noise remains 3D.
 export const cloudFormsGLSL = `
 // cloud forms begin
+uniform vec4 cloudThickness;
 uniform vec4 cloudForm[4];
 uniform vec4 cloudDomain[4];
+// CloudShape's red channel has mean .79 and deviation .07. Centre it
+// before thresholding, or even valleys become a continuous opaque bank.
+float cloudMass(vec3 p) {
+  return clamp((textureLod(shapeTexture,p,0.).r-.79)*3.45+.48,0.,1.);
+}
 vec4 cloudFormDensity(vec3 planetMeters, vec4 heights, vec4 coverage, float mipLevel) {
   vec4 result = vec4(0.);
   if (!any(greaterThan(coverage,vec4(0.)))) return result;
@@ -35,7 +41,8 @@ vec4 cloudFormDensity(vec3 planetMeters, vec4 heights, vec4 coverage, float mipL
     if (c<=0.0 || h<=0.0 || h>=1.0) continue;
     vec4 f=cloudForm[i], d=cloudDomain[i];
     vec3 offset=vec3(f.y,f.z,fract(f.y*17.0+f.z*37.0));
-    vec3 p=planetMeters*d.x;
+    vec3 rise=radial*((h-.36)*cloudThickness[i]*d.x);
+    vec3 p=planetMeters*d.x-rise;
     vec3 direction=vec3(cos(d.w),0.,sin(d.w));
     if (f.x==5.) {
       // Continuous zonal bands, including the two ends of the longitude map.
@@ -44,23 +51,24 @@ vec4 cloudFormDensity(vec3 planetMeters, vec4 heights, vec4 coverage, float mipL
     } else {
       p+=direction*dot(p,direction)*(d.z-1.);
     }
-    float group=textureLod(shapeTexture,p*0.39+offset,0.).r;
+    float group=cloudMass(p*.31+offset);
     float warp=group-0.5;
-    float cell=textureLod(shapeTexture,p+offset.yzx+vec3(warp*.36,warp*.19,warp*.28),0.).r;
+    // Retain the shell footprint but let the finer lobes change with height.
+    float cell=cloudMass(p*.78+rise*.85+offset.yzx+vec3(warp*.042,warp*.031,warp*.037));
     float edge=0.;
     float mass=mix(group,cell,.54);
     if(f.x==1.) {
-      float top=clamp(.24+group*.78+.32*(cell-.5),.26,1.);
+      float top=clamp(.19+group*.82+.20*(cell-.5),.21,1.);
       float crown=smoothstep(.22,1.,h/top);
       edge=smoothstep(.0,.11,h)* (1.-smoothstep(top-.13,top,h))
-          *smoothstep(.46,.69,mass+c*.25-crown*.15);
+          *smoothstep(.505,.69,mass+c*.105-crown*.16)*smoothstep(.035,.22,c);
     } else if(f.x==2.) {
       float roof=.44+group*.32;
-      edge=(1.-smoothstep(.08,.27,abs(h-roof+.13)))*smoothstep(.38,.63,mass+.17*c);
+      edge=(1.-smoothstep(.08,.27,abs(h-roof+.13)))*smoothstep(.405,.65,mass+.14*c)*smoothstep(.025,.16,c);
     } else if(f.x==3.) {
-      float fiber=textureLod(shapeTexture,3.8*p+warp*.74+offset,0.).r;
-      float spine=h-.49-.22*warp;
-      edge=(1.-smoothstep(.04,.31,abs(spine)))*smoothstep(.38,.76,mix(mass,fiber,.46)+.07*c);
+      float fiber=cloudMass(2.3*p+warp*.048+offset);
+      float spine=h-.49-.105*warp;
+      edge=(1.-smoothstep(.0,.175,abs(spine)))*smoothstep(.43,.75,mix(mass,fiber,.57)+.06*c);
     } else if(f.x==4.) {
       edge=mix(.58,1.,mass)*(1.-smoothstep(.69+warp*.22,1.,h));
     } else if(f.x==5.) {

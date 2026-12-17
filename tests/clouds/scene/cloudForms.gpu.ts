@@ -43,6 +43,7 @@ export function checkCloudForms(
         testH: { value: h },
         testCover: { value: new Vector4(c, c, c, 0) },
         cloudForm: { value: [1, 2, 3, 0].map((id) => new Vector4(id, 0.01, 0.02, 0.1)) },
+        cloudThickness: { value: new Vector4(3000, 1500, 4000, 3000) },
         cloudDomain: { value: [1, 2, 9, 1].map((k) => new Vector4(1 / 8000, 1 / 700, 1 / k, 0.25)) }
       })
     const point = new Vector3(-6371000, 0, 0)
@@ -53,8 +54,27 @@ export function checkCloudForms(
       sample(point, 0.45, 0).every((v) => v === 0) && sample(point, 0).every((v) => v === 0),
       'empty mask and inter-layer gaps'
     )
-    check(Math.max(...c) > 0 && Math.max(...c) - Math.min(...c.slice(0, 3)) > 0.01, 'distinct silhouettes')
-    check(sample(point, 0.5)[2] > 0, 'thin high layer')
+    const sweep = Array.from({ length: 48 }, (_, i) => sample(point.clone().setY(i * 759), 0.48, 0.65))
+    check(
+      sweep.some((values) => Math.max(...values) > 0 && Math.max(...values) - Math.min(...values.slice(0, 3)) > 0.01),
+      'distinct silhouettes'
+    )
+    const occupied = sweep.findIndex((values) => Math.max(...values) > 0.01)
+    check(
+      delta(sweep[occupied], sample(point.clone().setY(occupied * 759), 0.48, 0.65, shadow)) < 1e-5,
+      'shadow matches a filled cell'
+    )
+    check(
+      sweep.some((v) => v[2] > 0),
+      'thin high layer'
+    )
+    // Measured red channel of the pinned Worley texture centres on 0.79.
+    const data = noise.image.data as Uint8Array
+    for (let i = 0; i < data.length; i++) data[i] = 168 + ((i * 79 + Math.floor(i / 9)) % 68)
+    noise.needsUpdate = true
+    const masses = Array.from({ length: 48 }, (_, i) => sample(point.clone().setY(i * 1711), 0.43, 0.57))
+    for (const i of [0, 1, 2])
+      check(masses.some((v) => v[i] < 0.025) && masses.some((v) => v[i] > 0.16), 'broken silhouettes for channel ' + i)
     for (const p of [point, new Vector3(0, 6371000, 0)])
       check(
         delta(sample(p.clone().setZ(-0.02), 0.44), sample(p.clone().setZ(0.02), 0.44)) < 2 / 255,

@@ -148,6 +148,13 @@ if (!args.length)
         requests.some((url) => /^https?:/.test(url) && new URL(url).origin !== new URL(pageUrl).origin)
       )
         throw new Error(`Nonlocal/missing Earth assets ${JSON.stringify(requests)}`)
+      for (const key of ['A', 'B', 'V', 'G', 'clear', 'overcast']) {
+        const pose = await fresh(
+          `const q=document.querySelector('#form-view'); q.value='${key}';q.dispatchEvent(new Event('change'))`
+        )
+        if (pose.volumeState !== 'ready') throw new Error('Missing volume at ' + key)
+        await screenshot('form-' + key)
+      }
       return { views, performance, images, farToggle: true, flyThrough, gpu }
     }
   )

@@ -152,8 +152,11 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
     Storage.url = originalUrl
     const versions = [bitmap.version, bitmap.source.version],
       image = bitmap.image
-    const sync = prepareCloudSource(createEarthCloudProfile(), () => bitmap),
-      async = await prepareCloudSourceAsync(createEarthCloudProfile(), () => bitmap)
+    const single = createEarthCloudProfile()
+    single.layers = single.layers.slice(0, 1)
+    delete single.layers[0].form
+    const sync = prepareCloudSource(single, () => bitmap),
+      async = await prepareCloudSourceAsync(single, () => bitmap)
     const a = sync.textures.weather.image.data as Uint8Array,
       b = async.textures.weather.image.data as Uint8Array
     check(
@@ -339,7 +342,7 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
       )
       const body = registry.entries()[0],
         profile = body.descriptor.volume!,
-        top = profile.layers[0].baseAltitudeMeters + profile.layers[0].thicknessMeters
+        top = Math.max(...profile.layers.map((layer) => layer.baseAltitudeMeters + layer.thicknessMeters))
       const setDistance = (distance: number, x = 0) => {
         camera.position.copy(node.position).add(new Vector3(x, 0, (radius + top + distance) * unit))
         camera.lookAt(node.position)
