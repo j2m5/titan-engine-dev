@@ -70,3 +70,19 @@ it('extinguishes the lit volume overlay before the first fully black frame', () 
     effect.dispose()
   }
 })
+it('enters darkness exactly at the nominal depth in a distant system', () => {
+  const { body } = fixture()
+  body.actorId = 90
+  body.datumRadiusMeters = 25362000
+  // Actual Darkness centre at the paused epoch. One unit in the last
+  // place on the Z axis exceeds three millimetres at this distance.
+  const center = body.object.position.set(21793.75773308047, 288554.16223990923, -10045657.084517485)
+  const camera = new PerspectiveCamera()
+  const atDepth = (km: number) => {
+    camera.position.copy(center).addScaledVector(center.clone().negate().normalize(), (25362 - km) * SpaceScale)
+    return captureGiantView([body], camera)?.black
+  }
+  expect(atDepth(349.999)).toBe(false)
+  expect(atDepth(350)).toBe(true)
+  expect(atDepth(500)).toBe(true)
+})

@@ -17,6 +17,10 @@ export type GiantView = {
 export function captureGiantView(bodies: readonly CloudBodyEntry[], camera: PerspectiveCamera): GiantView | null {
   let result: GiantView | null = null
   const eye = camera.getWorldPosition(new Vector3())
+  // At interplanetary distances the ULP of the absolute camera position
+  // can exceed a millimetre. Account for rounding when placing the camera
+  // and subtracting the centre, without changing its position or velocity.
+  const toleranceKm = Math.max(1e-6, (2 * Number.EPSILON * eye.length()) / SpaceScale)
   for (const body of bodies) {
     const profile = giantDescent(body.actorId)
     if (!profile || !body.object.visible) continue
@@ -29,7 +33,7 @@ export function captureGiantView(bodies: readonly CloudBodyEntry[], camera: Pers
       volume?.lod ?? { fullDistanceMeters: 100000, cutoffDistanceMeters: 1000000 }
     )
     if (nearWeight > 0 && (!result || depthKm > result.depthKm)) {
-      result = { body, centerKm, depthKm, profile, nearWeight, black: depthKm >= profile.darkKm - 1e-6 }
+      result = { body, centerKm, depthKm, profile, nearWeight, black: depthKm >= profile.darkKm - toleranceKm }
     }
   }
   return result
