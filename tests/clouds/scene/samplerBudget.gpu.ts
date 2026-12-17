@@ -15,7 +15,8 @@ import { TerrainMaterial } from '@/core/materials/TerrainMaterial'
 import { resourceStorage } from '@/core/services/ResourceStorage'
 import { heightFieldStorage } from '@/core/services/HeightFieldStorage'
 import { heightPathOf } from '@/core/terrain/heightPath'
-import { STEEP_DETAIL_PATHS } from '@/core/terrain/steepDetailPaths'
+import { steepDetailPathsFor } from '@/core/terrain/steepDetailPaths'
+import { terrainDataOf } from '@/core/terrain/terrainClassPresets'
 import type { SurfaceCloudMap } from '@/core/clouds/SceneCloudConfig'
 import {
   sceneCloudProgramSignature,
@@ -79,7 +80,7 @@ function checkLiveUniforms(renderer: WebGLRenderer): number[] {
 /** Program linking fixture: authored resource presence, tiny bytes, no appearance claim. */
 export function checkSamplerBudget(renderer: WebGLRenderer): unknown {
   const actor = Actor.find(7)!
-  const paths = new Set(['', 'default.png', 'night.jpg', ...Object.values(STEEP_DETAIL_PATHS)])
+  const paths = new Set(['', 'default.png', 'night.jpg', ...Object.values(steepDetailPathsFor(terrainDataOf(actor).cliffMaterial))])
   for (const resource of actor.resources) {
     const path = resource.getAttribute('path')
     if (path) paths.add(path)

@@ -62,10 +62,9 @@ export const MAP_TYPE_RANK: Readonly<Record<string, number>> = {
 }
 
 /**
- * Ранги steep-набора зон материала (задача 4 «Material Zones»): rocky_trail
- * на крутых склонах ЛЮБОГО терраформного тела (см. `STEEP_DETAIL_PATHS`).
+ * Ранги карт скального материала на крутых склонах (см. `steepDetailPathsFor`).
  * Суб-ранги после родного detail-набора (2.0–2.3) и до `cloud` (3) —
- * steep-набор шарится всей базой; провал загрузки — второстепенная карта:
+ * пути дедуплицируются между телами; провал загрузки — второстепенная карта:
  * тело живёт одной зоной, гейт материала остаётся 0.
  */
 export const STEEP_TYPE_RANKS: Readonly<Record<string, number>> = {

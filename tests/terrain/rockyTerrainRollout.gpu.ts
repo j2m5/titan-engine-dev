@@ -22,7 +22,7 @@ import { heightPathOf } from '@/core/terrain/heightPath'
 import { heightFieldStorage } from '@/core/services/HeightFieldStorage'
 import { resourceStorage } from '@/core/services/ResourceStorage'
 import { proceduralDiffuseKey } from '@/core/services/ProceduralSurfaceGenerator'
-import { STEEP_DETAIL_PATHS, TALUS_DETAIL_PATHS } from '@/core/terrain/steepDetailPaths'
+import { steepDetailPathsFor, TALUS_DETAIL_PATHS } from '@/core/terrain/steepDetailPaths'
 import type { HeightMapData } from '@/core/terrain/heightMapFormat'
 import { AtmosphereRegistry } from '@/core/services/AtmosphereRegistry'
 import type { AtmosphereConfig } from '@/core/renderables/Atmosphere/AtmosphereConfig'
@@ -47,14 +47,14 @@ function checkTerrainRollout(ice: boolean) {
     .all()
   const expected = ice ? 31 : 36
   if (bodies.length !== expected) throw new Error(`Expected ${expected} terrain bodies, got ${bodies.length}`)
-  const paths = new Set([
+  const paths = new Set<string>([
     'default.png',
     'night.jpg',
-    ...Object.values(STEEP_DETAIL_PATHS),
     ...Object.values(TALUS_DETAIL_PATHS)
   ])
   const maps = (heightFieldStorage as unknown as { maps: Map<string, HeightMapData> }).maps
   for (const body of bodies) {
+    for (const path of Object.values(steepDetailPathsFor(terrainDataOf(body).cliffMaterial))) paths.add(path)
     paths.add(proceduralDiffuseKey(body.getAttribute('id')!))
     for (const resource of body.resources.all()) {
       const type = resource.getAttribute('resourceType'),
@@ -134,7 +134,8 @@ function checkTerrainRollout(ice: boolean) {
               boulder.uniforms.uLandformAxis !== material.uniforms.uLandformAxis ||
               !material.defines.USE_BOULDER_SHADOW ||
               !boulder.defines.USE_BOULDER_SHADOW ||
-              material.uniforms.uTalusGate.value !== (ice ? 0 : 1)
+              material.uniforms.uTalusGate.value !== (ice ? 0 : 1) ||
+              material.uniforms.uSteepGate.value !== 1
             )
               throw new Error(`Incomplete material rollout: ${body.getAttribute('name')}`)
             const terrain = new Mesh<PlaneGeometry, ShaderMaterial>(ground, material),

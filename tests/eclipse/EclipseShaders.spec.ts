@@ -87,14 +87,16 @@ describe('WaterShaderTemplate: затмение', () => {
     expect(wmain).not.toContain('cloudShadow * eclipse + waveScatter')
     expect(wmain).toContain('wavesColor *= mix(vec3(uWaterNightFloor), sunTintFactor * eclipse, waveDayFactor);')
     expect(wmain).toContain('wavesColor *= mix(vec3(uWaterNightFloor), eclipse, waveDayFactor);')
-    expect(wmain).toContain('uFoamColor * mix(vec3(uWaterNightFloor), sunTintFactor * eclipse, waveDayFactor);')
-    expect(wmain).toContain('uFoamColor * mix(vec3(uWaterNightFloor), eclipse, waveDayFactor);')
+    expect(wmain).toContain('waterFoamLight(NdotL, foamSunTint, eclipse, cloudShadow)')
+    expect(wmain).toContain('waterFoamLight(oceanSunHeight, oceanSunTint, eclipse, cloudShadow)')
+    expect(wf).toContain('waterSunColor * sunTint * cloudShadow * eclipse')
+    expect(wf).toContain('vec3(uWaterNightFloor) + 0.12 * skyAmbientTint(sunHeight) * eclipse')
     expect(wmain).toContain('glint *= cloudShadow * eclipse;')
     expect(wmain).toContain(
       'cloudShadow *= sceneCloudSampleSunTransmittanceMeters(sceneCloudPositionMeters(-vViewPosition));'
     )
     expect(wmain).toContain('color = sceneCloudFarComposite(color, -vViewPosition, vLocalDir, -vLocalLightDirection);')
-    expect(wmain).not.toMatch(/uWaterNightFloor\s*\*\s*(?:eclipse|cloudShadow)/)
+    expect(wf).not.toMatch(/uWaterNightFloor\s*\*\s*(?:eclipse|cloudShadow)/)
   })
 })
 

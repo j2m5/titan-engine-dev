@@ -37,6 +37,10 @@ export type CloudConfig =
   | {
       enabled: true
       farAppearance: 'base-texture' | 'surface-map'
+      /** Stretch the primary march step on long sightlines through this shell. */
+      adaptiveRayStep?: boolean
+      /** Strength of the cloud powder lighting term in [0, 1]. */
+      powderScale?: number
       mapping: { frame: 'planet-fixed'; projection: 'equirectangular'; longitudeOffsetRadians: number }
       lod: { fullDistanceMeters: number; cutoffDistanceMeters: number }
       layers: CloudLayerConfig[]

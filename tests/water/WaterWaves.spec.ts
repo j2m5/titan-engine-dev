@@ -728,19 +728,11 @@ function stripGuardedBlock(source: string, guard: string): string {
   return result.join('\n')
 }
 
-function normalizeBlankLines(source: string): string {
-  return source.replace(/\n[ \t]*\n(?:[ \t]*\n)*/g, '\n\n').trim()
-}
-
-/**
- * Отступ: ветка `#else` лежит на уровень глубже снятой директивы — снимок
- * сверяется с точностью до отступа. Любая правка кода или комментария
- * (символ, слово, строка) всё равно даёт RED — теряется только выравнивание.
- */
-function normalizeIndent(source: string): string {
-  return source
-    .split('\n')
-    .map((line: string) => line.trim())
+/** Паритет исполняемого GLSL после снятия опциональных гейтов. Комментарии и отступы на программу не влияют. */
+function compiledSource(source: string): string {
+  return source.split('\n')
+    .map(line => line.split('//')[0].trim())
+    .filter(Boolean)
     .join('\n')
 }
 
@@ -886,15 +878,14 @@ describe('Паритет: без USE_WATER_WAVES компилируемый фр
   // во фрагментник живёт под своим гейтом, вне гейта прибавилось только
   // объявление варьинга vLocalLightDirection — оно в снимке выше.
   it('вырезав все блоки #ifdef USE_WATER_WAVES...#endif, получаем ровно снимок ДО Task 1', () => {
-    const colorFrag = stripGuardedBlock(stripGuardedBlock(frag, 'SCENE_CLOUD_WATER_DEPTH'), 'SCENE_CLOUD_RECEIVER')
+    const legacy = stripGuardedBlock(frag, 'USE_WATER_HEIGHT')
+    const colorFrag = stripGuardedBlock(stripGuardedBlock(legacy, 'SCENE_CLOUD_WATER_DEPTH'), 'SCENE_CLOUD_RECEIVER')
     const stripped = stripGuardedBlock(
       stripGuardedBlock(stripGuardedBlock(colorFrag, 'USE_WATER_WAVES'), 'USE_WATER_CLOUD'),
       'USE_SUN_TINT'
     )
 
-    expect(normalizeIndent(normalizeBlankLines(stripped))).toBe(
-      normalizeIndent(normalizeBlankLines(BASELINE_FRAGMENT_SHADER))
-    )
+    expect(compiledSource(stripped)).toBe(compiledSource(BASELINE_FRAGMENT_SHADER))
   })
 })
 

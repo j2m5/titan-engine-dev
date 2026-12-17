@@ -1,7 +1,12 @@
 import type { CloudsEffect } from '@takram/three-clouds'
 import type { CloudQualityProfile, CloudQuality } from '@/core/clouds/SceneCloudConfig'
 
-export function setCloudQuality(clouds: CloudsEffect, profile: CloudQualityProfile, quality: CloudQuality): void {
+export function setCloudQuality(
+  clouds: CloudsEffect,
+  profile: CloudQualityProfile,
+  quality: CloudQuality,
+  powderScale?: number
+): void {
   if (profile === 'terrestrial') {
     clouds.qualityPreset = quality
     // Scale the cloud buffers while retaining the march's density and lighting.
@@ -27,12 +32,13 @@ export function setCloudQuality(clouds: CloudsEffect, profile: CloudQualityProfi
     clouds.haze = false
     clouds.turbulence = false
     // The inherited powder exponent is not calibrated for Earth's per-metre extinction.
-    clouds.powderScale = 0
+    clouds.powderScale = powderScale ?? 0
     clouds.shadow.maxFar = 200000
   } else {
     clouds.qualityPreset = quality
     // The terrestrial defaults cap the march at 100–200 km. Orbit is much farther away.
     clouds.clouds.maxRayDistance = 5e8
+    if (powderScale !== undefined) clouds.powderScale = powderScale
     clouds.clouds.maxIterationCount = quality === 'low' ? 128 : quality === 'medium' ? 256 : 384
     clouds.clouds.minStepSize = quality === 'low' ? 800 : quality === 'medium' ? 400 : 200
     clouds.resolutionScale = quality === 'low' ? 0.65 : quality === 'medium' ? 0.8 : 1

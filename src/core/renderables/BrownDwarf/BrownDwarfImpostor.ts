@@ -11,22 +11,16 @@ import {
   type WebGLRenderer
 } from 'three'
 import { AbstractShader } from '@/core/materials/shaders/AbstractShader'
-import { BROWN_DWARF_IMPOSTOR_PIXELS, frameHeightAt } from '@/core/helpers/apparentSize'
-import { UpdateContext } from '@/core/UpdateContext'
+import { BROWN_DWARF_IMPOSTOR_PIXELS, worldSizeForPixels } from '@/core/helpers/apparentSize'
+import { surfaceUniforms } from './BrownDwarfSurfaceUniforms'
 import { BrownDwarf } from '@/core/renderables/BrownDwarf/BrownDwarf'
 import { BrownDwarfImpostorShaderTemplate } from '@/core/renderables/BrownDwarf/BrownDwarfImpostorShaderTemplate'
 
 /**
  * Билборд-импостор карлика: дальний уровень LOD.
  *
- * Поверхность считается теми же функциями чанка brownDwarfSurface с ТЕМИ ЖЕ
- * параметрами поля (seed, bandCount, turbulence, gapThreshold, deckSoftness,
- * bandWarp, zonalShear, fineDetail, polarChaos, vortexStrength, stormDepth),
- * что и диск, а палитра и ручки копируются из материала тела — на дистанции
- * переключения уровни совпадают по построению, ручек подстройки нет
- * намеренно (тот же контракт, что у FakeStar).
- *
- * Размер меряется под BROWN_DWARF_IMPOSTOR_PIXELS.
+ * Общие Uniform связывают палитру, облака и время с материалом сферы.
+ * SceneManager обновляет тело и на скрытом уровне LOD.
  */
 class BrownDwarfImpostor extends Mesh {
   declare public geometry: BufferGeometry
@@ -60,29 +54,8 @@ class BrownDwarfImpostor extends Mesh {
       blending: NormalBlending
     })
 
-    // Юниформы копируются из тела: единый источник палитры, параметров поля и ручек
-    for (const key of [
-      'uSeed',
-      'uBandCount',
-      'uTurbulence',
-      'uGapThreshold',
-      'uDeckSoftness',
-      'uColorCloud',
-      'uColorCloudHigh',
-      'uColorHot',
-      'uColorHotDeep',
-      'uOpticalDepth',
-      'uGapGlow',
-      'uLimbDarkening',
-      'uBreathAmplitude',
-      'uBandWarp',
-      'uZonalShear',
-      'uFineDetail',
-      'uPolarChaos',
-      'uVortexStrength',
-      'uStormDepth'
-    ]) {
-      this.material.uniforms[key].value = this.body.material.uniforms[key].value
+    for (const key of Object.keys(surfaceUniforms)) {
+      this.material.uniforms[key] = body.material.uniforms[key]
     }
 
     // Поворот считается в onBeforeRender по той же причине, что у диска:
@@ -97,14 +70,11 @@ class BrownDwarfImpostor extends Mesh {
     // и на переключении LOD это был бы видимый скачок.
     this.onBeforeRender = (): void => {
       this.bodyRotation.extractRotation(this.body.matrixWorld).invert()
+      this.body.updateLightDirection(this.bodyRotation)
       this.billboardRotation.extractRotation(this.matrixWorld)
 
       this.material.uniforms.uBodyRotation.value.setFromMatrix4(this.bodyRotation.multiply(this.billboardRotation))
     }
-  }
-
-  public updateObject(ctx: UpdateContext): void {
-    this.material.uniforms.time.value = ctx.elapsed
   }
 
   public updateView(camera: PerspectiveCamera): void {
@@ -117,7 +87,7 @@ class BrownDwarfImpostor extends Mesh {
     // Ту же величину меряет LOD.update, выбирая между диском и билбордом
     const distance: number = this.getWorldPosition(this.worldPosition).distanceTo(cameraPosition)
     const viewportHeight: number = this.renderer.domElement.height
-    const worldSize: number = (BROWN_DWARF_IMPOSTOR_PIXELS / viewportHeight) * frameHeightAt(distance, camera.fov)
+    const worldSize: number = worldSizeForPixels(BROWN_DWARF_IMPOSTOR_PIXELS, distance, camera.fov, viewportHeight)
 
     this.scale.setScalar(worldSize)
   }

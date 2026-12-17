@@ -3,6 +3,7 @@ import type { EnabledCloudConfig } from '@/core/clouds/CloudConfig'
 export function createEarthCloudProfile(): EnabledCloudConfig {
   return {
     enabled: true,
+    adaptiveRayStep: true,
     farAppearance: 'surface-map',
     mapping: { frame: 'planet-fixed', projection: 'equirectangular', longitudeOffsetRadians: 0 },
     lod: { fullDistanceMeters: 62000, cutoffDistanceMeters: 142000 },

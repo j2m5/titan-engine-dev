@@ -61,6 +61,6 @@ describe('cloud area reduction', () => {
     while (!job.step(5)) {
       /* finish bounded work */
     }
-    expect(Array.from(job.output).filter((_, i) => i % 4 === 0)).toEqual([0, 182, 255, 0, 182, 255])
+    expect(Array.from(job.output)).toEqual([0, 182, 255, 0, 182, 255])
   })
 })

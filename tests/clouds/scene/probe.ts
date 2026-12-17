@@ -32,6 +32,7 @@ export const sceneCloudProbeRegistry: Partial<
     requiredCases: [
       'production-solar-boot',
       'earth-altitude-path',
+      'brief-visibility-return',
       'jupiter-altitude-path',
       'planet-profile-6',
       'planet-profile-11',
@@ -122,6 +123,7 @@ export const sceneCloudProbeRegistry: Partial<
   receivers: {
     load: () => import('./receivers.gpu'),
     requiredCases: [
+      'far-map-seam-mips',
       'surface-map-13-37-jpeg',
       'surface-map-29-248-png',
       'surface-map-88-113-png',
@@ -172,6 +174,7 @@ export const sceneCloudProbeRegistry: Partial<
       'reset-depth-range',
       'neutral-empty-shadow-rays',
       'current-ray-intervals',
+      'earth-adaptive-primary-step',
       'linear-density-profile',
       'stationary-weather-evolution',
       'empty-density-detail-sampling',
@@ -221,6 +224,8 @@ export const sceneCloudProbeRegistry: Partial<
     load: () => import('./depth.gpu'),
     requiredCases: [
       'above-inside-below-layer',
+      'single-channel-depth-copies',
+      'dry-to-wet-depth',
       'low-medium-jitter',
       'visible-water',
       'seabed-below-datum',
@@ -262,6 +267,7 @@ export function getSceneCloudFlightScope(start?: string): { start: 'full' | 'pea
   const requiredCases = sceneCloudProbeRegistry.flight!.requiredCases
   const completedEarthCases = new Set([
     'earth-altitude-path',
+    'brief-visibility-return',
     'frame-budget',
     'control-flight',
     'capture-no-simulation',

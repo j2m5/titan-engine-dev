@@ -188,13 +188,13 @@ if any asset fails. Its returned `dispose` is idempotent and deduplicates textur
 once, decodes coverage as `sqrt(mean(linearRGB))`, and computes linear albedo as
 `min(linearRGB / max(coverage, 1e-4), 1)`. It averages decoded fields using area
 overlap before quantizing to bytes. The default maximum width is 2048, so the
-8192 × 4096 cloud source produces a 2048 × 1024 weather map. It never
+8192 × 4096 cloud source produces a 2048 × 1024 R8 weather map (2 MiB at the base level). It never
 upscales. Earth's resolved profile selects constant white scattering, converted
 from sRGB once; preparation owns only weather and returns no color texture.
 Omitting the color option retains derived map preparation. Explicit map color
 uses the supplied source RGB and its declared strength; explicit color overrides
 the legacy colorStrength option. Map mode owns both derived textures.
-Weather R is coverage and its other channels are zero. Derived color RGB is
+Each weather texel stores one byte of coverage. Derived color RGB is
 linear albedo and alpha is 255. Derived maps have NoColorSpace,
 flipY=false, repeated longitude, clamped latitude, mipmaps and linear filtering.
 

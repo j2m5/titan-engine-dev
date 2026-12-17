@@ -1,3 +1,5 @@
+import { brownDwarfWeather } from './BrownDwarfWeather'
+
 /**
  * Формулы поверхности коричневого карлика, общие для диска
  * (BrownDwarfShaderTemplate, через #include <brownDwarfSurface>) и
@@ -9,11 +11,12 @@
  * строго синхронно.
  */
 export const brownDwarfSurface = `
+  ${brownDwarfWeather}
   #define BD_BAND_NOISE_MIX 0.35
   #define BD_GAP_MIN_WIDTH 0.004
 
   /** Растяжка высоты: сырой fbm держится в ±0.4, и палуба не доходила до краёв */
-  #define BD_HEIGHT_CONTRAST 1.25
+  #define BD_HEIGHT_CONTRAST 1.65
 
   /**
    * Разброс толщи палубы ВЫШЕ порога. Порог обрезает всё плотнее себя в
@@ -26,7 +29,7 @@ export const brownDwarfSurface = `
   #define BD_DECK_RELIEF_HIGH 1.25
 
   #define BD_FINE_SCALE 4.0
-  #define BD_FINE_OCTAVES 4
+  #define BD_FINE_OCTAVES 6
 
   /**
    * Порог Найквиста для октавы и точка полного гашения. Октава несёт
@@ -52,15 +55,13 @@ export const brownDwarfSurface = `
    * fbm с ограничением полосы по экрану. Своя, а не общая из чанка звезды:
    * ту делят starGranulationT и генератор текстуры чёрной дыры.
    *
-   * Делится на сумму ВЫЖИВШИХ амплитуд — размах держится, и на дистанции
-   * пояса гнутся так же сильно, просто плавнее. Деление на полную сумму
-   * уплощало бы поле. Отсечка знаменателя срабатывает только когда погашены
-   * все октавы разом: тогда и числитель ноль, и поле вырождается в среднее.
+   * Минимальная сумма весов соответствует примерно двум октавам. Иначе
+   * при отдалении последняя октава усиливается и резко обрывается на отсечке.
    *
    * Ловушка: footprint обязан быть в единицах домена ВЫЗОВА. Кто сэмплит
    * pos * k, тот передаёт footprint * k, иначе полоса сядет мимо частоты.
    */
-  float bdFbm(vec4 pos, int octaves, float persistence, float footprint) {
+  float bdFbm(vec3 pos, int octaves, float persistence, float footprint) {
     float total = 0.0;
     float frequency = 1.0;
     float amplitude = 1.0;
@@ -69,6 +70,7 @@ export const brownDwarfSurface = `
     for (int i = 0; i < octaves; i++) {
       float w = bdOctaveWeight(footprint, frequency);
 
+      if (w <= 0.0) break;
       total += snoise(pos * frequency) * amplitude * w;
       maxValue += amplitude * w;
 
@@ -76,127 +78,61 @@ export const brownDwarfSurface = `
       frequency *= 2.0;
     }
 
-    return total / max(maxValue, 1e-4);
+    return total / max(maxValue, 1.75);
   }
 
-  // Высота верхушки для параллакса, отдельно и дёшево.
-  // Домен НЕ коробленный: это не приближение высоты из bdField, а второе
-  // независимое поле. Для художественного сдвига на пару текселей годится
-  // любая, а полный bdField ради одного канала стоил бы восемнадцати октав.
-  float bdHeight(vec3 dir, float seed) {
-    return 0.5 + 0.5 * fbm(vec4(dir * 2.76, seed + 11.0), 4, 0.7);
+  // Отдельное поле высоты для сдвига облачных слоёв вдоль луча.
+  float bdHeight(vec3 dir) {
+    vec3 p = bdAir(dir) * 2.76 + bdOffset() + 11.0;
+    return 0.5 + 0.3 * snoise(p) + 0.15 * snoise(p * 2.0);
   }
 
-  #define BD_VORTEX_COUNT 5
+  // Угол вихря закручивает одновременно границу пояса и волокна облаков.
+  // В маске x описывает просвет в рукавах, y — плотный глаз.
+  vec2 bdVortices(vec3 air, float pixel, out vec2 cyclone) {
+    float lon = atan(air.z, air.x + 1e-9);
+    vec2 shift = vec2(0.0);
+    float polar = 1.0 - smoothstep(0.94, 1.0, abs(air.y));
+    cyclone = vec2(0.0);
 
-  /** Полуось главного шторма по широте, в единицах длины дуги */
-  #define BD_STORM_MAIN_RADIUS 0.07
-  /** Полуось мелких штормов; разброс даёт хеш */
-  #define BD_STORM_SMALL_RADIUS 0.035
-  /** Вытянутость вдоль пояса: у Большого Красного Пятна примерно столько же */
-  #define BD_STORM_ELONGATION 2.2
-  /** Доля полуоси, на которой ядро ещё плоское: у шторма есть тело, а не только спад */
-  #define BD_STORM_CORE 0.55
-  /** Полярнее этой широты пояса распадаются сами — штормам там делать нечего */
-  #define BD_STORM_BELT_LIMIT 0.85
+    for (int i = 0; i < uStormCount; i++) {
+      vec4 c = uStorms[i];
+      float dLon = mod(lon - c.y + PI, PI2) - PI;
+      vec2 axes = vec2(abs(c.w), c.z);
+      vec2 e = vec2(dLon, air.y - c.x) * axes;
+      float r2 = dot(e, e);
+      if (r2 >= 4.0) continue;
 
-  /**
-   * Центр i-го шторма: x — широта в КОРОБЛЕНЫХ координатах, y — долгота.
-   *
-   * Широта садится в середину ТЁМНОГО пояса — там sin(lat·PI·bandCount) равен
-   * единице, то есть lat = (0.5 + 2k)/bandCount. Светлому овалу нужна тёмная
-   * подложка, поэтому не на границе.
-   *
-   * Диапазон k подбирается под bandCount, чтобы центр не уехал в полярную
-   * шапку. max(..., 1.0) — защита от bandCount ниже примерно 0.59, при
-   * котором допустимых k не остаётся; там центр зажимается краем пояса.
-   */
-  vec2 bdStormCentre(float i, float seed, float bandCount) {
-    float h1 = fract(sin(i * 12.9898 + seed) * 43758.5453);
-    float h2 = fract(sin(i * 78.2330 + seed * 1.7) * 43758.5453);
+      float r = sqrt(r2);
+      float visible = (1.0 - smoothstep(0.12, 0.55, pixel * c.z)) * polar;
+      float spin = sign(c.w);
+      float roll = (1.0 - smoothstep(0.0, 2.0, r)) * spin * uVortexStrength;
+      float angle = 8.5 * roll;
+      vec2 bent = e * cos(angle) + vec2(-e.y, e.x) * sin(angle);
 
-    float kMax = floor((BD_STORM_BELT_LIMIT * bandCount - 0.5) * 0.5);
-    float kMin = ceil((-BD_STORM_BELT_LIMIT * bandCount - 0.5) * 0.5);
-    float k = kMin + floor(h1 * max(kMax - kMin + 1.0, 1.0));
+      // Пара меньших вихрей подхватывает поток на концах главного.
+      if (i == 0) {
+        vec2 satellite = vec2(1.28, 0.42) * (e.x < 0.0 ? -1.0 : 1.0);
+        vec2 local = e - satellite;
+        float turn = spin * uVortexStrength * 8.0 * (1.0 - smoothstep(0.0, 0.48, length(local)));
+        bent += local * (cos(turn) - 1.0) - vec2(-local.y, local.x) * sin(turn);
+      }
+      // Сдвиг входит в домен экранных производных ниже. Вес по pixel
+      // применяем только к видимости рукавов и глаза.
+      shift += (bent - e) * polar / axes;
 
-    float lat = clamp((0.5 + 2.0 * k) / bandCount, -BD_STORM_BELT_LIMIT, BD_STORM_BELT_LIMIT);
-
-    return vec2(lat, h2 * 6.2831853);
-  }
-
-  /**
-   * Эллиптическая маска шторма, 0..1.
-   *
-   * Обе полуоси приведены к длине дуги одним множителем cos(широты центра):
-   * широтная делится на него, долготная умножается. Без этого овал раздувало
-   * бы по долготе тем сильнее, чем ближе к полюсу.
-   */
-  float bdStormMask(float i, float lat, float lon, float seed, float bandCount) {
-    vec2 c = bdStormCentre(i, seed, bandCount);
-    float h3 = fract(sin(i * 39.4250 + seed * 2.3) * 43758.5453);
-
-    float rLat = i < 0.5 ? BD_STORM_MAIN_RADIUS : BD_STORM_SMALL_RADIUS * (0.6 + 0.8 * h3);
-    float cosC = sqrt(max(1.0 - c.x * c.x, 1e-4));
-
-    float raw = lon - c.y;
-    float dLon = raw - 6.2831853 * floor(raw / 6.2831853 + 0.5);
-
-    vec2 e = vec2((lat - c.x) / (rLat * cosC), (dLon * cosC) / (rLat * BD_STORM_ELONGATION));
-
-    return 1.0 - smoothstep(BD_STORM_CORE, 1.0, length(e));
-  }
-
-  /**
-   * Насколько шторма прорежают палубу. max, а не сумма: наложение двух
-   * штормов не должно углублять дыру вдвое — дыра есть дыра.
-   */
-  float bdStormDensity(float lat, float lon, float seed, float bandCount, float depth) {
-    float m = 0.0;
-
-    for (int i = 0; i < BD_VORTEX_COUNT; i++) {
-      m = max(m, bdStormMask(float(i), lat, lon, seed, bandCount));
+      // Два рукава. Вычисляем cos(2 * угол) по направлению, без разрыва
+      // вдоль меридиана и без atan(0,0) в центре.
+      float phase = spin * (2.0 * uWeatherPhase + r * 2.3);
+      float x = dot(bent, vec2(cos(phase), sin(phase)));
+      float spiral = clamp(x * x / max(r2, 1e-5), 0.0, 1.0);
+      float eye = 1.0 - smoothstep(0.05, 0.3, r);
+      float arms = (1.0 - eye) * (1.0 - smoothstep(0.36, 1.6, r));
+      arms *= 0.58 + 0.39 * spiral + 0.13 * x;
+      cyclone = max(cyclone, visible * vec2(arms, eye));
     }
 
-    return m * depth;
-  }
-
-  /**
-   * Завих вокруг штормов: домен проворачивается вокруг оси через центр, угол
-   * гаснет по ТОЙ ЖЕ маске, что у овала, — значит текстура обтекает пятно
-   * ровно там, где оно есть. Коробится домен, поэтому размытия нет и времени
-   * тоже нет.
-   *
-   * Сам по себе поворот домена овала не создаёт: он переставляет значения уже
-   * существующего поля. Замкнутое пятно делает bdStormDensity, а это его
-   * поддержка.
-   *
-   * Ловушка: ось строится из широты центра как из dir.y напрямую. Коробление
-   * широты в замкнутом виде не обращается, а обратная итерация стоила бы трёх
-   * октав шума на шторм. Поэтому глаз завиха может быть смещён относительно
-   * центра овала до bandWarp.
-   */
-  vec3 bdVortices(vec3 dir, float lat, float lon, float seed, float bandCount, float strength) {
-    vec3 warped = dir;
-
-    for (int i = 0; i < BD_VORTEX_COUNT; i++) {
-      float fi = float(i);
-      vec2 c = bdStormCentre(fi, seed, bandCount);
-      // Свой хеш на знак: общий с размером давал бы всем крупным штормам одно
-      // направление вращения, а всем мелким — противоположное
-      float h4 = fract(sin(fi * 21.7351 + seed * 3.1) * 43758.5453);
-
-      float cr = sqrt(max(1.0 - c.x * c.x, 0.0));
-      vec3 centre = vec3(cr * cos(c.y), c.x, cr * sin(c.y));
-
-      float mask = bdStormMask(fi, lat, lon, seed, bandCount);
-      float angle = mask * mask * strength * (h4 > 0.5 ? 1.0 : -1.0);
-
-      float ca = cos(angle);
-      float sa = sin(angle);
-      warped = warped * ca + cross(centre, warped) * sa + centre * dot(centre, warped) * (1.0 - ca);
-    }
-
-    return normalize(warped);
+    return shift;
   }
 
   /**
@@ -205,91 +141,89 @@ export const brownDwarfSurface = `
    * двоичное, и градиента в нём уже нет.
    */
   float bdDepth(float density, float threshold) {
-    return 1.0 - smoothstep(0.0, threshold, density);
+    // Нижняя восьмая часть диапазона плотности соответствует открытому ядру.
+    // При нулевом пороге границы smoothstep совпали бы.
+    float openFraction = threshold > 0.0 ? 1.0 - smoothstep(0.125 * threshold, threshold, density) : 0.0;
+    return openFraction * mix(openFraction, 1.0, 0.5);
   }
 
-  // Полосы прибиты к широте, шум гнёт их и рвёт.
-  //
-  // Домен анизотропный: вдоль широты частота выше, поэтому шум меняется
-  // поперёк поясов и тянется вдоль них. Четвёртая координата — СИД, а не
-  // время: анимация срезом сквозь 4D-шум и была механизмом дефекта,
-  // из-за которого первую версию объекта удалили.
-  //
-  // Порог возвращает провалы и гребни, которых не давало запекание, а его
-  // полуширина растёт с экранным футпринтом: фиксированная ширина под
-  // HDR-контрастом усиливает субпиксельный шум. Дальнее усреднение — забота
-  // ограничения полосы у bdFbm: на импосторе оно гасит верхние октавы,
-  // density становится глаже, и fwidth(density) от этого МЕНЬШЕ, а не
-  // больше — порог на той же дистанции острее, а не мягче.
-  vec3 bdField(vec3 dir, float seed, float bandCount, float turbulence,
-               float gapThreshold, float deckSoftness, float bandWarp, float zonalShear, float fineDetail,
-               float polarChaos, float vortexStrength, float stormDepth) {
-    // Коробление широты: строго периодический синус давал пояса-линейку
-    float warpNoise = fbm(vec4(0.0, dir.y * 2.0, 0.0, seed + 37.0), 3, 0.6);
-    float lat = dir.y + warpNoise * bandWarp;
-
-    // Долгота от ТЕЛА, а не от сдвинутого домена: шторм прибит к карлику.
-    // +1e-9: atan(dir.z, dir.x) не определён строго на полюсе (оба нулевые)
-    float lon = atan(dir.z, dir.x + 1e-9);
-
-    // Зональный сдвиг: домен проворачивается вокруг оси тем сильнее, чем ближе
-    // к струе, и знак чередуется с поясами. Отсюда сметённые вдоль пояса
-    // складки — подпись газового гиганта. Коробится ДОМЕН, поэтому, в отличие
-    // от адвекции запекания, ничего не размывается
-    float shear = sin(lat * PI * bandCount) * zonalShear;
-    float ca = cos(shear);
-    float sa = sin(shear);
-    vec3 swept = vec3(dir.x * ca - dir.z * sa, dir.y, dir.x * sa + dir.z * ca);
-
-    vec3 swirled = bdVortices(swept, lat, lon, seed, bandCount, vortexStrength);
-    vec4 p = vec4(swirled.x * 1.2, swirled.y * 4.5, swirled.z * 1.2, seed);
-
-    // Экранный след домена, один на все вызовы. Берётся от p, а не от
-    // плотности: производная гладкой функции гладкая, тогда как
-    // fwidth(density) сам высокочастотен — он скачет вместе с шумом,
-    // который призван измерять
-    float footprint = length(fwidth(p.xyz));
-
-    // Два масштаба: крупный рвёт пояса, мелкий даёт структуру на кромках.
-    // След у каждого свой: домен fine умножен на BD_FINE_SCALE, значит и
-    // след умножен на него же
-    float coarse = bdFbm(p, 6, 0.85, footprint);
-    float fine = bdFbm(p * BD_FINE_SCALE + 23.0, BD_FINE_OCTAVES, 0.7, footprint * BD_FINE_SCALE);
-    float noise = coarse + fine * fineDetail;
-
-    // Сила турбулентности своя у каждого пояса: одни спокойные, другие бурлят
-    float chaos = 0.4 + 0.6 * (0.5 + 0.5 * fbm(vec4(0.0, lat * 3.0, 0.0, seed + 71.0), 2, 0.5));
-
-    float bands = 0.5 + 0.5 * sin(lat * PI * bandCount + noise * turbulence * chaos);
-    float banded = mix(bands, 0.5 + 0.5 * noise, BD_BAND_NOISE_MIX);
-
-    // К полюсам полосы распадаются в изотропную турбулентность — см. bdPolarWeight
-    float polar = 1.0 - smoothstep(0.75, 0.95, abs(lat)) * polarChaos;
-    float density = mix(0.5 + 0.5 * noise, banded, polar);
-
-    // Светлая прореха: овал вычитается ДО порога, поэтому мягкую кромку он
-    // получает от deckSoftness, а горячее ядро — от bdDepth, без своего кода.
-    // Кламп при нулевой глубине тождествен, а при ненулевой не даёт relief
-    // экстраполировать ниже BD_DECK_RELIEF_LOW
-    density = clamp(density - bdStormDensity(lat, lon, seed, bandCount, stormDepth), 0.0, 1.0);
-
-    // Полуширина порога из двух слагаемых с разными ролями: fwidth — это
-    // сглаживание и обязано быть в пару пикселей, deckSoftness — мягкость
-    // кромки в единицах ПЛОТНОСТИ, поэтому она раскрывается при приближении.
-    // Слагаемое, а не max: оно только расширяет, то есть алиасинг усилить
-    // не может.
-    float w = max(fwidth(density) * 1.5, BD_GAP_MIN_WIDTH) + deckSoftness;
+  vec3 bdCloudLayer(float density, float height, float gapThreshold, float w) {
     float relief = mix(BD_DECK_RELIEF_LOW, BD_DECK_RELIEF_HIGH, density);
     float tau = smoothstep(gapThreshold - w, gapThreshold + w, density) * relief;
-
-    // От той же плотности, что и tau, но ДО порога — иначе градиента бы не было
+    // Остаточная дымка смягчает просветы при взгляде по касательной.
+    // При нулевой плотности сохраняется полностью прозрачное окно.
+    tau += 0.28 * density * max(1.0 - tau, 0.0);
     float depth = bdDepth(density, gapThreshold);
 
-    // Высота несёт мелкую деталь и растянута на весь диапазон: по ней
-    // bdShade выбирает цвет палубы, и без растяжки тёмные пояса плоские
-    float height = clamp(0.5 + BD_HEIGHT_CONTRAST * (bdFbm(p * 2.3 + 11.0, 4, 0.7, footprint * 2.3) * 0.6 + fine * 0.4), 0.0, 1.0);
-
     return vec3(tau, height, depth);
+  }
+
+  float bdPolarWeight(float y) {
+    return 1.0 - smoothstep(0.75, 0.95, abs(y)) * uPolarChaos;
+  }
+
+  // Один проход даёт плотность, высоту, ширину края и покрытие верхнего слоя.
+  vec4 bdField(vec3 dir, vec3 upperDir, out float meanShift) {
+    vec3 air = bdAir(dir);
+    float pixel = starDomainPerPixel(dir);
+    vec2 cyclone;
+    vec2 shift = bdVortices(air, pixel, cyclone);
+    vec3 flow = bdRotate(air, shift.x);
+    flow.y += shift.y;
+    vec3 offset = bdOffset();
+
+    // Независимые области восходящего и нисходящего потока меняют толщину
+    // облаков на всей ширине пояса. Соседние струи огибают плотные острова.
+    float region = snoise(flow * vec3(1.55, 1.75, 1.55) + offset + 13.0);
+    float warp = snoise(flow * vec3(2.15, 3.1, 2.15) + offset + 37.0);
+    float polar = bdPolarWeight(dir.y);
+    float lat = flow.y + uBandWarp * (0.48 * region + 0.42 * warp) * (1.0 - dir.y * dir.y);
+    float shear = sin(lat * PI * uBandCount) * uZonalShear * (0.9 + 0.25 * sin(uWeatherPhase));
+    vec3 swept = bdRotate(flow, shear);
+    vec3 p = swept * vec3(2.4, 6.0, 2.4) + offset;
+    float footprint = starDomainPerPixel(p);
+    float coarse = bdFbm(p, 6, 0.85, footprint);
+    // Мелкая облачность сносится ветром, сохраняя детали в растянутых рукавах.
+    vec3 wisps = bdRotate(air, 0.17 * shear) * vec3(5.5, 10.0, 5.5) + offset;
+    float fine = bdFbm(wisps * BD_FINE_SCALE + 23.0, BD_FINE_OCTAVES, 0.7,
+                       starDomainPerPixel(wisps) * BD_FINE_SCALE);
+    float noise = 1.45 * coarse + fine * uFineDetail;
+    float chaos = clamp(0.7 + 0.38 * region, 0.4, 1.0);
+    float phase = lat * PI * uBandCount + noise * uTurbulence * chaos;
+    float bands = 0.5 + 0.5 * sin(phase);
+
+    // У раздвоения струи вторая волна раскрывается плавно и снова
+    // сливается с основной. Полярное затухание одинаково для обеих.
+    // Крупные разрывы видны дольше отдельных волокон. Если погасить их
+    // раньше, излучение в центре просвета перестанет давать вклад в bloom.
+    float breakup = uBreakup * (1.0 - smoothstep(0.075, 0.17, pixel));
+    float fork = smoothstep(0.08, 0.8, warp - region * 0.35);
+    float branch = 0.5 + 0.5 * sin(phase + 2.8 * fork);
+    bands = mix(bands, min(bands, branch), breakup * fork);
+    float density = mix(0.5 + 0.5 * noise, bands, (1.0 - BD_BAND_NOISE_MIX) * polar);
+    density += fine * uFineDetail * 0.85;
+    float weather = 0.34 * region + 0.12 * warp;
+    density += breakup * (weather + 0.045);
+    // Даже с потерей отдельных поясов полушария отличаются облачностью.
+    // На большой дистанции сохраняем низкочастотную часть этого сдвига.
+    meanShift = uBreakup * (0.6 * weather + 0.012);
+
+    // Просветы в стенке вихря оставляют в центре более холодный глаз.
+    float cover = bdVeil(upperDir);
+    float arm = cyclone.x * uStormDepth * (1.1 + 0.75 * fine - 0.24 * cover);
+    density = mix(density, 0.1 + 0.14 * noise + 0.18 * fine, min(1.0, arm * 1.6));
+    density = clamp(density + cyclone.y * uStormDepth, 0.0, 1.0);
+
+    // У отфильтрованного шума уже есть экранные производные. Для ширины
+    // перехода берём только наклон широтной волны.
+    float slope = 0.5 * (1.0 - BD_BAND_NOISE_MIX) * PI * uBandCount * polar;
+    float pixelWidth = 0.5 * slope * fwidth(lat) * abs(cos(phase));
+    float w = length(vec2(pixelWidth, uDeckSoftness + BD_GAP_MIN_WIDTH));
+
+    float top = bdFbm(p * 2.3 + 11.0, 4, 0.7, footprint * 2.3);
+    float height = clamp(0.5 + BD_HEIGHT_CONTRAST * (top * 0.6 + fine * 0.4) + 0.2 * region, 0.0, 1.0);
+
+    return vec4(density, height, w, cover);
   }
 
   // Эффективная оптическая толща палубы. mu — косинус (нормаль сферы, луч на
@@ -317,10 +251,7 @@ export const brownDwarfSurface = `
     return cloud * (1.0 - transmit) + hot * transmit;
   }
 
-  // Дыхание яркости: сумма синусов, НЕ шум. У суммы синусов нет понятия
-  // «сид», результат лежит в [1-amplitude, 1+amplitude] аналитически, а
-  // скачок времени даёт сдвиг фазы, а не пересев узора. Трогает только
-  // яркость и никогда — форму: время в оптическую толщу не входит.
+  // При t = 100 * фаза синусы совершают ровно 11, 7 и 19 циклов.
   float bdBreath(vec3 dir, float t, float amplitude) {
     float s = sin(dot(dir, vec3(0.71, 0.43, 0.55)) * 3.0 + t * 0.11)
             + sin(dot(dir, vec3(-0.36, 0.82, 0.44)) * 5.0 - t * 0.07)
@@ -330,45 +261,83 @@ export const brownDwarfSurface = `
   }
 
   /** Яркость мелкой прорехи как доля от глубокой: ноль сделал бы её чёрной дырой */
-  #define BD_GAP_GLOW_FLOOR 0.45
+  #define BD_GAP_GLOW_FLOOR 0.29
 
   #define BD_HDR_CEILING 64.0
 
-  // Полная раскраска фрагмента — ЕДИНСТВЕННАЯ точка композиции на оба LOD.
-  // Диск и импостор зовут её одной строкой и разойтись не могут ничем: ни
-  // порядком операций, ни забытым дыханием, ни потолком HDR. Собственных
-  // bdTransmit/bdCompose в шаблонах быть не должно.
-  //
-  // field: R — нормированная толща палубы, G — высота верхушки облака,
-  // B — глубина видимости в прогалине (bdDepth, считана до порога).
-  // Потолок HDR общий со звездой и атмосферой (half-float буфер, AgX-плечо).
-  vec3 bdShade(vec3 field, float mu, vec3 dir, vec3 cloud, vec3 cloudHigh, vec3 hot, vec3 hotDeep,
-               float opticalDepth, float gapGlow, float limbDarkening, float t, float breathAmplitude) {
-    float transmit = bdTransmit(bdTauEff(field.r, mu, opticalDepth));
+  // field.r — оптическая толща, g — высота верхушки, b — глубина просвета.
+  vec3 bdLayerRadiance(vec3 field, float mu, float glow, float incident) {
+    float transmit = bdTransmit(bdTauEff(field.r, mu, uOpticalDepth));
+    // В оптически плотном облаке просвет уже закрыт и дальнейший рост
+    // tau не меняет цвет. У лимба видны более высокие, холодные слои.
+    vec3 cloudLit = mix(uColorCloud, uColorCloudHigh, field.g) * mix(0.32, 1.0, mu);
+    vec3 hotLit = mix(uColorHot, uColorHotDeep, field.z) * glow * mix(BD_GAP_GLOW_FLOOR, 1.0, field.z);
 
-    // Линейный закон потемнения к краю. Пол 1 − u на самом силуэте: степенной
-    // закон обратился бы там в ноль, то есть дал бы чёрную кромку.
-    float limb = 1.0 - limbDarkening * (1.0 - mu);
+    vec3 emission = bdCompose(cloudLit, hotLit, transmit);
+    if (incident <= 0.0) return emission;
 
-    // Чем глубже видно, тем горячее вещество: у открытой прогалины яркое
-    // ядро, гаснущее к краям. Плоский hot давал ровное пятно.
-    //
-    // Ловушка: с глубиной обязана расти и ЯРКОСТЬ, а не только оттенок. У
-    // чёрнотельных цветов красный канал нормирован единицей, поэтому без
-    // множителя R равен gapGlow по всей прогалине разом — вся она уходит в
-    // плечо кривой тонмаппинга и выцветает в белый, читаясь как шесть тысяч
-    // кельвинов вместо двух. С множителем блум ловит только глубокие ядра,
-    // а кромки остаются тёмными и насыщенными.
-    float glow = gapGlow * mix(BD_GAP_GLOW_FLOOR, 1.0, field.z) * limb;
-    vec3 hotLit = mix(hot, hotDeep, field.z) * glow * bdBreath(dir, t, breathAmplitude);
+    // У отражённого света два пути через облака. В просветах виден
+    // более тёмный газ, а высокие плотные облака отражают больше света.
+    float window = transmit * bdTransmit(bdTauEff(field.r, incident, uOpticalDepth));
+    vec3 gas = uGapAlbedo * mix(1.0, 0.52, field.z);
+    float height = clamp(0.7 * field.g + 0.3 * field.r, 0.0, 1.0);
+    vec3 cloud = uCloudAlbedo * mix(0.24, 1.0, height);
+    return emission + uIrradiance * incident * mix(cloud, gas, window);
+  }
 
-    // Палуба темнеет с высотой верхушки: выше — холоднее и тусклее.
-    //
-    // Отдельного тонового множителя здесь НЕТ намеренно. Он рос с высотой,
-    // тогда как цвет с высотой падал, и они гасили друг друга: перепад по
-    // палубе выходил 1.11 раза, то есть тёмные пояса читались ровными.
-    vec3 cloudLit = mix(cloud, cloudHigh, field.g);
+  // Две выборки по плотности воспроизводят среднее и разброс скрытых
+  // деталей. Шум повторно не вычисляется. Вблизи достаточно одной выборки.
+  vec3 bdFilteredLayer(vec3 field, float spread, float mu, float glow, float incident) {
+    vec3 thin = bdCloudLayer(max(0.0, field.x - spread), field.y, uGapThreshold, field.z);
+    vec3 light = bdLayerRadiance(thin, mu, glow, incident);
+    if (spread <= 0.0) return light;
+    vec3 thick = bdCloudLayer(min(1.0, field.x + spread), field.y, uGapThreshold, field.z);
+    return 0.5 * (light + bdLayerRadiance(thick, mu, glow, incident));
+  }
 
-    return min(bdCompose(cloudLit, hotLit, transmit), vec3(BD_HDR_CEILING));
+  // Одинаковая фотометрия для сферы и импостора. У открытой прогалины
+  // tau = 0, поэтому её потемнение к лимбу задаётся отдельно.
+  vec3 bdShade(vec4 field, float meanShift, float mu, vec3 dir) {
+    float incident = max(0.0, dot(dir, uLightDirection));
+    float limb = 1.0 - uLimbDarkening * (1.0 - mu);
+    float glow = uGapGlow * limb * bdBreath(dir, uWeatherPhase * 100.0, uBreathAmplitude);
+    float pixel = min(length(dFdx(dir)), length(dFdy(dir)));
+    // Оценка среднеквадратичного отклонения плотности для крупных и
+    // мелких облаков. По мере разрешения волокон их заменяет само поле.
+    float sigma = min(0.15, 0.03 + abs(uFineDetail) * 0.14);
+    float spread = sigma * smoothstep(0.005, 0.04, pixel);
+
+    // От 2.5 до 1.6 пикселя на пояс переходим к среднему излучению за
+    // период. Усреднение толщи до exp(-tau) поглощало узкие просветы.
+    // Меньшая производная ограничивает размытие вблизи лимба.
+    float unresolved = smoothstep(0.4, 0.625, pixel * uBandCount);
+    vec3 color = vec3(0.0);
+    if (unresolved < 1.0) color = bdFilteredLayer(field.xyz, spread, mu, glow, incident);
+    if (unresolved > 0.0) {
+      // Четыре середины равных интервалов фазы на монотонной половине
+      // волны, cos((i + 0.5) * PI / 4). Без повторных выборок шума.
+      const vec4 wave = vec4(0.9238795, 0.3826834, -0.3826834, -0.9238795);
+      float polar = bdPolarWeight(dir.y);
+      float amplitude = 0.5 * (1.0 - BD_BAND_NOISE_MIX) * polar;
+      vec3 average = vec3(0.0);
+      for (int i = 0; i < 4; i++) {
+        float density = clamp(0.5 + meanShift + amplitude * wave[i], 0.0, 1.0);
+        vec3 layer = vec3(density, 0.5, uDeckSoftness + BD_GAP_MIN_WIDTH);
+        average += bdFilteredLayer(layer, min(0.17, sigma + 0.035 * uBreakup), mu, glow, incident);
+      }
+      color = mix(color, average * 0.25, unresolved);
+    }
+
+    // Верхний слой получает рассеянное излучение снизу. В просветах его
+    // окрашивает горячий слой, на касательных лучах растёт путь в дымке.
+    float cover = mix(field.w, 0.5, unresolved);
+    float haze = uHaze * (0.035 + 0.24 * cover) / max(mu, 0.12);
+    vec3 bounce = uColorHot * glow * mix(0.08, 0.012, mix(field.x, 0.5, unresolved));
+    vec3 source = uColorCloudHigh * vec3(0.85, 0.9, 1.6) + bounce;
+    // На горизонте видимый слой переходит в ту же дымку, что и за диском.
+    source = mix(bdHazeColor(uColorHot), source, smoothstep(0.0, 0.18, mu));
+    source += uHazeAlbedo * uIrradiance * incident;
+    color = mix(source, color, exp(-haze));
+    return min(color, vec3(BD_HDR_CEILING));
   }
 `

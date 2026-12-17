@@ -4,7 +4,7 @@ import { Scene, Texture } from 'three'
 import { ResourceObserver } from '@/core/services/ResourceObserver'
 import { TextureBudget, textureBytes } from '@/core/streaming/TextureBudget'
 import { resourceStorage } from '@/core/services/ResourceStorage'
-import { STEEP_DETAIL_PATHS } from '@/core/terrain/steepDetailPaths'
+import { CLIFF_MATERIAL_PATHS, STEEP_DETAIL_PATHS } from '@/core/terrain/steepDetailPaths'
 import { Scenarios } from '@/config/scenarios'
 import type { SceneObserver, ObservableRecord } from '@/core/services/SceneObserver'
 import type { TextureProvider } from '@/core/textures/TextureProvider'
@@ -103,6 +103,26 @@ describe('ResourceObserver: steep-набор зон материала в кан
     resourceStorage.deleteAllTextures()
   })
 
+  it('reuses lunar cliff maps as ground on Io and streams the separate jointed outcrop', async () => {
+    const load = vi.fn(async (request: TextureRequest): Promise<LoadResult> => {
+      const texture = new Texture()
+      texture.name = request.name
+      texture.image = { width: 2048, height: 2048 }
+      return { ok: true, texture }
+    })
+    const { observer, handlers, data } = makeObserver(SIZE_8K * 16, load)
+    observer.scenario = SOLAR_SYSTEM
+    for (const name of ['Moon', 'Io']) {
+      data.set(observedActor(name).getAttribute('id')!, record(name, 10))
+      await handlers.ClosestChange(record(name, 10))
+    }
+    const loaded = load.mock.calls.map(([request]) => request.name)
+    for (const paths of [CLIFF_MATERIAL_PATHS.fractured, CLIFF_MATERIAL_PATHS.jointed]) {
+      for (const path of Object.values(paths)) expect(loaded.filter(name => name === path)).toHaveLength(1)
+    }
+    expect(loaded).not.toContain(STEEP_DETAIL_PATHS.diffuse)
+  })
+
   it('Энцелад (ice-архетип, честный height) — получает все три steep-пути с рангами 2.31/2.32/2.33 ПОСЛЕ родного detail-набора', async () => {
     const order: string[] = []
     const load = vi.fn((request: TextureRequest): Promise<LoadResult> => {
@@ -160,6 +180,7 @@ describe('ResourceObserver: steep-набор зон материала в кан
     data.set(observedActor('Moon').getAttribute('id')!, record('Moon', 10))
     await handlers['ClosestChange'](record('Moon', 10))
 
+    const cliffs = CLIFF_MATERIAL_PATHS.fractured
     // Диффуз+slope+3 detail грунта (вторичная нормаль общая с основной) и 3 карты скал.
     expect(load).toHaveBeenCalledTimes(8)
     expect(load).toHaveBeenCalledWith(
@@ -175,22 +196,21 @@ describe('ResourceObserver: steep-набор зон материала в кан
       expect.any(AbortSignal)
     )
     expect(load).toHaveBeenCalledWith(
-      expect.objectContaining({ name: STEEP_DETAIL_PATHS.diffuse }),
+      expect.objectContaining({ name: cliffs.diffuse }),
       expect.any(AbortSignal)
     )
     expect(load).toHaveBeenCalledWith(
-      expect.objectContaining({ name: STEEP_DETAIL_PATHS.normal }),
+      expect.objectContaining({ name: cliffs.normal }),
       expect.any(AbortSignal)
     )
     expect(load).toHaveBeenCalledWith(
-      expect.objectContaining({ name: STEEP_DETAIL_PATHS.arm }),
+      expect.objectContaining({ name: cliffs.arm }),
       expect.any(AbortSignal)
     )
 
     // Каждый путь запрошен ровно один раз — гейт не задвоил родной steep-набор.
-    expect(resourceStorage.textures.where('name', STEEP_DETAIL_PATHS.diffuse).count()).toBe(1)
-    expect(resourceStorage.textures.where('name', STEEP_DETAIL_PATHS.normal).count()).toBe(1)
-    expect(resourceStorage.textures.where('name', STEEP_DETAIL_PATHS.arm).count()).toBe(1)
+    for (const path of Object.values(cliffs)) expect(resourceStorage.textures.where('name', path).count()).toBe(1)
+    expect(load.mock.calls.map(([request]) => request.name)).not.toContain(STEEP_DETAIL_PATHS.diffuse)
   })
 
   it('Сатурн (легаси-гигант, без height-ресурса) — steep-путей нет вовсе', async () => {

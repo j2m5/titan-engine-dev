@@ -43,11 +43,15 @@ vec3 sceneCloudFarComposite(vec3 baseColor, vec3 viewPositionSceneUnits, vec3 ra
   vec3 direction = sceneCloudDatumDirection(viewPositionSceneUnits, radialFallback);
   float phi = dot(direction.xz, direction.xz) > 1e-12 ? atan(direction.z, -direction.x) : 0.0;
   vec2 uv = vec2(fract(phi / PI2 + sceneCloudLongitudeOffset / PI2), 1.0 - acos(clamp(direction.y, -1.0, 1.0)) / PI);
-  vec4 sampleValue = texture2D(sceneCloudMap, uv);
+  // Longitude is periodic. A quad crossing 0/1 still covers neighboring texels.
+  vec2 dx = dFdx(uv), dy = dFdy(uv);
+  dx.x -= round(dx.x);
+  dy.x -= round(dy.x);
+  vec4 sampleValue = textureGrad(sceneCloudMap, uv, dx, dy);
   float coverage;
   vec3 albedo = sceneCloudColor;
   #ifdef SCENE_CLOUD_FAR_COLOR
-    if (sceneCloudMappedColor) albedo = mix(vec3(1.0), texture2D(sceneCloudColorMap, uv).rgb, sceneCloudColorStrength);
+    if (sceneCloudMappedColor) albedo = mix(vec3(1.0), textureGrad(sceneCloudColorMap, uv, dx, dy).rgb, sceneCloudColorStrength);
   #endif
   if (sceneCloudEncoding == 1) {
     RgbCloudSample cloud = decodeRgbCloud(sampleValue.rgb);

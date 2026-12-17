@@ -1,12 +1,39 @@
 import { glslFloat } from './WaterGlint'
-import { OCEAN_CREST_SHARPNESS, OCEAN_WARP_K, OCEAN_WARP_STRENGTH, OCEAN_WAVES } from './waterOceanMath'
+import {
+  OCEAN_CREST_SHARPNESS,
+  OCEAN_PACKET_BANDS,
+  OCEAN_PACKET_CELLS,
+  OCEAN_PACKET_COEFFICIENT_SCALE,
+  OCEAN_PACKET_HARMONIC_ENERGY,
+  OCEAN_PACKET_TURN_VARIANCE,
+  OCEAN_WARP_K,
+  OCEAN_WARP_STRENGTH
+} from './waterOceanMath'
 
-const waves = OCEAN_WAVES.map(wave => {
-  const k = wave.direction.map(v => (2 * Math.PI * v) / wave.period)
-  const frequency = Math.sqrt(9.81 * Math.hypot(...k))
-  return `waterOceanBand(mod(p, ${glslFloat(wave.period)}), up, time, pixelDx, pixelDy, gain, warp, warpGradient,
-    vec3(${k.map(glslFloat).join(', ')}), ${glslFloat(frequency)}, ${glslFloat(wave.amplitude)},
-    ${glslFloat(wave.phase)}, surface, amplitude);`
+/** Shared illumination keeps shoreline foam consistent across the ocean LOD blend. */
+export const waterLightingFunctions = /* glsl */ `
+  vec3 waterDirectLight(float sunHeight, vec3 sunTint, vec3 eclipse, float cloudShadow) {
+    return waterSunColor * sunTint * cloudShadow * eclipse * smoothstep(0.0, 0.015, sunHeight);
+  }
+  vec3 waterAmbientLight(float sunHeight, vec3 eclipse) {
+    float day = smoothstep(-0.08, 0.25, sunHeight);
+    vec3 ambient = vec3(uWaterNightFloor) + 0.12 * day * eclipse;
+    #ifdef USE_SKY_AMBIENT
+      ambient = vec3(uWaterNightFloor) + 0.12 * skyAmbientTint(sunHeight) * eclipse;
+    #endif
+    return ambient;
+  }
+  vec3 waterFoamLight(float sunHeight, vec3 sunTint, vec3 eclipse, float cloudShadow) {
+    return uFoamColor * (waterAmbientLight(sunHeight, eclipse)
+      + waterDirectLight(sunHeight, sunTint, eclipse, cloudShadow) * (0.3 + 0.7 * max(sunHeight, 0.0)));
+  }
+`
+
+const glslVector = (v: readonly number[]) => `vec${v.length}(${v.map(glslFloat).join(', ')})`
+const waves = OCEAN_PACKET_BANDS.map(wave => {
+  return `waterOceanBand(p, ${glslFloat(wave.period)}, up, time, pixelDx, pixelDy, gain, warp, warpGradient,
+    ${glslVector(wave.k)}, ${glslVector(wave.packetU)}, ${glslVector(wave.packetV)}, ${glslVector(wave.drift)},
+    ${wave.seed}u, ${glslFloat(wave.frequency)}, ${glslFloat(wave.amplitude)}, ${glslFloat(wave.phase)}, surface, amplitude);`
 }).join('\n')
 
 export const waterOceanFunctions = /* glsl */ `
@@ -17,26 +44,74 @@ export const waterOceanFunctions = /* glsl */ `
     float variance;
   };
 
-  void waterOceanBand(vec3 p, vec3 up, float time, vec3 pixelDx, vec3 pixelDy, float gain,
-      float warp, vec3 warpGradient, vec3 k, float frequency, float waveAmplitude,
-      float initialPhase, inout WaterOceanSurface surface, inout float amplitude) {
-    vec3 phaseGradient = k + warpGradient;
-    float phaseFootprint = max(1e-6, max(abs(dot(phaseGradient, pixelDx)), abs(dot(phaseGradient, pixelDy))));
+  // Each corner carries two independent signed coefficients for sine and cosine.
+  // Unit-length interpolation weights keep the expected wave energy constant
+  // through the cell. Hermite endpoints match both the value and its derivative.
+  void waterPacketEnvelope(vec2 uv, uint seed, out vec2 coefficients, out vec2 du, out vec2 dv) {
+    uvec2 cell = uvec2(ivec2(floor(uv)) & ivec2(${OCEAN_PACKET_CELLS - 1}));
+    uvec2 next = (cell + 1u) & ${OCEAN_PACKET_CELLS - 1}u;
+    uvec4 hash = seed + uvec4(cell.x, next.x, cell.x, next.x) + ${OCEAN_PACKET_CELLS}u * uvec4(cell.y, cell.y, next.y, next.y);
+    hash ^= hash >> 16u;
+    hash *= 0x7feb352du;
+    hash ^= hash >> 15u;
+    hash *= 0x846ca68bu;
+    hash ^= hash >> 16u;
+    vec4 real = (vec4(hash & 65535u) * (2.0 / 65535.0) - 1.0) * ${glslFloat(OCEAN_PACKET_COEFFICIENT_SCALE)};
+    vec4 imag = (vec4(hash >> 16u) * (2.0 / 65535.0) - 1.0) * ${glslFloat(OCEAN_PACKET_COEFFICIENT_SCALE)};
+
+    vec2 t = fract(uv);
+    vec2 s = t * t * (3.0 - 2.0 * t);
+    vec2 wx = normalize(vec2(1.0 - s.x, s.x)), wy = normalize(vec2(1.0 - s.y, s.y));
+    vec2 turn = 6.0 * t * (1.0 - t) / (s * s + (1.0 - s) * (1.0 - s));
+    vec4 w = wx.xyxy * wy.xxyy;
+    vec4 wu = vec2(-wx.y, wx.x).xyxy * turn.x * wy.xxyy;
+    vec4 wv = wx.xyxy * vec2(-wy.y, wy.x).xxyy * turn.y;
+    coefficients = vec2(dot(real, w), dot(imag, w));
+    du = vec2(dot(real, wu), dot(imag, wu));
+    dv = vec2(dot(real, wv), dot(imag, wv));
+  }
+
+  float waterPacketFootprint(vec3 pixelAxis, vec3 carrier, vec3 packetU, vec3 packetV) {
+    return abs(dot(carrier, pixelAxis)) + 2.0 * length(vec2(dot(packetU, pixelAxis), dot(packetV, pixelAxis)));
+  }
+
+  void waterOceanBand(vec3 p, float period, vec3 up, float time, vec3 pixelDx, vec3 pixelDy, float gain,
+      float warp, vec3 warpGradient, vec3 k, vec3 packetU, vec3 packetV, vec2 drift, uint seed,
+      float frequency, float waveAmplitude, float initialPhase, inout WaterOceanSurface surface, inout float amplitude) {
+    vec3 carrier = k + warpGradient;
+    float phaseFootprint = max(waterPacketFootprint(pixelDx, carrier, packetU, packetV),
+                               waterPacketFootprint(pixelDy, carrier, packetU, packetV));
     float fundamental = waterOctaveWeight(2.0 * PI, phaseFootprint);
     float harmonic = waterOctaveWeight(PI, phaseFootprint);
     float a = waveAmplitude * gain;
-    float phase = dot(p, k) - frequency * time + initialPhase + warp;
-    surface.height += a * (fundamental * sin(phase) - ${glslFloat(OCEAN_CREST_SHARPNESS)} * harmonic * cos(2.0 * phase));
-    surface.gradient += a * (fundamental * cos(phase) + ${glslFloat(2 * OCEAN_CREST_SHARPNESS)} * harmonic * sin(2.0 * phase)) * phaseGradient;
-    float tangentK2 = max(0.0, dot(phaseGradient, phaseGradient) - pow(dot(phaseGradient, up), 2.0));
-    surface.variance += a * a * tangentK2 * (0.5 * (1.0 - fundamental * fundamental)
-      + ${glslFloat(2 * OCEAN_CREST_SHARPNESS ** 2)} * (1.0 - harmonic * harmonic));
+
+    vec3 tangentK = carrier - up * dot(carrier, up);
+    vec3 tangentU = packetU - up * dot(packetU, up), tangentV = packetV - up * dot(packetV, up);
+    float slopePower = dot(tangentK, tangentK) + ${glslFloat(OCEAN_PACKET_TURN_VARIANCE)} * (dot(tangentU, tangentU) + dot(tangentV, tangentV));
+    surface.variance += a * a * slopePower * (0.5 * (1.0 - fundamental * fundamental)
+      + ${glslFloat(2 * OCEAN_CREST_SHARPNESS ** 2 * OCEAN_PACKET_HARMONIC_ENERGY)} * (1.0 - harmonic * harmonic));
+    if (fundamental <= 0.0) return;
+
+    vec2 uv = vec2(dot(p, packetU), dot(p, packetV)) - time * drift;
+    vec2 c, du, dv;
+    waterPacketEnvelope(uv, seed, c, du, dv);
+    float phase = dot(mod(p, period), k) - frequency * time + initialPhase + warp;
+    vec2 carrierWave = vec2(sin(phase), cos(phase));
+    float height = dot(c, carrierWave);
+    vec3 gradient = dot(c, vec2(carrierWave.y, -carrierWave.x)) * carrier
+                  + dot(du, carrierWave) * packetU + dot(dv, carrierWave) * packetV;
+    // Second harmonic of the same local wave, differentiated with its envelope.
+    float sharp = ${glslFloat(OCEAN_CREST_SHARPNESS)} * harmonic;
+    surface.height += a * (fundamental * height + sharp * (2.0 * height * height - dot(c, c)));
+    surface.gradient += a * ((fundamental + 4.0 * sharp * height) * gradient
+                      - 2.0 * sharp * (dot(c, du) * packetU + dot(c, dv) * packetV));
     amplitude += a * fundamental;
   }
 
   WaterOceanSurface waterOceanSurface(vec3 p, vec3 up, float time, vec3 pixelDx, vec3 pixelDy, float strength) {
     WaterOceanSurface surface = WaterOceanSurface(0.0, vec3(0.0), 0.0, 0.0);
     float gain = clamp(strength, 0.0, 3.0);
+    if (gain == 0.0) return surface;
     float amplitude = 0.0;
     vec3 warpK = vec3(${OCEAN_WARP_K.map(glslFloat).join(', ')});
     float warpPhase = dot(mod(p, 640.0), warpK) - time * 0.19;
@@ -54,16 +129,30 @@ export const waterOceanFunctions = /* glsl */ `
     float mu = max(dot(up, toEye), 0.0);
     vec3 tangentView = toEye - up * dot(up, toEye);
     float relief = smoothstep(0.08, 0.35, mu);
-    WaterOceanSurface surface = waterOceanSurface(p, up, time, pixelDx, pixelDy, strength);
-    for (int i = 0; i < 2; ++i) {
-      vec3 offset = tangentView * clamp(surface.height / max(mu, 0.15), -8.0, 8.0) * relief;
-      surface = waterOceanSurface(p + offset, up, time, pixelDx, pixelDy, strength);
-    }
-    return surface;
+    if (relief == 0.0 || strength <= 0.0) return waterOceanSurface(p, up, time, pixelDx, pixelDy, strength);
+    // Only the last query needs the packet gradients and unresolved slope energy.
+    float height = waterOceanSurface(p, up, time, pixelDx, pixelDy, strength).height;
+    float distanceAlongRay = clamp(height / max(mu, 0.15), -8.0, 8.0) * relief;
+    height = waterOceanSurface(p + tangentView * distanceAlongRay, up, time, pixelDx, pixelDy, strength).height;
+    distanceAlongRay = clamp(height / max(mu, 0.15), -8.0, 8.0) * relief;
+    return waterOceanSurface(p + tangentView * distanceAlongRay, up, time, pixelDx, pixelDy, strength);
   }
 
   float waterOceanFresnel(float mu) {
     return 0.02 + 0.98 * pow(1.0 - clamp(mu, 0.0, 1.0), 5.0);
+  }
+
+  vec3 waterOceanReflectionNormal(vec3 up, vec3 view, vec3 slope, float alpha2) {
+    // Neighbouring crests hide back-facing facets at grazing angles. Smoothly
+    // limit the slope along the sight line, keeping the transverse slope intact.
+    float upView = dot(up, view);
+    float mu = max(upView, 0.0);
+    vec3 tangentView = view - up * upView;
+    float tangent2 = dot(tangentView, tangentView);
+    float alongView = dot(slope, tangentView);
+    float visibility = mu * inversesqrt(max(mu * mu + alongView * alongView + alpha2 * tangent2, 1e-8));
+    slope -= tangentView * ((1.0 - visibility) * alongView / max(tangent2, 1e-6));
+    return normalize(up + slope);
   }
 
   float waterOceanGlint(vec3 n, vec3 l, vec3 v, float alpha2) {
@@ -95,10 +184,13 @@ export const waterOceanShading = /* glsl */ `
     vec3 oceanSun = -normalize(vLocalLightDirection);
     WaterOceanSurface ocean = waterOceanRelief(posM, oceanUp, oceanView,
       uTime * uWaterWaveSpeed, oceanPixelDx, oceanPixelDy, uWaterRippleStrength);
-    // Broad reflection normals and fine sun normals have different bandwidths.
-    // Reuse the already filtered ripple samples; no derivatives in this branch.
-    vec3 oceanNormal = normalize(oceanUp - ocean.gradient + fineRipple * 0.12);
-    vec3 oceanSpecNormal = normalize(oceanUp - ocean.gradient + fineRipple * 0.38);
+    // Wind ripples break up reflections between the swell crests. Transfer the
+    // unresolved part of the sun normal to roughness with the same slope gain.
+    const float sunRippleGain = 0.68;
+    float oceanAlpha2 = clamp(uWaterRoughness * uWaterRoughness + ocean.variance
+      + WATER_TRIPLANAR_SLOPE_GAIN2 * rippleVariance * (sunRippleGain * sunRippleGain), WATER_MIN_ALPHA2, 1.0);
+    vec3 oceanNormal = waterOceanReflectionNormal(oceanUp, oceanView, -ocean.gradient + fineRipple * 0.60, oceanAlpha2);
+    vec3 oceanSpecNormal = normalize(oceanUp - ocean.gradient + fineRipple * sunRippleGain);
     float oceanMu = max(dot(oceanNormal, oceanView), 0.0);
     float oceanF = waterOceanFresnel(oceanMu);
     vec3 oceanRay = reflect(-oceanView, oceanNormal);
@@ -108,12 +200,8 @@ export const waterOceanShading = /* glsl */ `
     #ifdef USE_SUN_TINT
       oceanSunTint = sunTintFactor;
     #endif
-    vec3 oceanDirect = waterSunColor * oceanSunTint * cloudShadow * eclipse
-      * smoothstep(0.0, 0.015, oceanSunHeight);
-    vec3 oceanAmbient = vec3(uWaterNightFloor) + 0.12 * oceanDay * eclipse;
-    #ifdef USE_SKY_AMBIENT
-      oceanAmbient = vec3(uWaterNightFloor) + 0.12 * skyAmbientTint(oceanSunHeight) * eclipse;
-    #endif
+    vec3 oceanDirect = waterDirectLight(oceanSunHeight, oceanSunTint, eclipse, cloudShadow);
+    vec3 oceanAmbient = waterAmbientLight(oceanSunHeight, eclipse);
     vec3 oceanSky;
     #if defined(USE_WATER_SKY) && defined(USE_SUN_TINT)
       // The LUT includes sunlight colour and dusk, but no dynamic occluders.
@@ -129,8 +217,6 @@ export const waterOceanShading = /* glsl */ `
     float backlight = pow(max(dot(oceanView, -oceanSun), 0.0), 4.0) * ocean.crest;
     oceanScatter += uWaterShallowColor * oceanDirect * backlight * 0.35;
 
-    float oceanAlpha2 = clamp(uWaterRoughness * uWaterRoughness + ocean.variance
-      + WATER_TRIPLANAR_SLOPE_GAIN2 * rippleVariance * (0.38 * 0.38), WATER_MIN_ALPHA2, 1.0);
     vec3 oceanHighlight = oceanDirect * waterOceanGlint(oceanSpecNormal, oceanSun, oceanView, oceanAlpha2)
       * uWaterGlintGain;
     // Compose reflection plus the absorbing layer in premultiplied space.
@@ -141,7 +227,7 @@ export const waterOceanShading = /* glsl */ `
     float crestFoam = smoothstep(0.82, 1.0, ocean.crest)
       * smoothstep(0.06, 0.13, length(fineRipple)) * 0.28 * uFoamStrength * waterOctaveWeight(4.0, waveFootprint);
     float oceanFoam = clamp(foam + crestFoam * (1.0 - foam), 0.0, 1.0);
-    vec3 oceanFoamLit = uFoamColor * (oceanAmbient + oceanDirect * (0.3 + 0.7 * max(oceanSunHeight, 0.0)));
+    vec3 oceanFoamLit = waterFoamLight(oceanSunHeight, oceanSunTint, eclipse, cloudShadow);
     oceanPremul = mix(oceanPremul, oceanFoamLit, oceanFoam);
     oceanAlpha = mix(oceanAlpha, 1.0, oceanFoam);
     vec3 blendedPremul = mix(color * alpha, oceanPremul, oceanBlend);

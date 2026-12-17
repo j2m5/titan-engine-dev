@@ -11,6 +11,7 @@ import {
   PerspectiveCamera,
   PlaneGeometry,
   Raycaster,
+  RedFormat,
   Scene,
   ShaderMaterial,
   Vector2,
@@ -184,6 +185,11 @@ export async function run(): Promise<SceneCloudProbeReport> {
         }
       }
       report.cases.push('above-inside-below-layer', 'low-medium-jitter', 'visible-water', 'seabed-below-datum')
+      for (const sampler of ['opaqueDepth', 'waterDepth']) {
+        const texture = depth['combineMaterial'].uniforms[sampler].value
+        assert(texture.format === RedFormat && texture.type === FloatType, `${sampler} uses one full-precision channel`)
+      }
+      report.cases.push('single-channel-depth-copies')
       camera.clearViewOffset()
       camera.position.set(0, 0, radius + 20000 * unit)
       camera.updateMatrixWorld()
@@ -264,9 +270,20 @@ export async function run(): Promise<SceneCloudProbeReport> {
       ;(alphaMap.image.data as Uint8Array)[1] = 0
       alphaMap.needsUpdate = true
       ;[...seabed, ...water].forEach((m) => (m.visible = false))
+      const beforeDry = renderer.info.render.frame
       const hole = render()
       compare(16, 16, [], hole)
       report.cases.push('alpha-cut-hole')
+      assert(
+        hole.texture === depth['opaqueCopy'].texture && renderer.info.render.frame - beforeDry === 3,
+        'dry frame draws only opaque geometry, its depth copy and the test readback'
+      )
+      ;[...seabed, ...water].forEach((m) => (m.visible = true))
+      const wet = render()
+      compare(16, 16, water, wet)
+      assert(wet.texture !== hole.texture, 'returning water immediately participates in the resolved depth')
+      ;[...seabed, ...water].forEach((m) => (m.visible = false))
+      report.cases.push('dry-to-wet-depth')
       foreground.visible = false
       planet.visible = true
       camera.position.set(0, 0, 3 * radius)

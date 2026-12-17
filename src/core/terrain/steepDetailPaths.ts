@@ -1,17 +1,30 @@
-/**
- * Универсальный «крутой» набор зон материала: на крутых склонах ЛЮБОГО
- * терраформного тела проступает скальная порода cliff_side. Грунтовые наборы
- * (включая rocky_trail Луны) остаются самостоятельными материалами.
- * Источник CC0 и рецепт: docs/terrain-quality-2026-11-12.md.
- * Единственный источник этих строк — материал и стример импортируют отсюда
- * (дублирование строк путей запрещено: тесты данных дискриминируют пути).
- * Смена на пер-тельный «steep-пивот» = замена констант на выборку из ресурсов.
- */
+/** Layered outcrop used on sandy worlds and by existing scenes without a cliff material. */
 export const STEEP_DETAIL_PATHS = {
   diffuse: 'terrain/cliff_side_diff.webp',
   normal: 'terrain/cliff_side_nor.webp',
   arm: 'terrain/cliff_side_arm.webp'
 } as const
+
+export const CLIFF_MATERIAL_PATHS = {
+  layered: STEEP_DETAIL_PATHS,
+  fractured: {
+    diffuse: 'terrain/volcanic_diff.webp',
+    normal: 'terrain/volcanic_nor.webp',
+    arm: 'terrain/volcanic_arm.webp'
+  },
+  jointed: {
+    diffuse: 'terrain/dark_rock_diff.webp',
+    normal: 'terrain/dark_rock_nor.webp',
+    arm: 'terrain/dark_rock_arm.webp'
+  }
+} as const
+
+export type CliffMaterial = keyof typeof CLIFF_MATERIAL_PATHS
+
+export function steepDetailPathsFor(material: CliffMaterial = 'layered') {
+  if (!Object.hasOwn(CLIFF_MATERIAL_PATHS, material)) throw new Error(`Unknown cliffMaterial: ${String(material)}`)
+  return CLIFF_MATERIAL_PATHS[material]
+}
 
 /** Loose fragments reuse the existing rocky ground assets on the fine detail domain. */
 export const TALUS_DETAIL_PATHS = {

@@ -11,7 +11,8 @@ import {
   Vector2,
   WebGLRenderTarget
 } from 'three'
-import { SceneCloudRuntime } from '@/core/clouds/SceneCloudRuntime'
+import { SceneCloudRuntime, type SceneCloudRuntimeDeps } from '@/core/clouds/SceneCloudRuntime'
+import type { CloudQuality } from '@/core/clouds/SceneCloudConfig'
 import { CloudRegistry, type CloudBodyEntry } from '@/core/services/CloudRegistry'
 import { createEarthCloudProfile } from '@/core/clouds/profiles/earthCloudProfile'
 import { bindResourceStorageContext, resourceStorage } from '@/core/services/ResourceStorage'
@@ -98,6 +99,8 @@ function fixture(pending = false) {
   const counts = { cloudUpdates: 0, shadowUpdates: 0 }
   const backend = {
     hasPendingLinks: false,
+    quality: 'medium' as CloudQuality,
+    createQualityVariant: vi.fn(),
     shadowCascadeCount: 3,
     prepare: vi.fn(() => true),
     get updateCounts() {
@@ -121,7 +124,12 @@ function fixture(pending = false) {
     setSize: vi.fn(),
     dispose: vi.fn()
   }
-  const createBackend = vi.fn(() => backend),
+  const createBackend = vi.fn<SceneCloudRuntimeDeps['createBackend']>(
+      (_frame, _atmosphere, _maps, _profile, quality) => {
+        backend.quality = quality
+        return backend
+      }
+    ),
     runtime = new SceneCloudRuntime(registry, { prepare, createBackend })
   const begin = (lens = false, delta = 0.016) => {
     const atmo = snapshot()
@@ -227,6 +235,43 @@ describe('scene cloud runtime', () => {
     try {
       for (let i = 0; i < 4; i++) expect(f.begin()).not.toBeNull()
       expect(programKeyReads).toBe(0)
+    } finally {
+      f.runtime.dispose()
+    }
+  })
+  it('reuses one local camera per body while refreshing motion, projection and registration', () => {
+    const f = fixture(),
+      other = new Object3D(),
+      far = { ...f.receiver, setEndpoint: vi.fn() }
+    other.position.x = f.body.object.position.x + SpaceScale
+    const remote = { ...f.body, actorId: 29, object: other, getSurface: () => other }
+    f.registry.register(remote)
+    f.registry.bindReceiver(remote.actorId, far)
+    const clone = vi.spyOn(f.camera, 'clone')
+    try {
+      const first = f.begin()!
+      const local = first.frame.camera,
+        remoteCamera = far.setEndpoint.mock.lastCall![0].camera
+      expect(local).not.toBe(remoteCamera)
+      clone.mockClear()
+      f.camera.position.x += SpaceScale / 1000
+      f.camera.zoom = 1.5
+      f.camera.filmOffset = 0.2
+      f.camera.setViewOffset(40, 20, 2, 1, 20, 10)
+      const next = f.begin()!
+      expect(clone).not.toHaveBeenCalled()
+      expect(next).not.toBe(first)
+      expect(next.frame.camera).toBe(local)
+      expect(far.setEndpoint.mock.lastCall![0].camera).toBe(remoteCamera)
+      expect(local.position.x).toBeCloseTo(1)
+      expect(remoteCamera.position.x).toBeCloseTo(-999)
+      expect(local.zoom).toBe(f.camera.zoom)
+      expect(local.filmOffset).toBe(f.camera.filmOffset)
+      expect(local.view).toEqual(f.camera.view)
+      expect(local.view).not.toBe(f.camera.view)
+      expect(f.runtime.renderVolume({} as never, {} as never, first, {} as never)).toBeNull()
+      f.registry.register({ ...f.body })
+      expect(f.begin()!.frame.camera).not.toBe(local)
     } finally {
       f.runtime.dispose()
     }
@@ -565,7 +610,175 @@ describe('scene cloud runtime', () => {
     f.runtime.setSize(100, 100)
     expect(f.backend.setSize).not.toHaveBeenCalled()
   })
-  it.each(['scenario', 'quality', 'context', 'dispose', 'eviction', 'bitmap'] as const)(
+  it('finishes the same source preparation across rapid quality changes', async () => {
+    const f = fixture(true)
+    const dispose = vi.spyOn(f.prepared, 'dispose')
+    try {
+      expect(f.begin()).toBeNull()
+      f.runtime.setOptions(true, 'low')
+      expect(f.begin()).toBeNull()
+      f.runtime.setOptions(true, 'high')
+      f.complete()
+      await Promise.resolve()
+      const plan = f.begin()!
+      expect(f.prepare).toHaveBeenCalledOnce()
+      expect(plan).not.toBeNull()
+      expect(f.runtime.prepareVolume({} as never, {} as never, plan)).toBe(true)
+      expect(f.createBackend).toHaveBeenCalledWith(plan.frame, f.entry, f.prepared, 'terrestrial', 'high')
+      expect(dispose).not.toHaveBeenCalled()
+    } finally {
+      f.runtime.dispose()
+    }
+  })
+  it('resumes the warm volume when a camera briefly looks away from the cloud shell', () => {
+    const f = fixture(), input = new WebGLRenderTarget()
+    const sourceDispose = vi.spyOn(f.prepared, 'dispose')
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(100)
+    try {
+      f.camera.position.z = ((f.body.datumRadiusMeters + 12000) * SpaceScale) / 1000
+      const first = f.begin()!
+      expect(f.runtime.prepareVolume({} as never, input, first)).toBe(true)
+      f.camera.rotation.y = Math.PI
+      expect(f.begin()).toBeNull()
+      expect(f.runtime.diagnostics).toMatchObject({ actorId: null, effectiveWeight: 0 })
+      expect(f.runtime.prepareVolume({} as never, input, first)).toBe(false)
+      clock.mockReturnValue(250)
+      f.camera.rotation.y = 0
+      const returned = f.begin()!
+      expect(f.runtime.prepareVolume({} as never, input, returned)).toBe(true)
+      expect(f.prepare).toHaveBeenCalledOnce()
+      expect(f.createBackend).toHaveBeenCalledOnce()
+      expect(sourceDispose).not.toHaveBeenCalled()
+
+      f.camera.rotation.y = Math.PI
+      expect(f.begin()).toBeNull()
+      clock.mockReturnValue(2250)
+      expect(f.begin()).toBeNull()
+      expect(sourceDispose).toHaveBeenCalledOnce()
+      expect(f.backend.dispose).toHaveBeenCalledOnce()
+    } finally {
+      clock.mockRestore()
+      f.runtime.dispose()
+      input.dispose()
+    }
+  })
+  it('retires GPU work beyond the cutoff while the same weather can be reused on a quick return', () => {
+    const f = fixture(), input = new WebGLRenderTarget()
+    const dispose = vi.spyOn(f.prepared, 'dispose')
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(100)
+    try {
+      const z = f.camera.position.z
+      expect(f.runtime.prepareVolume({} as never, input, f.begin()!)).toBe(true)
+      f.camera.position.z = ((f.body.datumRadiusMeters + 151000) * SpaceScale) / 1000
+      expect(f.begin()).toBeNull()
+      expect(f.backend.dispose).toHaveBeenCalledOnce()
+      f.camera.position.z = z
+      expect(f.runtime.prepareVolume({} as never, input, f.begin()!)).toBe(true)
+      expect(f.prepare).toHaveBeenCalledOnce()
+      expect(f.createBackend).toHaveBeenCalledTimes(2)
+      f.camera.position.z = ((f.body.datumRadiusMeters + 151000) * SpaceScale) / 1000
+      expect(f.begin()).toBeNull()
+      resourceStorage.deleteTexture('runtime-test')
+      expect(dispose).toHaveBeenCalledOnce()
+      f.camera.position.z = z
+      expect(f.begin()).toBeNull()
+      expect(f.runtime.diagnostics.reason).toBe('resources')
+    } finally {
+      clock.mockRestore()
+      f.runtime.dispose()
+      input.dispose()
+    }
+  })
+  it('retires a suspended volume if its atmosphere generation changes', () => {
+    const f = fixture(), input = new WebGLRenderTarget()
+    const dispose = vi.spyOn(f.prepared, 'dispose')
+    try {
+      f.camera.position.z = ((f.body.datumRadiusMeters + 12000) * SpaceScale) / 1000
+      expect(f.runtime.prepareVolume({} as never, input, f.begin()!)).toBe(true)
+      f.camera.rotation.y = Math.PI
+      expect(f.begin()).toBeNull()
+      f.entry.generation++
+      expect(f.begin()).toBeNull()
+      expect(f.backend.dispose).toHaveBeenCalledOnce()
+      expect(dispose).toHaveBeenCalledOnce()
+    } finally {
+      f.runtime.dispose()
+      input.dispose()
+    }
+  })
+  it('keeps drawing the active quality until the replacement shaders and receivers are ready', () => {
+    const f = fixture()
+    const high = { ...f.backend, quality: 'high', prepare: vi.fn(() => false), dispose: vi.fn() }
+    const low = { ...high, quality: 'low', dispose: vi.fn() }
+    f.backend.createQualityVariant.mockReturnValueOnce(low).mockReturnValueOnce(high)
+    const input = new WebGLRenderTarget(),
+      renderer = {} as never
+    const sourceDispose = vi.spyOn(f.prepared, 'dispose')
+    const draw = (receiversReady = true) => {
+      const plan = f.begin(false, 0.05)!
+      expect(f.runtime.prepareVolume(renderer, input, plan, () => receiversReady)).toBe(true)
+      const output = f.runtime.renderVolume(renderer, input, plan, {
+        serial: plan.frame.serial,
+        viewport: size,
+        texture: input.texture,
+        sceneLogFarFactor: 1,
+        sceneUnitsToMeters: 1
+      })!
+      f.runtime.useEndpoint(plan, output)
+      return f.runtime.diagnostics.effectiveWeight
+    }
+    try {
+      for (let i = 0; i < 14; i++) draw()
+      f.runtime.setOptions(true, 'low')
+      expect(draw()).toBe(1)
+      f.runtime.setOptions(true, 'high')
+      expect(draw()).toBe(1)
+      expect(low.dispose).toHaveBeenCalledOnce()
+      high.prepare.mockReturnValue(true)
+      expect(draw(false)).toBe(1)
+      expect(f.backend.dispose).not.toHaveBeenCalled()
+      expect(draw()).toBe(1)
+      expect(f.backend.dispose).toHaveBeenCalledOnce()
+      expect(f.prepare).toHaveBeenCalledOnce()
+      expect(sourceDispose).not.toHaveBeenCalled()
+    } finally {
+      f.runtime.dispose()
+      input.dispose()
+    }
+    expect(high.dispose).toHaveBeenCalledOnce()
+    expect(sourceDispose).toHaveBeenCalledOnce()
+  })
+  it.each(['disable', 'eviction', 'context'] as const)(
+    'releases both qualities and their shared source on %s during warmup',
+    (cause) => {
+      const f = fixture()
+      const next = { ...f.backend, quality: 'high', prepare: vi.fn(() => false), dispose: vi.fn() }
+      const sourceDispose = vi.spyOn(f.prepared, 'dispose')
+      f.backend.createQualityVariant.mockReturnValue(next)
+      const renderer = {} as never
+      const input = new WebGLRenderTarget()
+      try {
+        expect(f.runtime.prepareVolume(renderer, input, f.begin()!)).toBe(true)
+        f.runtime.setOptions(true, 'high')
+        const plan = f.begin()!
+        expect(f.runtime.prepareVolume(renderer, input, plan)).toBe(true)
+        expect(next.prepare).toHaveBeenCalledOnce()
+        expect(f.runtime.activeQuality).toBe('medium')
+        if (cause === 'disable') f.runtime.setOptions(false, 'high')
+        if (cause === 'eviction') resourceStorage.deleteTexture('runtime-test')
+        if (cause === 'context') f.runtime.setContextLost(true)
+        expect(f.runtime.activeQuality).toBeNull()
+        expect(f.runtime.prepareVolume(renderer, input, plan)).toBe(false)
+      } finally {
+        f.runtime.dispose()
+        input.dispose()
+      }
+      expect(f.backend.dispose).toHaveBeenCalledOnce()
+      expect(next.dispose).toHaveBeenCalledOnce()
+      expect(sourceDispose).toHaveBeenCalledOnce()
+    }
+  )
+  it.each(['scenario', 'disable', 'context', 'dispose', 'eviction', 'bitmap'] as const)(
     'rejects ignored-abort preparation after %s',
     async (kind) => {
       const f = fixture(true)
@@ -574,7 +787,7 @@ describe('scene cloud runtime', () => {
       const dispose = vi.spyOn(f.prepared, 'dispose')
       f.begin()
       if (kind === 'scenario') f.runtime.resetScenario()
-      if (kind === 'quality') f.runtime.setOptions(true, 'low')
+      if (kind === 'disable') f.runtime.setOptions(false, 'low')
       if (kind === 'context') f.runtime.setContextLost(true)
       if (kind === 'dispose') f.runtime.dispose()
       if (kind === 'eviction') resourceStorage.deleteTexture('runtime-test')
@@ -609,8 +822,25 @@ describe('scene cloud runtime', () => {
     })
     f.runtime.setOptions(false, 'medium')
     expect(events.indexOf('clear')).toBeLessThan(events.indexOf('dispose'))
-    f.begin()
+    expect(f.receiver.setEndpoint).toHaveBeenLastCalledWith(null, null)
     expect(f.receiver.setFarMap.mock.lastCall!.slice(0, 2)).toEqual([null, null])
+    const clone = vi.spyOn(f.camera, 'clone')
+    f.receiver.setEndpoint.mockClear()
+    f.receiver.setFarMap.mockClear()
+    expect(f.begin()).toBeNull()
+    expect(f.begin()).toBeNull()
+    expect(clone).not.toHaveBeenCalled()
+    expect(f.receiver.setEndpoint).not.toHaveBeenCalled()
+    expect(f.receiver.setFarMap).not.toHaveBeenCalled()
+    expect(f.runtime.diagnostics).toMatchObject({
+      reason: 'off',
+      actorId: null,
+      requestedWeight: 0,
+      effectiveWeight: 0
+    })
+    f.runtime.setOptions(true, 'medium')
+    expect(f.begin()?.frame.serial).toBe(4)
+    expect(f.receiver.setFarMap.mock.lastCall?.[1]).toBeTruthy()
     f.runtime.dispose()
     target.dispose()
   })

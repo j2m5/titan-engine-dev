@@ -1,4 +1,5 @@
 import type { Actor } from '@/core/models/Actor'
+import { brownDwarfSpectralType } from '@/core/models/brownDwarfSpectrum'
 import { OrientationModel } from '@/core/libs/OrientationModel'
 import { KeplerianModel } from '@/core/libs/KeplerianModel'
 import { SolarMass } from '@/core/constants'
@@ -12,7 +13,8 @@ const C_SI: number = 299792458
 const EARTH_MASS_KG: number = 5.972e24
 const JUPITER_MASS_KG: number = 1.898e27
 const EARTH_RADIUS_KM: number = 6371
-const JUPITER_RADIUS_KM: number = 69911
+/** Номинальный экваториальный радиус IAU B3, в тех же единицах, что радиусы в каталоге. */
+const JUPITER_RADIUS_KM: number = 71492
 const SUN_RADIUS_KM: number = 695700
 /** Эффективная температура Солнца, K — нормировка светимости */
 const SUN_TEMPERATURE_K: number = 5772
@@ -58,6 +60,9 @@ function physicsOf(actor: Actor, kind: string): BodyPhysics | null {
     escapeKms: blackHole ? null : Math.sqrt((2 * gm) / radiusM) / 1000,
     schwarzschildKm: blackHole ? (2 * gm) / C_SI ** 2 / 1000 : null,
     temperatureK: !blackHole && temperature > 0 ? temperature : null,
+    spectralType: kind === 'brownDwarf'
+      ? brownDwarfSpectralType(actor.renderingObject?.getAttribute('data')?.spectralType)
+      : undefined,
     diskTemperatureK: blackHole && temperature > 0 ? temperature : null,
     luminositySun:
       temperature > 0 && LUMINOUS.includes(kind)

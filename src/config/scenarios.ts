@@ -1,4 +1,4 @@
-import { fromAstronomicalUnits } from '@/core/helpers/scaling'
+import { fromAstronomicalUnits, toThreeJSUnits } from '@/core/helpers/scaling'
 
 export type ScenarioConfig = {
   id: number
@@ -9,6 +9,12 @@ export type ScenarioConfig = {
   skybox: number[]
   defaultCameraPosition: [number, number, number]
   lightSources: number[]
+  /** При старте следуем за этим телом. Смещение камеры задано относительно него, +Z направлена к светилу. */
+  initialTargetId?: number
+  /** Экспозиция отражённого света карликов относительно солнечного потока на 1 а.е. */
+  reflectedLightExposure?: number
+  /** Орбита проявляется при отдалении камеры от одного до двух пороговых расстояний в радиусах тела. */
+  orbitFadeRadii?: number
 }
 
 export const Scenarios: ScenarioConfig[] = [
@@ -76,8 +82,8 @@ export const Scenarios: ScenarioConfig[] = [
     id: 7,
     rootId: 101,
     name: 'Luhman 16 system',
-    description: 'Closest brown dwarf binary: L7.5 and T0.5 components',
-    preview: 'unknown.png',
+    description: 'The nearest brown dwarf binary. Compare the glowing clouds of Luhman 16A (L7.5) and 16B (T0.5).',
+    preview: 'luhman-16.webp',
     skybox: [1, 2, 3, 4, 5, 6],
     defaultCameraPosition: [0, fromAstronomicalUnits(3), fromAstronomicalUnits(3)],
     lightSources: [102, 103]
@@ -182,5 +188,31 @@ export const Scenarios: ScenarioConfig[] = [
     // (7 км) отсюда невидим — к нему летят навигацией, как к Сириусу B
     defaultCameraPosition: [0, fromAstronomicalUnits(0.25), fromAstronomicalUnits(0.25)],
     lightSources: []
+  },
+  {
+    id: 16,
+    rootId: 162,
+    name: 'Gliese 758 system',
+    description: 'Gliese 758 B · T7 ± 1 · 597 K. A late T dwarf reflects the warm light of a Sun-like star on an eccentric orbit.',
+    preview: 'gliese-758.webp',
+    skybox: [1, 2, 3, 4, 5, 6],
+    initialTargetId: 163,
+    defaultCameraPosition: [toThreeJSUnits(140000), toThreeJSUnits(22000), toThreeJSUnits(135000)],
+    lightSources: [166],
+    orbitFadeRadii: 8,
+    reflectedLightExposure: 1400
+  },
+  {
+    id: 17,
+    rootId: 164,
+    name: 'WD 0806−661 system',
+    description: 'WD 0806−661 B · Y · 357 K. A long exposure reveals clouds lit by a distant white dwarf. The 2,500 AU orbit is illustrative.',
+    preview: 'wd-0806-661.webp',
+    skybox: [1, 2, 3, 4, 5, 6],
+    initialTargetId: 165,
+    defaultCameraPosition: [toThreeJSUnits(178000), toThreeJSUnits(41000), toThreeJSUnits(163000)],
+    lightSources: [167],
+    orbitFadeRadii: 8,
+    reflectedLightExposure: 5e9
   }
 ]

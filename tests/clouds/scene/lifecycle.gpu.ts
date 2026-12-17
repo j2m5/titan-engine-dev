@@ -392,9 +392,18 @@ export async function run(): Promise<SceneCloudProbeReport> {
     phase('pre-cloud borrowed ownership baseline')
     settings.showClouds = true
     await draw()
+    const persistentTargets = new Set([
+      ...baselineTextures.map(({ uuid }) => uuid),
+      post.composer!.inputBuffer.texture.uuid,
+      post.composer!.outputBuffer.texture.uuid
+    ])
+    const cloudTargets = allocated().filter(({ uuid, labels }) => labels.includes('target') && !persistentTargets.has(uuid))
+    check(cloudTargets.length >= 7, 'active clouds allocated near and depth targets')
     settings.showClouds = false
     post.render(0)
     const nearOffRetained = { ...renderer.info.memory }
+    const stillAllocated = new Set(allocated().map(({ uuid }) => uuid))
+    check(cloudTargets.every(({ uuid }) => !stillAllocated.has(uuid)), 'off releases the active cloud render targets')
     const counts = runtime.diagnostics
     post.render(0)
     check(
@@ -405,10 +414,24 @@ export async function run(): Promise<SceneCloudProbeReport> {
     )
     settings.showClouds = true
     await draw()
+    const activeBackend = () => Reflect.get(runtime, 'backend') as SceneCloudBackend
+    const preparedCount = ownedPrepared.length
+    const noise = Reflect.get(activeBackend(), 'noise')
     for (const quality of ['low', 'high', 'medium'] as const) {
       settings.cloudQuality = quality
-      await draw()
-      check(runtime.diagnostics.effectiveWeight > 0, `${quality} fresh output`)
+      const deadline = performance.now() + 60000
+      let minWeight = 1
+      do {
+        post.render(1 / 60)
+        minWeight = Math.min(minWeight, runtime.diagnostics.effectiveWeight)
+        if (runtime.error || performance.now() > deadline) throw Error(`${quality} handover: ${String(runtime.error)}`)
+        if (runtime.activeQuality !== quality) await frame()
+      } while (runtime.activeQuality !== quality)
+      check(minWeight > 0, `${quality} retained live volume during warmup`)
+      check(
+        ownedPrepared.length === preparedCount && Reflect.get(activeBackend(), 'noise') === noise,
+        `${quality} retained prepared maps and procedural textures`
+      )
       phase(`${quality} quality fresh output`)
     }
     report.cases.push('quality-and-off')
@@ -524,7 +547,7 @@ export async function run(): Promise<SceneCloudProbeReport> {
     }
     // A same-ID bitmap mutation without a storage event must be detected before publication.
     deferred = true
-    settings.cloudQuality = 'medium'
+    source.needsUpdate = true
     post.render(0)
     source.image = { data: new Uint8Array([200, 200, 200, 255]), width: 1, height: 1 }
     source.needsUpdate = true
@@ -570,7 +593,7 @@ export async function run(): Promise<SceneCloudProbeReport> {
     )
     report.cases.push('independent-far-color')
     deferred = true
-    settings.cloudQuality = 'high'
+    source.needsUpdate = true
     post.render(0)
     const scenarioJob = ownedPrepared.at(-1)!
     post.dispose()

@@ -1,4 +1,7 @@
 import { type PerspectiveCamera, type ShaderMaterial, Vector3 } from 'three'
+import { checkFoamLighting } from './foamLighting.gpu'
+import { checkWavePackets } from './wavePackets.gpu'
+import { OCEAN_WARP_K, OCEAN_WARP_STRENGTH, OCEAN_WAVES } from '@/core/materials/shaders/lib/chunks/waterOceanMath'
 
 interface OceanRegressionContext {
   material: ShaderMaterial
@@ -19,8 +22,45 @@ function replace(source: string, anchor: string, replacement: string): string {
   return source.replace(anchor, replacement)
 }
 
+function checkGrazingReflection(material: ShaderMaterial, read: () => Float32Array) {
+  const original = material.fragmentShader, roughness = material.uniforms.uWaterRoughness.value
+  try {
+    // A surface with equal slopes along and across the line of sight makes
+    // directional masking measurable independently of the particular wave seed.
+    let shader = replace(original, 'void main() {', 'void main() { vec3 measuredSlope = vec3(0.0);')
+    shader = replace(shader, 'const float sunRippleGain =', `
+      vec3 crossView = normalize(cross(oceanUp, oceanView));
+      vec3 alongView = cross(crossView, oceanUp);
+      ocean.gradient = -0.2 * (crossView + alongView);
+      fineRipple = vec3(0.0);
+      const float sunRippleGain =`)
+    shader = replace(shader, 'float oceanMu =', `
+      measuredSlope = vec3(vec2(dot(oceanNormal, alongView), dot(oceanNormal, crossView)) / dot(oceanNormal, oceanUp),
+        dot(oceanView, oceanUp));
+      float oceanMu =`)
+    material.fragmentShader = replace(shader, 'gl_FragColor = vec4(color, alpha);', 'gl_FragColor = vec4(measuredSlope, 1.0);')
+    material.needsUpdate = true
+    material.uniforms.uWaterRoughness.value = 0.2
+    const pixels = read()
+    let count = 0
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (!(pixels[i + 2] > 0 && pixels[i + 2] < 0.05)) continue
+      if (!(pixels[i] >= -1e-4 && pixels[i] < 0.1 && Math.abs(pixels[i + 1] - 0.2) < 1e-4))
+        throw new Error(`Grazing reflection slope along/across the view: ${pixels[i]}, ${pixels[i + 1]}`)
+      count++
+    }
+    if (count < 100) throw new Error(`Insufficient grazing reflection pixels: ${count}`)
+  } finally {
+    material.uniforms.uWaterRoughness.value = roughness
+    material.fragmentShader = original
+    material.needsUpdate = true
+  }
+}
+
 /** Instruments actual production output; no duplicate surface/lighting implementation. */
 export function checkOceanRegressions({ material, camera, height, read, setView }: OceanRegressionContext) {
+  const packetError = checkWavePackets(material, read, height)
+  const foamLighting = checkFoamLighting({ material, read, setView })
   const failures: string[] = []
   const check = (condition: boolean, message: string): void => { if (!condition) failures.push(message) }
   const uniforms = material.uniforms
@@ -44,6 +84,48 @@ export function checkOceanRegressions({ material, camera, height, read, setView 
     camera.updateProjectionMatrix()
     uniforms.uWaterPixelAngle.value = 2 * Math.tan(camera.fov * Math.PI / 360) / height
     setView(10, 1000)
+    checkGrazingReflection(material, read)
+    // Some spread-spectrum headings resolve across the elongated pixels.
+    // Classify the fully unresolved pixels from their actual rasterized axes,
+    // independently of the GLSL filter, before requiring zero wave height.
+    const derivativeField = (axis: 'x' | 'y'): Float32Array => {
+      setShader(replace(original, 'gl_FragColor = vec4(color, alpha);',
+        `vec3 auditDerivative = dFd${axis}(vDetailPos * WATER_METERS_PER_UNIT);
+         gl_FragColor = vec4(0.5 + 0.5 * auditDerivative / (1.0 + abs(auditDerivative)), length(vViewPosition) * WATER_METERS_PER_UNIT);`))
+      return read()
+    }
+    const derivativeX = derivativeField('x'), derivativeY = derivativeField('y')
+    const unresolvedPixels = new Set<number>()
+    let footprintPixels = 0
+    for (let i = 0; i < derivativeX.length; i += 4) {
+      if (derivativeX[i + 3] < 900 || derivativeX[i + 3] > 1100) continue
+      const decode = (v: number): number => { const s = 2 * v - 1; return s / (1 - Math.abs(s)) }
+      const dx = [0, 1, 2].map(c => decode(derivativeX[i + c]))
+      const dy = [0, 1, 2].map(c => decode(derivativeY[i + c]))
+      check([...dx, ...dy].every(Number.isFinite), 'Non-finite grazing pixel derivative readback')
+      const dot = (a: readonly number[], b: readonly number[]): number => a.reduce((s, v, c) => s + v * b[c], 0)
+      let minimumPhaseFootprint = Infinity
+      for (const wave of OCEAN_WAVES) {
+        const k = wave.direction.map(v => 2 * Math.PI * v / wave.period)
+        // Triangle inequality bounds every warp phase, including both parallax
+        // queries. Propagate a conservative encoding error of four float ULPs.
+        const lowerBound = Math.max(...[dx, dy].map((d, axis) => {
+          const encoded = axis === 0 ? derivativeX : derivativeY
+          const rounding = d.reduce((sum, v, c) => {
+            const error = Math.max(Math.abs(decode(encoded[i + c] - 4 * 2 ** -23) - v),
+              Math.abs(decode(encoded[i + c] + 4 * 2 ** -23) - v))
+            return sum + error * (Math.abs(k[c]) + OCEAN_WARP_STRENGTH * Math.abs(OCEAN_WARP_K[c]))
+          }, 0)
+          return Math.abs(dot(k, d)) - OCEAN_WARP_STRENGTH * Math.abs(dot(OCEAN_WARP_K, d)) - rounding
+        }))
+        minimumPhaseFootprint = Math.min(minimumPhaseFootprint, lowerBound)
+      }
+      if (minimumPhaseFootprint > Math.PI) unresolvedPixels.add(i)
+      footprintPixels++
+    }
+    check(footprintPixels > 100, `Grazing footprint fixture has too few pixels: ${footprintPixels}`)
+    check(unresolvedPixels.size > 100,
+      `Grazing fixture has too few independently verified unresolved pixels: ${unresolvedPixels.size}`)
     let instrumented = replace(original, 'void main() {', 'void main() {\n float auditHeight = 0.0;')
     instrumented = replace(instrumented, 'float oceanAlpha2 =', 'auditHeight = ocean.height;\n float oceanAlpha2 =')
     instrumented = replace(instrumented, 'gl_FragColor = vec4(color, alpha);',
@@ -51,6 +133,7 @@ export function checkOceanRegressions({ material, camera, height, read, setView 
     setShader(instrumented)
     const field = read()
     for (let i = 0; i < field.length; i += 4) {
+      if (!unresolvedPixels.has(i)) continue
       if (field[i + 3] === 0 || field[i + 1] < 900 || field[i + 1] > 1100) continue
       grazingHeight = Math.max(grazingHeight, field[i])
       grazingPixels++
@@ -153,5 +236,5 @@ export function checkOceanRegressions({ material, camera, height, read, setView 
     uniforms.uEclipseUmbra.value[0].set(0, 0, 0, 0)
   }
   if (failures.length) throw new Error(failures.join('\n'))
-  return { grazingHeight, grazingPixels, eclipseSky, partialError, hdrPixels, fallbackError }
+  return { packetError, foamLighting, grazingHeight, grazingPixels, eclipseSky, partialError, hdrPixels, fallbackError }
 }

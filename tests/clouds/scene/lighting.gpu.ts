@@ -360,6 +360,23 @@ void main() {
     report.cases.push('neutral-empty-shadow-rays')
     checkSceneCloudCurrentNumerics(renderer, activeEffect().cloudsPass.currentMaterial.fragmentShader, check)
     report.cases.push('current-ray-intervals')
+    const primary = activeEffect().cloudsPass.currentMaterial.fragmentShader
+    const march = primary.indexOf('vec4 marchClouds(')
+    const startStep = primary.indexOf('float maxRayDistance =', march)
+    const endStep = primary.indexOf('float rayDistance =', startStep)
+    check(march >= 0 && startStep > march && endStep > startStep, 'primary step precedes the first sample')
+    const stepShader = `uniform vec2 rayNearFar;
+      void main() {
+        const float minStepSize = 50.0, perspectiveStepScale = 1.0;
+        const int maxIterationCount = 512;
+        ${primary.slice(startStep, endStep)}
+        gl_FragColor = vec4(stepSize);
+      }`
+    for (const [length, expected] of [[4000, 50], [51200, 100], [204800, 150]]) {
+      const [step] = draw(stepShader, { rayNearFar: { value: new Vector2(8192, 8192 + length) } })
+      check(step === expected, `Earth ray of ${length} m uses a ${expected} m primary step`)
+    }
+    report.cases.push('earth-adaptive-primary-step')
     checkSceneCloudDensityProfile(activeEffect().cloudsPass.currentMaterial.fragmentShader, draw, check)
     report.cases.push('linear-density-profile')
     checkSceneCloudStationaryWeather(activeEffect().cloudsPass.currentMaterial.fragmentShader, draw, check)

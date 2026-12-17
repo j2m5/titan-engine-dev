@@ -1,5 +1,5 @@
 import { describe, expect, it, afterEach, vi } from 'vitest'
-import { Color, Texture, Vector2, Vector3 } from 'three'
+import { Color, RedIntegerFormat, Texture, UnsignedShortType, Vector2, Vector3 } from 'three'
 import { WaterMaterial } from '@/core/renderables/Water/WaterMaterial'
 import { WaterShaderTemplate } from '@/core/materials/shaders/lib/WaterShaderTemplate'
 import { AbstractShader } from '@/core/materials/shaders/AbstractShader'
@@ -138,6 +138,31 @@ function seedSlopeTexture(): void {
   texture.image = { width: 4, height: 2 }
   resourceStorage.addTexture(texture)
 }
+
+describe('native water bathymetry', () => {
+  it('uses the terrain samples and authored water level through streaming resets and cloud depth capture', () => {
+    const map = { width: 4, height: 2, minMeters: -100, maxMeters: 300, data: new Uint16Array([0, 100, 200, 300, 400, 500, 600, 700]) }
+    const material = new WaterMaterial(stubActor({ data: {}, slopeResource: false }), null, undefined, {
+      bathymetry: { map, waterLevelMeters: 30 }
+    })
+    const texture = material.uniforms.uWaterHeightMap.value
+    expect(texture?.image.data).toBe(map.data)
+    expect(texture.format).toBe(RedIntegerFormat)
+    expect(texture.type).toBe(UnsignedShortType)
+    expect(material.uniforms.uWaterHeightDecode.value.toArray()).toEqual([130, 400 / 65535, 150, 550])
+    const dispose = vi.fn()
+    texture.addEventListener('dispose', dispose)
+    for (const sync of [() => material.updateMaterial(), () => material.resetMaterial()]) {
+      sync()
+      expect(material.defines).toMatchObject({ USE_WATER_DEPTH: '1', USE_WATER_HEIGHT: '1' })
+      const receiver = material.getSceneCloudDepthMaterial(new Texture(), new Vector2(4, 4))
+      expect(receiver.defines.USE_WATER_HEIGHT).toBe('1')
+      expect(receiver.uniforms.uWaterHeightMap.value).toBe(texture)
+    }
+    material.dispose()
+    expect(dispose).toHaveBeenCalledTimes(1)
+  })
+})
 
 function seedWaterNormalTexture(): void {
   const texture = new Texture()

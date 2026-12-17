@@ -211,6 +211,10 @@ export function resolveCloudConfig(value: unknown, availableResourceIds: Readonl
   }
   const config = {
     enabled: true as const,
+    ...(data.adaptiveRayStep !== undefined && {
+      adaptiveRayStep: reader.boolean(data.adaptiveRayStep, 'adaptiveRayStep')
+    }),
+    ...(data.powderScale !== undefined && { powderScale: reader.number(data.powderScale, 'powderScale', 0, 1) }),
     farAppearance: reader.choice(data.farAppearance, 'farAppearance', ['base-texture', 'surface-map']),
     mapping,
     lod: { fullDistanceMeters, cutoffDistanceMeters },

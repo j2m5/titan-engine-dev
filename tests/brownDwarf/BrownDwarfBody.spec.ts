@@ -1,4 +1,6 @@
-import { PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three'
+import { BackSide, Mesh, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three'
+import { disposeSceneTree } from '@/core/lifecycle/disposeSceneTree'
+import { J2000 } from '@/core/constants'
 import { Actor } from '@/core/models/Actor'
 import { BrownDwarf } from '@/core/renderables/BrownDwarf/BrownDwarf'
 import { BrownDwarfShaderTemplate } from '@/core/renderables/BrownDwarf/BrownDwarfShaderTemplate'
@@ -16,10 +18,10 @@ const fakeRenderer = {
   render: () => {}
 } as unknown as WebGLRenderer
 
-function stubActor(): Actor {
+function stubActor(data: Record<string, number> = {}): Actor {
   return {
     getAttribute: (_key: string, def?: unknown): unknown => def ?? 'Dwarf',
-    renderingObject: { getAttribute: () => ({ bandCount: 9 }) },
+    renderingObject: { getAttribute: () => ({ bandCount: 9, ...data }) },
     physicalObject: {
       getAttribute: (key: string, def?: unknown): unknown => (key === 'radius' ? 69900 : key === 'temperature' ? 1600 : def)
     }
@@ -42,8 +44,6 @@ describe('тело коричневого карлика', () => {
   })
 
   it('поле считается один раз на фрагмент: параллакс берёт отдельную дешёвую высоту', () => {
-    // Полный bdField — девятнадцать октав; звать его ради одного канала
-    // высоты значит выбрасывать восемнадцать
     const source = BrownDwarfShaderTemplate.fragmentShader
 
     expect((source.match(/bdField\(/g) ?? []).length).toBe(1)
@@ -109,15 +109,32 @@ describe('тело коричневого карлика', () => {
     body.dispose()
   })
 
-  it('время доезжает в юниформ и не трогает толщу', () => {
-    const body = new BrownDwarf(stubActor())
-    const before = body.material.uniforms.uOpticalDepth.value
+  it('погода воспроизводится при перемотке, паузе и переходе через J2000', () => {
+    const body = new BrownDwarf(stubActor({ weatherPeriodHours: 48 }))
+    const camera = new PerspectiveCamera()
+    const phaseAt = (days: number, elapsed: number): number => {
+      body.updateObject({ delta: 0.016, epoch: J2000 + days, elapsed, camera })
+      return body.material.uniforms.uWeatherPhase.value
+    }
 
-    body.updateObject({ delta: 0.016, epoch: 0, elapsed: 9999, camera: new PerspectiveCamera() })
+    try {
+      const first = phaseAt(0.5, 1)
+      expect(first).toBeCloseTo(Math.PI / 2)
+      expect(phaseAt(0.5, 9999)).toBe(first)
+      expect(phaseAt(-0.5, 10000)).toBeCloseTo(1.5 * Math.PI)
+      expect(phaseAt(0.5, 10001)).toBe(first)
+      expect(phaseAt(100000.5, 10002)).toBeCloseTo(first)
+      expect(phaseAt(2, 10003)).toBe(0)
+      expect(body.material.uniforms.uOpticalDepth.value).toBe(3)
+    } finally {
+      body.dispose()
+    }
+  })
 
-    expect(body.material.uniforms.time.value).toBeCloseTo(9999)
-    expect(body.material.uniforms.uOpticalDepth.value).toBe(before)
-
+  it('нулевой период замораживает эволюцию облаков', () => {
+    const body = new BrownDwarf(stubActor({ weatherPeriodHours: 0 }))
+    body.updateObject({ delta: 0, epoch: J2000 - 20.25, elapsed: 87, camera: new PerspectiveCamera() })
+    expect(body.material.uniforms.uWeatherPhase.value).toBe(0)
     body.dispose()
   })
 
@@ -151,6 +168,25 @@ describe('тело коричневого карлика', () => {
     expect(BrownDwarfShaderTemplate.fragmentShader).not.toContain('bdTransmit(')
     expect(BrownDwarfShaderTemplate.fragmentShader).not.toContain('bdCompose(')
     expect(BrownDwarfShaderTemplate.fragmentShader).not.toContain('smoothstep')
+  })
+
+  it('дымка делит геометрию с телом при смене детализации и не пишет глубину', () => {
+    const body = new BrownDwarf(stubActor())
+    const shell = body.children.find(mesh => mesh.name === 'BrownDwarfHaze') as Mesh
+    expect(shell).toBeDefined()
+    expect(shell.geometry).toBe(body.geometry)
+    expect(shell.material).toMatchObject({ depthWrite: false, depthTest: true, transparent: true, side: BackSide })
+    const geometry = body.geometry
+    const camera = new PerspectiveCamera()
+    camera.position.z = body.geometry.boundingSphere?.radius ?? 0
+    body.updateObject({ delta: 0, epoch: J2000, elapsed: 0, camera })
+    expect(body.geometry).not.toBe(geometry)
+    expect(shell.geometry).toBe(body.geometry)
+    const dispose = vi.spyOn(shell.material as typeof body.material, 'dispose')
+    const geometryDispose = vi.spyOn(body.geometry, 'dispose')
+    disposeSceneTree(body)
+    expect(dispose).toHaveBeenCalledOnce()
+    expect(geometryDispose).toHaveBeenCalledOnce()
   })
 
   it('dispose освобождает геометрию и материал', () => {

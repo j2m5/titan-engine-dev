@@ -1,4 +1,4 @@
-/** Area reduction. A step bounds source samples, even inside one destination pixel. */
+/** Reduce RGBA input to packed coverage or a four-byte color pixel. A step bounds source samples. */
 export function createCloudReduction(
   sw: number,
   sh: number,
@@ -7,11 +7,12 @@ export function createCloudReduction(
   decode: (index: number) => readonly number[],
   channels: number
 ) {
-  const output = new Uint8Array(dw * dh * 4)
+  const stride = channels === 1 ? 1 : 4
+  const output = new Uint8Array(dw * dh * stride)
   const blockWidth = sw / dw,
     blockHeight = sh / dh
   if (Number.isInteger(blockWidth) && blockWidth >= 1 && Number.isInteger(blockHeight) && blockHeight >= 1)
-    return alignedReduction(sw, dw, dh, blockWidth, blockHeight, decode, channels, output)
+    return alignedReduction(sw, dw, dh, blockWidth, blockHeight, decode, channels, stride, output)
   let x = 0,
     y = 0,
     sx = 0,
@@ -48,7 +49,7 @@ export function createCloudReduction(
           sy++
         }
         if (sy >= Math.ceil(y1)) {
-          for (let c = 0; c < channels; c++) output[(y * dw + x) * 4 + c] = Math.round((255 * sums[c]) / area)
+          for (let c = 0; c < channels; c++) output[(y * dw + x) * stride + c] = Math.round((255 * sums[c]) / area)
           started = false
           if (++x === dw) {
             x = 0
@@ -72,6 +73,7 @@ function alignedReduction(
   blockHeight: number,
   decode: (index: number) => readonly number[],
   channels: number,
+  stride: number,
   output: Uint8Array
 ) {
   const area = blockWidth * blockHeight,
@@ -95,7 +97,7 @@ function alignedReduction(
           index += rowSkip
         }
         if (sy === blockHeight) {
-          for (let c = 0; c < channels; c++) output[(y * dw + x) * 4 + c] = Math.round((255 * sums[c]) / area)
+          for (let c = 0; c < channels; c++) output[(y * dw + x) * stride + c] = Math.round((255 * sums[c]) / area)
           sums.fill(0)
           sy = 0
           if (++x === dw) {

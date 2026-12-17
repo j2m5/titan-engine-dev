@@ -45,6 +45,7 @@ function referenceRows(reference: BodyReference): Row[] {
     if (physics.schwarzschildKm !== null) {
       rows.push({ label: 'Schwarzschild radius', value: formatWithUnit(physics.schwarzschildKm, 'km') })
     }
+    if (physics.spectralType) rows.push({ label: 'Spectral type', value: physics.spectralType })
     if (physics.temperatureK !== null)
       rows.push({ label: 'Temperature', value: formatWithUnit(physics.temperatureK, 'K') })
     if (physics.diskTemperatureK !== null)

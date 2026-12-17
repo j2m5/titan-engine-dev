@@ -208,5 +208,8 @@ export const Resources: IResource[] = [
   { id: 249, resourceType: "detailDiffuse", lifecycle: "streamable", path: "terrain/cliff_side_diff.webp", wrapS: 1e3, wrapT: 1e3, colorSpace: "srgb" },
   { id: 250, resourceType: "detailNormal", lifecycle: "streamable", path: "terrain/cliff_side_nor.webp", wrapS: 1e3, wrapT: 1e3 },
   { id: 251, resourceType: "detailArm", lifecycle: "streamable", path: "terrain/cliff_side_arm.webp", wrapS: 1e3, wrapT: 1e3 },
-  { id: 252, resourceType: "detailNormal2", lifecycle: "streamable", path: "terrain/rocky_trail_nor.webp", wrapS: 1e3, wrapT: 1e3 }
+  { id: 252, resourceType: "detailNormal2", lifecycle: "streamable", path: "terrain/rocky_trail_nor.webp", wrapS: 1e3, wrapT: 1e3 },
+  { id: 253, resourceType: "detailDiffuse", lifecycle: "streamable", path: "terrain/dark_rock_diff.webp", wrapS: 1e3, wrapT: 1e3, colorSpace: "srgb" },
+  { id: 254, resourceType: "detailNormal", lifecycle: "streamable", path: "terrain/dark_rock_nor.webp", wrapS: 1e3, wrapT: 1e3 },
+  { id: 255, resourceType: "detailArm", lifecycle: "streamable", path: "terrain/dark_rock_arm.webp", wrapS: 1e3, wrapT: 1e3 }
 ]

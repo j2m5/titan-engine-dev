@@ -39,6 +39,7 @@ import type { SceneCloudOutput } from '@/core/clouds/takram/SceneCloudBackend'
 import type { SurfaceCloudMap } from '@/core/clouds/SceneCloudConfig'
 import type { SceneCloudProbeReport } from './probe'
 import { withSceneCloudMaterials } from '@/core/graphic/clouds/sceneCloudMaterialScope'
+import { checkFarMapSeam } from './farMapSeam.gpu'
 
 // Controlled geometry/model/map/shadow fixtures; the three color materials and their receivers are production code.
 function actor(): Actor {
@@ -213,6 +214,8 @@ export async function run(): Promise<SceneCloudProbeReport> {
     return { coverage, cloud: rgb.map((value, channel) => Math.min(value / coverage, 1) * [0.7, 0.8, 0.9][channel]) }
   }
   try {
+    checkFarMapSeam(check)
+    report.cases.push('far-map-seam-mips')
     // Catalog surface maps use real JPEG/PNG decoding through the production loader.
     // These are deterministic encoded fixtures, not the authored Task9 image assets.
     for (const [actorId, resourceId, mime] of [

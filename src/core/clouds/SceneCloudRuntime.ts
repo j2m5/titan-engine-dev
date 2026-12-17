@@ -67,9 +67,11 @@ export type CloudPassCounts = Pick<
 type Prepared = ReturnType<typeof prepareCloudSource>
 type CloudBackend = Pick<
   SceneCloudBackend,
-  'prepare' | 'render' | 'resetHistory' | 'setSize' | 'dispose' | 'updateCounts' | 'shadowCascadeCount'
+  'prepare' | 'render' | 'resetHistory' | 'setSize' | 'dispose' | 'updateCounts' | 'shadowCascadeCount' | 'quality' | 'createQualityVariant'
 > &
   Partial<Pick<SceneCloudBackend, 'hasPendingLinks'>>
+
+const visibilityGraceMs = 1000
 export interface SceneCloudRuntimeDeps {
   createBackend: (
     frame: CloudFrame,
@@ -98,12 +100,16 @@ export class SceneCloudRuntime {
   private readonly atmosphereGenerations = new Map<AtmosphereEntry, number>()
   private readonly lostAtmospheres = new Map<AtmosphereEntry, number>()
   private selected: CloudBodyEntry | null = null
+  private sourceAtmosphere: AtmosphereEntry | null = null
+  private retainUntil: number | null = null
   private key = ''
   private generation = 0
   private abort: AbortController | null = null
   private prepared: Prepared | null = null
   private backend: CloudBackend | null = null
   private readonly retired = new Set<CloudBackend>()
+  private nextBackend: CloudBackend | null = null
+  private checkedQualityPlan: CloudFramePlan | null = null
   private targetSize: readonly [number, number] | null = null
   private output: SceneCloudOutput | null = null
   private plan: CloudFramePlan | null = null
@@ -130,6 +136,16 @@ export class SceneCloudRuntime {
   public get preparationGeneration(): number {
     return this.generation
   }
+  public get isEnabled(): boolean {
+    return this.enabled
+  }
+  public get hasSuspendedBackend(): boolean {
+    return this.retainUntil !== null && this.backend !== null
+  }
+  /** The selected backend can still be rendering while another quality compiles. */
+  public get activeQuality(): CloudQuality | null {
+    return this.backend?.quality ?? null
+  }
   public constructor(
     private readonly registry: CloudRegistry,
     dependencies: Partial<SceneCloudRuntimeDeps> = {}
@@ -153,8 +169,24 @@ export class SceneCloudRuntime {
   public setOptions(enabled: boolean, quality: CloudQuality): void {
     if (this.disposed) return
     if (this.enabled === enabled && this.quality === quality) return
+    const qualityOnly = this.enabled && enabled
     this.enabled = enabled
     this.quality = quality
+    if (qualityOnly && this.stats.state !== 'error') {
+      this.retireBackend(this.nextBackend)
+      this.nextBackend = null
+      this.plan = null
+      this.output = null
+      this.useEndpoint(null, null)
+      return
+    }
+    if (!enabled) {
+      this.frames.clear()
+      this.selected = null
+      this.stats.actorId = null
+      for (const { sources } of this.sources.values()) sources.dispose()
+      this.sources.clear()
+    }
     this.release()
     if (!enabled) this.clearFarMaps()
   }
@@ -222,6 +254,10 @@ export class SceneCloudRuntime {
   }
   // A planet change can interrupt parallel shader linking. Stop using the old
   // volume immediately, then release the program owner on a later frame.
+  private retireBackend(backend: CloudBackend | null): void {
+    if (!this.contextLost && backend?.hasPendingLinks) this.retired.add(backend)
+    else backend?.dispose()
+  }
   private releaseRetired(force = false): void {
     for (const backend of this.retired) {
       if (!force && backend.hasPendingLinks) continue
@@ -230,24 +266,31 @@ export class SceneCloudRuntime {
     }
   }
   private release(): void {
-    this.activationSeconds = 0
-    this.activationSerial = null
+    this.retainUntil = null
     this.generation++
     this.abort?.abort()
     this.abort = null
+    this.releaseBackend()
+    this.prepared?.dispose()
+    this.prepared = null
+    this.sourceAtmosphere = null
+    this.key = ''
+    this.failedLayout = null
+  }
+  private releaseBackend(): void {
+    this.activationSeconds = 0
+    this.activationSerial = null
     this.output = null
     this.plan = null
     this.stats.effectiveWeight = 0
     // Clear borrowed output handles before their owning targets are destroyed.
     this.useEndpoint(null, null)
-    if (!this.contextLost && this.backend?.hasPendingLinks) this.retired.add(this.backend)
-    else this.backend?.dispose()
+    this.retireBackend(this.nextBackend)
+    this.nextBackend = null
+    this.checkedQualityPlan = null
+    this.retireBackend(this.backend)
     this.backend = null
     this.targetSize = null
-    this.prepared?.dispose()
-    this.prepared = null
-    this.key = ''
-    this.failedLayout = null
     this.history = null
   }
   private fallback(reason: CloudFallbackReason): null {
@@ -276,10 +319,15 @@ export class SceneCloudRuntime {
     this.plan = null
     this.stats.effectiveWeight = 0
     this.stats.requestedWeight = 0
+    if (!this.enabled) {
+      this.stats.state = 'waiting'
+      this.stats.reason = 'off'
+      return null
+    }
     const bodies = this.registry.entries()
     const farFallbacks: Array<{ actorId: number; reason: 'resources' }> = []
     this.stats.farFallbacks = farFallbacks
-    // Far datum frames are current even when volume is off, pending, or unsupported.
+    // The far map still needs a current frame while the volume is pending or outside LOD.
     for (const body of bodies) {
       let owner = this.sources.get(body.actorId)
       if (!owner || owner.body !== body) {
@@ -303,9 +351,19 @@ export class SceneCloudRuntime {
         .receivers(body.actorId)
         .find((receiver) => receiver.getLightSettings)
         ?.getLightSettings?.()
-      const frame = captureCloudFrame(body, camera, viewport, serial, deltaSeconds, sceneLight, sampling)
+      const previous = this.frames.get(body.actorId)
+      const frame = captureCloudFrame(
+        body,
+        camera,
+        viewport,
+        serial,
+        deltaSeconds,
+        sceneLight,
+        sampling,
+        previous?.sceneCamera === camera ? previous.camera : undefined
+      )
       this.frames.set(body.actorId, frame)
-      const map = this.enabled ? body.descriptor.far : null
+      const map = body.descriptor.far
       const source = map ? (owner.sources.read(map.pattern.map.resourceId)?.texture ?? null) : null
       const color =
         map?.pattern.encoding !== 'rgb-cloud-map' && map?.color.kind === 'map'
@@ -321,18 +379,34 @@ export class SceneCloudRuntime {
         receiver.setEndpoint(frame, null)
       }
     }
-    if (!this.enabled) {
-      this.stats.state = 'waiting'
-      return this.fallback('off')
-    }
     const candidates = bodies.map((body) => cloudBodyCandidate(body, camera)).filter((c) => c !== null)
-    const id = selectCloudBody(candidates, this.selected?.actorId ?? null)
+    const previousId = this.selected?.actorId ?? null
+    const id = selectCloudBody(candidates, previousId)
     const body = bodies.find((b) => b.actorId === id) ?? null
-    if (body !== this.selected) {
+    this.stats.actorId = id
+    if (
+      !body &&
+      this.prepared &&
+      !lensActive &&
+      !atmosphereDebugView &&
+      this.stats.state !== 'error' &&
+      this.sourceAtmosphere?.ready &&
+      this.sourceAtmosphere.generation === this.atmosphereGenerations.get(this.sourceAtmosphere)
+    ) {
+      const now = performance.now()
+      this.retainUntil ??= now + visibilityGraceMs
+      if (now < this.retainUntil) {
+        // Outside the distance cutoff only the decoded source is worth retaining.
+        if (this.backend && !candidates.some((candidate) => candidate.actorId === previousId)) this.releaseBackend()
+        this.stats.state = 'waiting'
+        return this.fallback('outside-lod')
+      }
+    }
+    if (body !== this.selected || (this.retainUntil !== null && performance.now() >= this.retainUntil)) {
       this.release()
       this.selected = body
     }
-    this.stats.actorId = id
+    this.retainUntil = null
     if (!body) {
       this.stats.state = bodies.length ? 'waiting' : 'unconfigured'
       return this.fallback(
@@ -361,7 +435,7 @@ export class SceneCloudRuntime {
     const candidate = candidates.find((c) => c.actorId === id)!
     const weight = cloudVolumeOpacity(candidate.shellDistanceMeters, config.lod)
     this.stats.requestedWeight = weight
-    const key = JSON.stringify([body.descriptor, this.quality, slot.entry.actorId, slot.generation])
+    const key = JSON.stringify([body.descriptor, slot.entry.actorId, slot.generation])
     // Retry signatures include receiver shader sources; only build them for a latched failure.
     if (
       this.compilationFailures.current &&
@@ -377,9 +451,10 @@ export class SceneCloudRuntime {
       this.release()
       this.stats.state = 'waiting'
     }
-    if (key !== this.key) {
+    if (key !== this.key || slot.entry !== this.sourceAtmosphere) {
       this.release()
       this.key = key
+      this.sourceAtmosphere = slot.entry
       try {
         assertCloudAppearanceSupport(config)
       } catch (error) {
@@ -446,21 +521,27 @@ export class SceneCloudRuntime {
     this.sources.get(this.selected.actorId)!.sources.poll()
     if (!this.prepared || plan !== this.plan) return null
     try {
-      this.backend ??= this.deps.createBackend(
+      if (
+        this.backend &&
+        this.backend.quality !== this.quality &&
+        this.checkedQualityPlan !== plan &&
+        !this.prepareVolume(renderer, inputBuffer, plan)
+      )
+        return null
+      const backend = (this.backend ??= this.deps.createBackend(
         plan.frame,
         plan.atmosphere,
         this.prepared,
         this.selected.descriptor.qualityProfile,
         this.quality
-      )
-      const backend = this.backend
+      ))
       this.targetSize = [plan.frame.viewport.x, plan.frame.viewport.y]
       const nextHistory: CloudHistoryStamp = {
         actorId: plan.frame.actorId,
         scenarioEpoch: this.scenarioEpoch,
         sourceGeneration: this.generation,
         atmosphereGeneration: plan.atmosphere.generation,
-        quality: this.quality,
+        quality: backend.quality,
         viewport: [plan.frame.viewport.x, plan.frame.viewport.y],
         projection: plan.frame.camera.projectionMatrix.elements.slice(),
         cameraPositionMeters: plan.frame.camera.position.clone(),
@@ -497,7 +578,12 @@ export class SceneCloudRuntime {
       return null
     }
   }
-  public prepareVolume(renderer: WebGLRenderer, input: WebGLRenderTarget, plan: CloudFramePlan): boolean {
+  public prepareVolume(
+    renderer: WebGLRenderer,
+    input: WebGLRenderTarget,
+    plan: CloudFramePlan,
+    receiversReady?: (cascades: number) => boolean
+  ): boolean {
     if (plan !== this.plan || !this.prepared || !this.selected) return false
     try {
       this.backend ??= this.deps.createBackend(
@@ -507,6 +593,20 @@ export class SceneCloudRuntime {
         this.selected.descriptor.qualityProfile,
         this.quality
       )
+      this.checkedQualityPlan = plan
+      if (this.backend.quality !== this.quality) {
+        const next = (this.nextBackend ??= this.backend.createQualityVariant(plan.frame, this.quality))
+        next.setSize(plan.frame.viewport.x, plan.frame.viewport.y)
+        if (next.prepare(renderer, input) && (receiversReady?.(next.shadowCascadeCount) ?? true)) {
+          // Both qualities borrow the same source. Only the new one draws this frame.
+          this.useEndpoint(null, null)
+          this.retireBackend(this.backend)
+          this.backend = next
+          this.nextBackend = null
+          this.history = null
+          return true
+        }
+      }
       if (!this.backend.prepare(renderer, input)) {
         this.deferVolume(plan)
         return false
@@ -525,16 +625,16 @@ export class SceneCloudRuntime {
     return null
   }
   /** Compilation may borrow near materials before any cloud texture is publishable. */
-  public getPreparationMaterialBindings(plan: CloudFramePlan): ReadonlyMap<ShaderMaterial, ShaderMaterial> {
+  public getPreparationMaterialBindings(
+    plan: CloudFramePlan,
+    cascades = this.backend?.shadowCascadeCount
+  ): ReadonlyMap<ShaderMaterial, ShaderMaterial> {
     if (plan !== this.plan || !this.prepared || this.selected?.actorId !== plan.frame.actorId)
       throw new Error('Cloud compilation requires the current prepared plan')
     return new Map(
       this.registry
         .receivers(plan.frame.actorId)
-        .map((receiver) => [
-          receiver.getEndpointMaterial('far'),
-          receiver.getEndpointMaterial('near', this.backend?.shadowCascadeCount)
-        ])
+        .map((receiver) => [receiver.getEndpointMaterial('far'), receiver.getEndpointMaterial('near', cascades)])
     )
   }
   public useEndpoint(plan: CloudFramePlan | null, output: SceneCloudOutput | null, activate = true): void {
@@ -573,7 +673,7 @@ export class SceneCloudRuntime {
     )
   }
   private retryBoundary(key = this.key): string {
-    return JSON.stringify([key, this.generation, this.receiverLayout()])
+    return JSON.stringify([key, this.quality, this.generation, this.receiverLayout()])
   }
   public getEndpointMaterials(plan: CloudFramePlan): {
     bindings: ReadonlyMap<ShaderMaterial, ShaderMaterial>

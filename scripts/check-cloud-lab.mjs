@@ -276,7 +276,7 @@ try {
     const began = performance.now();
     const prepared = prepareCloudAppearanceTextures(createJupiterCloudProfile().layers[0], () => source);
     const preparationMs = performance.now() - began;
-    const weatherBytes = prepared.weather.image.width * prepared.weather.image.height * 4;
+    const weatherBytes = prepared.weather.image.data.byteLength;
     const weatherSize = [prepared.weather.image.width, prepared.weather.image.height];
     prepared.dispose();
     // Read the real full-material overlay, rather than the composited tan surface.

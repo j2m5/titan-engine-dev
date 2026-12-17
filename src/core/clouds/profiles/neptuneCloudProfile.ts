@@ -3,6 +3,7 @@ import type { EnabledCloudConfig } from '@/core/clouds/CloudConfig'
 export function createNeptuneCloudProfile(): EnabledCloudConfig {
   return {
     enabled: true,
+    powderScale: 0.4,
     farAppearance: 'surface-map',
     mapping: { frame: 'planet-fixed', projection: 'equirectangular', longitudeOffsetRadians: 0 },
     lod: { fullDistanceMeters: 100000, cutoffDistanceMeters: 800000 },

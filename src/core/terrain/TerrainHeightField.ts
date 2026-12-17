@@ -1,7 +1,7 @@
 import { Vector2, Vector3 } from 'three'
 import { TerrainCollisionBounds } from './terrainCollisionBounds'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
-import type { HeightMapData } from './heightMapFormat'
+import { type HeightMapData, rowMeanRaw } from './heightMapFormat'
 import type { TerrainAuxPayload } from './terrainAuxFormat'
 import { CUBE_FACES, TERRAIN_PATCH_SEGMENTS, cubeFaceDirection } from './cubeSphere'
 import {
@@ -156,13 +156,6 @@ const TWO_PI = 2 * Math.PI
  * затухание (сотни метров по горизонтали у крутого берега).
  */
 const ENVELOPE_GRAD_STEP_METERS = 1
-
-function rowMeanRaw(map: HeightMapData, row: number): number {
-  let sum = 0
-  for (let x = 0; x < map.width; x++) sum += map.data[row * map.width + x]
-
-  return sum / map.width
-}
 
 /**
  * Канонический владелец высот тела: единственный ответ на вопрос «какова
@@ -807,20 +800,18 @@ class TerrainHeightField {
   }
 
   public bedrockTalusCoverage(dir: Vector3): number {
-    if (!this.bedrock || !this.bedrockSlope) return 0
-    const uv = this.dirToUv(dir, this.uvScratch)
-    return this.bedrock.talusCoverage(dir, this.sampleMeters(uv.x, uv.y),
-      this.bedrockSlope.sample(uv.x, uv.y, Math.hypot(dir.x, dir.z)))
+    return this.bedrockCoverage(dir, 'talusCoverage')
   }
 
   public bedrockLedgeCoverage(dir: Vector3): number {
+    return this.bedrockCoverage(dir, 'ledgeCoverage')
+  }
+
+  private bedrockCoverage(dir: Vector3, kind: 'talusCoverage' | 'ledgeCoverage'): number {
     if (!this.bedrock || !this.bedrockSlope) return 0
     const uv = this.dirToUv(dir, this.uvScratch)
-    return this.bedrock.ledgeCoverage(
-      dir,
-      this.sampleMeters(uv.x, uv.y),
-      this.bedrockSlope.sample(uv.x, uv.y, Math.hypot(dir.x, dir.z))
-    )
+    return this.bedrock[kind](dir, this.sampleMeters(uv.x, uv.y),
+      this.bedrockSlope.sample(uv.x, uv.y, Math.hypot(dir.x, dir.z)))
   }
 
   public debrisCoverage(dir: Vector3, slope: number): number {

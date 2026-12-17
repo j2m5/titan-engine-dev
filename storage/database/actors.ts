@@ -162,5 +162,11 @@ export const Actors: IActor[] = [
   { id: 158, categoryId: 4, parentId: 90, name: "Sable", description: "Тёмная ледяная луна: угольные равнины перемежаются холодными светлыми участками. Орбита заметно наклонена к кольцам.", color: "#637b82" },
   { id: 159, categoryId: 4, parentId: 90, name: "Threnody", description: "Розовато-лиловая луна с рассечённой ледяной поверхностью. Высокий наклон орбиты поднимает её далеко над плоскостью колец.", color: "#b791a6" },
   { id: 160, categoryId: 4, parentId: 90, name: "Morrow", description: "Небольшой захваченный спутник с серо-розовыми скальными областями. Обращается против вращения Darkness по вытянутой орбите.", color: "#aa99a5" },
-  { id: 161, categoryId: 4, parentId: 90, name: "Nadir", description: "Самая далёкая луна: тёмное бурое тело с большой ударной котловиной. Медленная ретроградная орбита проходит по окраине системы спутников.", color: "#94694e" }
+  { id: 161, categoryId: 4, parentId: 90, name: "Nadir", description: "Самая далёкая луна: тёмное бурое тело с большой ударной котловиной. Медленная ретроградная орбита проходит по окраине системы спутников.", color: "#94694e" },
+  { id: 162, categoryId: 1, parentId: null, name: "Gliese 758 system", description: "", color: "#ffffff" },
+  { id: 163, categoryId: 8, parentId: 162, name: "Gliese 758 B", description: "Холодный спутник звезды Gliese 758 A. Оценка спектрального типа T7 ± 1. Вращение и рисунок облаков модельные.", color: "#94bfec" },
+  { id: 164, categoryId: 1, parentId: null, name: "WD 0806−661 system", description: "", color: "#ffffff" },
+  { id: 165, categoryId: 8, parentId: 164, name: "WD 0806−661 B", description: "Спутник класса Y планетной массы. Проекция расстояния до белого карлика составляет около 2500 а.е. Круговая орбита и вращение заданы для симуляции.", color: "#a7e4f2" },
+  { id: 166, categoryId: 3, parentId: 162, name: "Gliese 758 A", description: "Звезда главной последовательности HD 182488, немного холоднее Солнца.", color: "#ffdfb4" },
+  { id: 167, categoryId: 9, parentId: 164, name: "WD 0806−661", description: "Белый карлик с атмосферой, в которой преобладает гелий.", color: "#b8d5ff" }
 ]

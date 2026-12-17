@@ -5,7 +5,8 @@ import { readRenderingData } from '@/core/helpers/renderingData'
 import { proceduralDiffuseKey } from '@/core/services/ProceduralSurfaceGenerator'
 import { resourceStorage } from '@/core/services/ResourceStorage'
 import { heightFieldStorage } from '@/core/services/HeightFieldStorage'
-import { STEEP_DETAIL_PATHS } from '@/core/terrain/steepDetailPaths'
+import { steepDetailPathsFor } from '@/core/terrain/steepDetailPaths'
+import { terrainDataOf } from '@/core/terrain/terrainClassPresets'
 
 /**
  * Сиды реестров под материалы тел категории 4: заглушки текстур вместо
@@ -78,6 +79,12 @@ export function dropEmptyPlaceholder(): void {
 
 export function seedFull(actor: Actor, withSteep: boolean): void {
   const keys = new Set<string>([...pathsOf(actor), ...ringsOf(actor).flatMap(pathsOf)])
-  if (withSteep) for (const p of Object.values(STEEP_DETAIL_PATHS)) keys.add(p)
+  if (withSteep) seedCliffTextures(actor)
   for (const key of keys) if (!resourceStorage.isExistsTexture(key)) seedTexture(key)
+}
+
+export function seedCliffTextures(actor: Actor): void {
+  for (const path of Object.values(steepDetailPathsFor(terrainDataOf(actor).cliffMaterial))) {
+    if (!resourceStorage.isExistsTexture(path)) seedTexture(path)
+  }
 }

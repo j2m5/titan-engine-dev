@@ -142,6 +142,7 @@ async function settle() {
     const ready =
       state.diagnostics.actorId === 7 &&
       state.diagnostics.state === 'active' &&
+      runtime.activeQuality === state.quality &&
       state.diagnostics.effectiveWeight === 1 &&
       state.inFlight === 0 &&
       state.terrain > 0 &&

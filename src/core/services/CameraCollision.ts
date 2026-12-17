@@ -135,6 +135,8 @@ const SWEEP_ITERATIONS = 3
  * запечён в вершины, глобального множителя меша нет).
  */
 const RELATIVE_CONTACT_EPSILON = 1e-6
+// На загруженной геометрии достаточно сантиметра. Доля радиуса Земли дала бы отскок на шесть метров.
+const MESH_CONTACT_GAP = toThreeJSUnits(0.00001)
 
 /** Бюджет консервативного марча по рельефу; исчерпание — контакт, не туннель. */
 const SWEEP_MARCH_BUDGET = 64
@@ -146,6 +148,7 @@ const SWEEP_MARCH_BUDGET = 64
  */
 type SweepHit = {
   collider: Collider
+  meshContact?: boolean
   t: number // доля пройденного отрезка (0..1] — сравнима между телами
   contact: Vector3 // мировой контакт (собственный скретч хита не нужен — один активный)
   normal: Vector3 // мировая нормаль контакта
@@ -352,7 +355,9 @@ class CameraCollision {
         return
       }
 
-      const epsilon = hit.collider.radius * RELATIVE_CONTACT_EPSILON
+      const epsilon = hit.meshContact
+        ? Math.max(MESH_CONTACT_GAP, 4 * Number.EPSILON * hit.contact.manhattanLength())
+        : hit.collider.radius * RELATIVE_CONTACT_EPSILON
       this.origin.copy(hit.contact).addScaledVector(hit.normal, epsilon)
       this.remainder.copy(position).sub(hit.contact).projectOnPlane(hit.normal)
       position.copy(this.origin).add(this.remainder)
@@ -390,17 +395,25 @@ class CameraCollision {
       const rocks = collider.object.model ? boulderObstaclesFor(collider.object.model) : undefined
       const rockT = rocks?.intersect(this.ray, maxDistance, this.hitContact, this.hitNormal)
       if (rockT !== null && rockT !== undefined && (!nearest || rockT < nearest.t)) {
-        nearest = { collider, t: rockT, contact: this.bestContact.copy(this.hitContact),
-          normal: this.bestNormal.copy(this.hitNormal), exhausted: false }
+        nearest = {
+          collider,
+          meshContact: true,
+          t: rockT,
+          contact: this.bestContact.copy(this.hitContact),
+          normal: this.bestNormal.copy(this.hitNormal),
+          exhausted: false
+        }
       }
       let t: number
       let exhausted = false
+      let meshContact = false
 
       if (collider.heightField) {
         const hit = this.marchTerrain(collider, collider.heightField, maxDistance)
         if (!hit) continue
         t = hit.t
         exhausted = hit.exhausted
+        meshContact = !!hit.meshContact
       } else {
         collider.object.getWorldPosition(this.sphere.center)
         this.sphere.radius = collider.radius
@@ -420,6 +433,7 @@ class CameraCollision {
 
       nearest = {
         collider,
+        meshContact,
         t,
         contact: this.bestContact.copy(this.hitContact),
         normal: this.bestNormal.copy(this.hitNormal),
@@ -474,6 +488,7 @@ class CameraCollision {
         if (t === null) return null
         return {
           collider,
+          meshContact: true,
           t,
           contact: this.hitContact.copy(from).lerp(to, t).applyMatrix4(collider.object.matrixWorld),
           normal: this.hitNormal.transformDirection(collider.object.matrixWorld),

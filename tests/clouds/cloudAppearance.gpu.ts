@@ -137,14 +137,17 @@ export async function checkCloudAppearance(useAdapter = true): Promise<CloudAppe
       // Nearest sampling isolates geography from resampling/filter differences.
       prepared.color!.minFilter = prepared.color!.magFilter = NearestFilter
     }
+    // At v=0.5 either equatorial row can win nearest filtering after a float rotation.
+    // Probe the centers of the two adjacent rows at the seam and cardinal longitudes.
+    const nearEquatorY = Math.tan(Math.PI / (2 * texture.image.height))
     const directions = [
       [0, 1, 0],
       [0, -1, 0],
-      [-1, 0, 0.0001],
-      [-1, 0, -0.0001],
-      [1, 0, 0],
-      [0, 0, 1],
-      [0, 0, -1],
+      [-1, nearEquatorY, 0.0001],
+      [-1, nearEquatorY, -0.0001],
+      [1, -nearEquatorY, 0],
+      [0, nearEquatorY, 1],
+      [0, -nearEquatorY, -1],
       [1, 1, 1],
       [-1, 2, 3],
       [2, -1, 3],
@@ -229,7 +232,7 @@ export async function checkCloudAppearance(useAdapter = true): Promise<CloudAppe
               )
               report.maxColorError = Math.max(
                 report.maxColorError,
-                Math.abs(density[0] - (maps.weather.image.data as Uint8Array)[index] / 255),
+                Math.abs(density[0] - (maps.weather.image.data as Uint8Array)[y * 64 + x] / 255),
                 ...density.slice(1).map(Math.abs)
               )
             }

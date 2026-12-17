@@ -22,6 +22,17 @@ describe('параметры коричневого карлика', () => {
     expect(params.temperature).toBe(1600)
   })
 
+  it('ограничивает погоду и допускает отключение вихрей, дымки и движения', () => {
+    const off = { stormCount: 0, breakup: 0, haze: 0, weatherPeriodHours: 0 }
+    expect(brownDwarfParameters(stubActor(off))).toMatchObject(off)
+    expect(brownDwarfParameters(stubActor({
+      stormCount: 123, stormRadius: -3, breakup: 5, haze: -1, weatherPeriodHours: -30
+    }))).toMatchObject({ stormCount: 5, stormRadius: 0.02, breakup: 1, haze: 0, weatherPeriodHours: 0 })
+    expect(brownDwarfParameters(stubActor({ stormCount: 3.8 })).stormCount).toBe(3)
+    expect(brownDwarfParameters(stubActor({ stormCount: 'x', haze: Infinity, breakup: NaN })))
+      .toEqual(brownDwarfParameters(stubActor()))
+  })
+
   it('данные объекта перекрывают дефолты', () => {
     const params = brownDwarfParameters(stubActor({ bandCount: 14, opticalDepth: 5 }, 1200))
 
@@ -30,6 +41,44 @@ describe('параметры коричневого карлика', () => {
     expect(params.temperature).toBe(1200)
     // не заданное в данных остаётся дефолтным
     expect(params.gapGlow).toBeCloseTo(3.3)
+  })
+
+  it('без температуры не превращает холодный тип в светящийся L-карлик', () => {
+    const t = brownDwarfParameters(stubActor({ spectralType: 'T8' }, NaN))
+    const y = brownDwarfParameters(stubActor({ spectralType: 'Y0.5' }, 0))
+
+    expect(t.temperature).toBeLessThan(900)
+    expect(y.temperature).toBeLessThan(500)
+    expect(brownDwarfParameters(stubActor({ spectralType: 'T8' }, 785)).temperature).toBe(785)
+    expect(brownDwarfParameters(stubActor({ spectralType: 'invalid' }, 720)).spectralType).toBeUndefined()
+    expect(brownDwarfParameters(stubActor({}, 400)).spectralType).toBeUndefined()
+  })
+
+  it('не передаёт в материал отрицательную толщу, свечение и доли вне диапазона', () => {
+    const params = brownDwarfParameters(stubActor({
+      opticalDepth: -2, gapGlow: -1, gapThreshold: 2, polarChaos: 1.5
+    }))
+
+    expect(params).toMatchObject({ opticalDepth: 0, gapGlow: 0, gapThreshold: 1, polarChaos: 1 })
+    expect(brownDwarfParameters(stubActor({ gapThreshold: -1, polarChaos: -1 })))
+      .toMatchObject({ gapThreshold: 0, polarChaos: 0 })
+  })
+
+  it('сохраняет нулевые эффекты и дробное число поясов, исключает деление на ноль в центре шторма', () => {
+    const data = { bandCount: 0.5, gapThreshold: 0, opticalDepth: 0, gapGlow: 0, polarChaos: 0, seed: 0 }
+
+    expect(brownDwarfParameters(stubActor(data))).toMatchObject(data)
+    expect(brownDwarfParameters(stubActor({ bandCount: 0 })).bandCount).toBeGreaterThan(0)
+    expect(brownDwarfParameters(stubActor({ bandCount: -1 })).bandCount).toBeGreaterThan(0)
+  })
+
+  it('нечисловые настройки из JSON и нечисловая температура заменяются дефолтами', () => {
+    const params = brownDwarfParameters(stubActor({
+      seed: 'abc', bandCount: NaN, turbulence: Infinity, deckTint: NaN, opticalDepth: -Infinity,
+      fineDetail: '0.5', vortexStrength: {}, parallax: NaN, stormDepth: NaN
+    }, NaN))
+
+    expect(params).toEqual(brownDwarfParameters(stubActor()))
   })
 
   it('нулевая амплитуда дыхания сохраняется как ноль, а не подменяется дефолтом', () => {

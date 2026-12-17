@@ -32,7 +32,7 @@ it('uses a dedicated linear coverage resource for both Titan cloud endpoints', a
   const asyncPrepared = await prepareCloudSourceAsync(config, resolve, { yield: async () => {} })
   try {
     const weather = prepared.textures.weather.image.data!
-    expect([weather[0], weather[4], weather[8]]).toEqual([0, 128, 255])
+    expect(Array.from(weather)).toEqual([0, 128, 255])
     expect(asyncPrepared.textures.weather.image.data).toEqual(weather)
     expect(resolveSceneClouds(29, { enabled: false }, available)).toMatchObject({
       state: 'off',

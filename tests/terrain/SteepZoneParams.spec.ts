@@ -4,7 +4,7 @@ import { STEEP_DETAIL_PATHS } from '@/core/terrain/steepDetailPaths'
 import { resolveSteepZoneParams } from '@/core/terrain/steepZoneParams'
 
 describe('STEEP_DETAIL_PATHS', () => {
-  it('универсальный скальный набор — тройка Cliff Side', () => {
+  it('скальный набор по умолчанию — тройка Cliff Side', () => {
     expect(STEEP_DETAIL_PATHS).toEqual({
       diffuse: 'terrain/cliff_side_diff.webp',
       normal: 'terrain/cliff_side_nor.webp',

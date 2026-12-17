@@ -1,6 +1,7 @@
 import { BufferAttribute, BufferGeometry, CubeTexture, GLSL3, Mesh, RawShaderMaterial, Uniform } from 'three'
 import { SKY_VERTEX_SHADER, buildSkyFragmentShader } from '@/core/renderables/skyShader'
 import { createSkyUniforms } from '@/core/materials/shaders/lib/chunks/SkySample'
+import { registerRestorableGeometry } from '@/core/lifecycle/retainedSceneGeometry'
 
 /**
  * Собственный проход фона вместо `scene.background`: небо читается общим
@@ -21,7 +22,7 @@ class SkyboxBackground extends Mesh {
   public constructor(texture: CubeTexture | null) {
     // Треугольник, накрывающий клип-пространство: две вершины уходят за
     // пределы экрана, растр отсекает лишнее сам
-    const geometry = new BufferGeometry()
+    const geometry = registerRestorableGeometry(new BufferGeometry())
     geometry.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3))
 
     const material = new RawShaderMaterial({

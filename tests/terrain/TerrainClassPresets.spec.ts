@@ -61,6 +61,9 @@ describe('terrainDataOf', () => {
   })
 
   it('значение тела главнее пресета; переопределение классом; none — данные тела бит-в-бит', () => {
+    expect(terrainDataOf(stubActor({ terrainClass: 'volcanic-airless' })).cliffMaterial).toBe('jointed')
+    expect(terrainDataOf(stubActor({ terrainClass: 'volcanic-airless', cliffMaterial: 'layered' })).cliffMaterial).toBe('layered')
+    expect(terrainDataOf(stubActor({ terrainClass: 'none' })).cliffMaterial).toBeUndefined()
     expect(terrainDataOf(stubActor({ terrainClass: 'ice-airless', terrainAmbient: 0.05 })).terrainAmbient).toBe(0.05)
     expect(terrainDataOf(stubActor({ terrainClass: 'ice-airless' })).iceGlintStrength).toBe(0.35)
     const none = stubActor({ terrainClass: 'none', steepStart: 0.4 })

@@ -128,28 +128,13 @@ export class SceneCloudComposition {
         const css = this.cssSize ?? renderer.getSize(new Vector2())
         this.near.composer.setSize(css.x, css.y, false)
       }
-      const backendReady = this.runtime.prepareVolume(renderer, this.near.composer.inputBuffer, plan)
+      const input = this.near.composer.inputBuffer
+      const backendReady = this.runtime.prepareVolume(renderer, input, plan, (cascades) =>
+        this.prepareReceivers(plan, input, cascades)
+      )
       if (this.runtime.diagnostics.state === 'error') return null
-      const bindings = this.runtime.getPreparationMaterialBindings(plan)
-      if ([...bindings.values()].some((material) => this.warmedMaterials.get(material) !== material.version)) {
-        this.warmup.clear()
-        renderer.setRenderTarget(this.near.composer.inputBuffer)
-        withSceneCloudMaterials(this.scene, bindings, () => {
-          this.scene.traverseVisible((object) => {
-            const mesh = object as Mesh
-            if (
-              mesh.isMesh &&
-              (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).some((material) =>
-                [...bindings.values()].includes(material as ShaderMaterial)
-              )
-            )
-              this.warmup.compile(renderer, mesh, this.camera, this.scene)
-          })
-        })
-        this.warmedMaterials = new Map([...bindings.values()].map((material) => [material, material.version]))
-      }
+      const materialsReady = this.prepareReceivers(plan, input)
       const depthReady = this.depth.prepare(plan.frame)
-      const materialsReady = this.warmup.ready()
       if (!backendReady || !materialsReady || !depthReady) return this.runtime.deferVolume(plan)
       this.runtime.recordPasses({ depthPasses: 1 })
       stage = 'depth'
@@ -226,7 +211,30 @@ export class SceneCloudComposition {
     this.depth?.setSize(physical.x, physical.y)
     this.near?.composer.setSize(width, height, false)
   }
-  public dispose(): void {
+  private prepareReceivers(plan: CloudFramePlan, input: WebGLRenderTarget, cascades?: number): boolean {
+    const bindings = this.runtime.getPreparationMaterialBindings(plan, cascades)
+    if ([...bindings.values()].some((material) => this.warmedMaterials.get(material) !== material.version)) {
+      const materials = new Set(bindings.values())
+      this.warmup.clear()
+      this.renderer.setRenderTarget(input)
+      withSceneCloudMaterials(this.scene, bindings, () => {
+        this.scene.traverseVisible((object) => {
+          const mesh = object as Mesh
+          if (
+            mesh.isMesh &&
+            (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).some((m) =>
+              materials.has(m as ShaderMaterial)
+            )
+          )
+            this.warmup.compile(this.renderer, mesh, this.camera, this.scene)
+        })
+      })
+      this.warmedMaterials = new Map([...materials].map((material) => [material, material.version]))
+    }
+    return this.warmup.ready()
+  }
+  public releaseVolumeResources(): void {
+    if (!this.near && !this.depth) return
     this.cancelPreparation()
     this.warmup.dispose()
     try {
@@ -236,7 +244,10 @@ export class SceneCloudComposition {
       this.near = null
       this.depth?.dispose()
       this.depth = null
-      this.cssSize = null
     }
+  }
+  public dispose(): void {
+    this.releaseVolumeResources()
+    this.cssSize = null
   }
 }

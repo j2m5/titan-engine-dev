@@ -1,12 +1,10 @@
 import type { Material, Object3D, Sprite } from 'three'
-import { isDisposable } from '@/core/lifecycle/Disposable'
+import { isDisposable, isSceneSubtreeOwner } from '@/core/lifecycle/Disposable'
 
-/** Владелец пула сам разбирает поддерево и разделяемые ресурсы в dispose(). */
-export const ownsSceneSubtree = Symbol('ownsSceneSubtree')
+export { ownsSceneSubtree } from '@/core/lifecycle/Disposable'
 
 /** Узел, у которого могут быть геометрия и материал (Mesh, Line, Points, Sprite). */
 type RenderNode = Object3D & {
-  [ownsSceneSubtree]?: true
   geometry?: { dispose?: () => void }
   material?: Material | Material[]
 }
@@ -22,19 +20,23 @@ type RenderNode = Object3D & {
  * владелец может в своём dispose() опираться на живых детей.
  */
 export function disposeSceneTree(root: Object3D): void {
-  const nodes: RenderNode[] = []
-  function collect(node: RenderNode): void {
+  const nodes: Object3D[] = []
+
+  const collect = (node: Object3D): void => {
     nodes.push(node)
-    if (!node[ownsSceneSubtree]) for (const child of node.children) collect(child)
+    // Pools and their shared materials have one owner; generic traversal must
+    // not release children before that owner can detach and release its slots.
+    if (isSceneSubtreeOwner(node)) return
+    for (const child of node.children) collect(child)
   }
   collect(root)
 
   for (let i = nodes.length - 1; i >= 0; i--) {
-    const node = nodes[i]
+    const node: Object3D = nodes[i]
 
     if (isDisposable(node)) node.dispose()
 
-    if (!node[ownsSceneSubtree]) releaseRenderResources(node)
+    if (!isSceneSubtreeOwner(node)) releaseRenderResources(node)
   }
 
   root.removeFromParent()

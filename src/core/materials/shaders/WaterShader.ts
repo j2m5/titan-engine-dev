@@ -1,4 +1,4 @@
-import { Color, CubeTexture, Texture, Uniform, Vector2, Vector3, Vector4 } from 'three'
+import { Color, CubeTexture, type DataArrayTexture, Texture, Uniform, Vector2, Vector3, Vector4 } from 'three'
 import { AbstractShader } from '@/core/materials/shaders/AbstractShader'
 import { WaterShaderTemplate as Shader } from '@/core/materials/shaders/lib/WaterShaderTemplate'
 import { createSkyboxSampleUniforms } from '@/core/materials/shaders/lib/chunks/SkyboxSample'
@@ -57,6 +57,9 @@ export const WATER_WAVE_SMALLEST_PERIOD_METERS = 3000
 interface WaterUniforms extends WaterSkyUniformValues {
   lightPosition: Vector3
   uSlopeMap: Texture | null
+  uWaterHeightMap: DataArrayTexture | null
+  uWaterHeightSize: Vector2
+  uWaterHeightDecode: Vector4
   uWaterColor: Color
   uWaterShallowColor: Color
   uWaterAlphaDeep: number
@@ -191,6 +194,9 @@ class WaterShader extends AbstractShader<keyof WaterUniforms> {
       ...createEclipseUniforms(),
       lightPosition: new Uniform(new Vector3()),
       uSlopeMap: new Uniform(null),
+      uWaterHeightMap: new Uniform(null),
+      uWaterHeightSize: new Uniform(new Vector2()),
+      uWaterHeightDecode: new Uniform(new Vector4()),
       uWaterColor: new Uniform(new Color(waterData.waterColor ?? DEFAULT_WATER_COLOR)),
       uWaterShallowColor: new Uniform(new Color(waterData.waterShallowColor ?? DEFAULT_WATER_SHALLOW_COLOR)),
       uWaterAlphaDeep: new Uniform(waterData.waterAlphaDeep ?? DEFAULT_WATER_ALPHA_DEEP),

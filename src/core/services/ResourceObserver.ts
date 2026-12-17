@@ -19,7 +19,8 @@ import { decideStreaming } from '@/core/streaming/decideStreaming'
 import type { MapCandidate, StreamDecision } from '@/core/streaming/types'
 import { MAP_TYPE_RANK, mapTypeRank, STEEP_TYPE_RANKS } from '@/core/streaming/types'
 import { minBodyPixelsToPriorityThreshold } from '@/core/streaming/angularCutoff'
-import { STEEP_DETAIL_PATHS } from '@/core/terrain/steepDetailPaths'
+import { steepDetailPathsFor } from '@/core/terrain/steepDetailPaths'
+import { terrainDataOf } from '@/core/terrain/terrainClassPresets'
 import { talusDetailFor } from '@/core/terrain/talusDetail'
 import { heightPathOf } from '@/core/terrain/heightPath'
 import { config } from '@/core/framework/config'
@@ -580,27 +581,24 @@ class ResourceObserver {
       }
 
       const hasHeight: boolean = heightPathOf(actor) !== undefined
-      const talus = hasHeight ? talusDetailFor(actor) : null
+      const terrain = hasHeight ? terrainDataOf(actor) : null
+      const talus = terrain ? talusDetailFor(actor) : null
       for (const resource of streamableResources) {
         if (talus && resource.getAttribute('resourceType') === 'detailNormal2') continue
         pushCandidate(resource.getAttribute('path', ''), mapTypeRank(resource.getAttribute('resourceType') ?? ''))
       }
 
-      // Общий скальный набор на крутых склонах терраформных тел.
-      // Гейт — есть честный height-ресурс (тело терраформно, не
-      // легаси-гигант) И родной detailDiffuse ещё не сам steep-набор
-      // (при совпадении с STEEP_DETAIL_PATHS дублировать нечего).
-      // Steep-набор шарится всей базой; провал загрузки —
-      // второстепенная карта: тело живёт одной зоной, гейт материала
-      // остаётся 0.
+      // Слоты скал запрашивают только набор своего класса. Один путь может
+      // обслуживать грунт одного тела и склоны другого.
       const nativeDetailDiffusePath: string | undefined = streamableResources
         .find((resource: Resource): boolean => resource.getAttribute('resourceType') === 'detailDiffuse')
         ?.getAttribute('path', '')
 
-      if (hasHeight && nativeDetailDiffusePath !== STEEP_DETAIL_PATHS.diffuse) {
-        pushCandidate(STEEP_DETAIL_PATHS.normal, STEEP_TYPE_RANKS.normal)
-        pushCandidate(STEEP_DETAIL_PATHS.arm, STEEP_TYPE_RANKS.arm)
-        pushCandidate(STEEP_DETAIL_PATHS.diffuse, STEEP_TYPE_RANKS.diffuse)
+      const steep = terrain ? steepDetailPathsFor(terrain.cliffMaterial) : null
+      if (steep && nativeDetailDiffusePath !== steep.diffuse) {
+        pushCandidate(steep.normal, STEEP_TYPE_RANKS.normal)
+        pushCandidate(steep.arm, STEEP_TYPE_RANKS.arm)
+        pushCandidate(steep.diffuse, STEEP_TYPE_RANKS.diffuse)
       }
       if (talus) {
         pushCandidate(talus.normal, mapTypeRank('detailNormal2'))

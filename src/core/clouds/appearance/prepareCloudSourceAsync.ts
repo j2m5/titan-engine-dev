@@ -1,21 +1,11 @@
-import {
-  ClampToEdgeWrapping,
-  DataTexture,
-  LinearFilter,
-  LinearMipmapLinearFilter,
-  NoColorSpace,
-  RepeatWrapping,
-  RGBAFormat,
-  Texture
-} from 'three'
+import { DataTexture, Texture } from 'three'
 import type { EnabledCloudConfig } from '../CloudConfig'
 import { prepareCloudJitter } from '../cloudJitter'
 import { assertCloudAppearanceSupport } from './cloudAppearance'
-import { finalizeCloudColor } from './cloudAppearanceTextures'
-import { readCloudImagePixelSteps } from './cloudImagePixels'
-import { createCloudReduction } from './cloudPreparationSteps'
+import { createCloudDataTexture, finalizeCloudColor } from './cloudAppearanceTextures'
+import { createCloudImageTileReader } from './cloudImageTiles'
+import { streamCloudCoverage } from './streamCloudCoverage'
 import type { prepareCloudSource } from './prepareCloudSource'
-import { compileCloudByteCoverage } from './cloudByteCoverage'
 
 export interface CloudPreparationOptions {
   signal?: AbortSignal
@@ -23,6 +13,9 @@ export interface CloudPreparationOptions {
   yield?: () => Promise<void>
   budgetMs?: number
   measured?: (stage: 'slice' | 'allocation' | 'native' | 'read' | 'reduce' | 'finalize', milliseconds: number) => void
+  /** Live transient RGBA bytes at native allocations, including Canvas storage.
+   * Excludes borrowed source images and the final packed density output. */
+  transientRgbaBytes?: (bytes: number) => void
 }
 const aborted = () => new DOMException('Cloud preparation aborted', 'AbortError')
 function frameYield(signal?: AbortSignal): Promise<void> {
@@ -87,59 +80,63 @@ export async function prepareCloudSourceAsync(
     )
       throw aborted()
   }
-  let resumed = 0
+  let resumed = 0,
+    deadline = 0
   const yieldFrame = async () => {
     check()
     if (resumed) options.measured?.('slice', performance.now() - resumed)
     await (options.yield ? options.yield() : frameYield(options.signal))
     check()
     resumed = performance.now()
+    deadline = resumed + (options.budgetMs ?? 4)
   }
-  let deadline = 0
-  const checkpoint = async () => {
+  const budgetExpired = () => {
     check()
-    if (performance.now() >= deadline) {
-      await yieldFrame()
-      deadline = performance.now() + (options.budgetMs ?? 4)
-    }
+    return performance.now() >= deadline
   }
   await yieldFrame()
-  deadline = performance.now() + (options.budgetMs ?? 4)
-  const read = async (texture: Texture) => {
-    const steps = readCloudImagePixelSteps(texture, options.measured)
-    let next = steps.next()
-    while (!next.done) {
-      await checkpoint()
-      next = steps.next()
-    }
-    return next.value
-  }
   const readStart = performance.now()
-  const { bytes, width: sw, height: sh, space } = await read(source)
-  if (colorSource && colorSource !== source) await read(colorSource)
+  const reader = createCloudImageTileReader(source, options.measured, options.transientRgbaBytes)
+  const { width: sw, height: sh } = reader
   options.measured?.('read', performance.now() - readStart)
   const reduceStart = performance.now()
   const rgb = pattern.kind === 'mask' && pattern.encoding === 'rgb-cloud-map'
   const scale = rgb ? Math.min(1, 2048 / sw, 1024 / sh) : 1
   const width = rgb ? Math.max(1, Math.floor(sw * scale)) : source instanceof DataTexture ? sw : Math.min(sw, 1024)
   const height = rgb ? Math.max(1, Math.floor(sh * scale)) : Math.max(1, Math.round((sh * width) / sw))
-  const reduction = createCloudReduction(sw, sh, width, height, compileCloudByteCoverage(bytes, pattern, space), 1)
-  while (!reduction.step(256)) await checkpoint()
+  let output: Uint8Array
+  try {
+    const reduction = streamCloudCoverage(reader, width, height, pattern)
+    let next = reduction.next()
+    while (!next.done) {
+      if (budgetExpired()) await yieldFrame()
+      next = reduction.next()
+    }
+    output = next.value
+  } finally {
+    reader.dispose()
+  }
   options.measured?.('reduce', performance.now() - reduceStart)
-  await checkpoint()
+  if (colorSource && colorSource !== source) {
+    const color = createCloudImageTileReader(colorSource, options.measured, options.transientRgbaBytes)
+    try {
+      for (let y = 0; y < color.height; y += 16)
+        for (let x = 0; x < color.width; x += 1024) {
+          color.read(x, y, Math.min(1024, color.width - x), Math.min(16, color.height - y))
+          if (budgetExpired()) await yieldFrame()
+        }
+    } finally {
+      color.dispose()
+    }
+  }
+  if (budgetExpired()) await yieldFrame()
   const jitter = prepareCloudJitter()
-  while (!jitter.next().done) await checkpoint()
+  while (!jitter.next().done) {
+    if (budgetExpired()) await yieldFrame()
+  }
   check()
   const finalizeStart = performance.now()
-  const weather = new DataTexture(reduction.output, width, height, RGBAFormat)
-  weather.colorSpace = NoColorSpace
-  weather.flipY = false
-  weather.wrapS = RepeatWrapping
-  weather.wrapT = ClampToEdgeWrapping
-  weather.generateMipmaps = true
-  weather.minFilter = LinearMipmapLinearFilter
-  weather.magFilter = LinearFilter
-  weather.needsUpdate = true
+  const weather = createCloudDataTexture(output, width, height)
   try {
     const appearance = finalizeCloudColor(layer.color, colorSource)
     if (rgb)

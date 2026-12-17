@@ -13,6 +13,36 @@ const sample = (p = point, n = up, time = 3.7, footprint = 0.01, strength = 1) =
   sampleOceanSurface(p, n, time, footprint, strength)
 
 describe('ocean surface continuity', () => {
+  it('keeps time-averaged surface slope consistent across a sphere, including both poles', () => {
+    // Shared independent positions/times suppress phase noise without privileging
+    // the two ocean sites where the old global wind axis was first noticed.
+    let seed = 735135
+    const random = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      return seed / 4294967296
+    }
+    const samples = Array.from({ length: 2048 }, () => ({
+      p: Array.from({ length: 3 }, () => random() * WATER_DETAIL_WRAP_METERS) as Vec3,
+      t: random() * 100000
+    }))
+    const directions: Vec3[] = [[0, 1, 0], [0, -1, 0]]
+    for (let i = 0; i < 64; i++) {
+      const y = 1 - 2 * (i + 0.5) / 64
+      const r = Math.sqrt(1 - y * y), phi = i * Math.PI * (3 - Math.sqrt(5))
+      directions.push([r * Math.cos(phi), y, r * Math.sin(phi)])
+    }
+    for (const footprint of [0.01, 1000]) {
+      const slopes = directions.map(normal => Math.sqrt(samples.reduce((sum, { p, t }) => {
+        const surface = sampleOceanSurface(p, normal, t, footprint, 1)
+        // Resolved slope and unresolved roughness describe the same wave energy.
+        return sum + surface.gradient.reduce((s, v) => s + v * v, 0) + surface.variance
+      }, 0) / samples.length))
+      expect(Math.max(...slopes) / Math.min(...slopes)).toBeLessThan(1.15)
+      expect(slopes.reduce((s, v) => s + v, 0) / slopes.length).toBeGreaterThan(0.07)
+      expect(slopes.reduce((s, v) => s + v, 0) / slopes.length).toBeLessThan(0.10)
+    }
+  })
+
   it('removes bands that are unresolved along a grazing pixel', () => {
     // 10 m altitude, 1000 m range, 50 degrees / 1080p. The old scalar
     // footprint is only 4.32 m although adjacent rays span 86.52 m.
@@ -25,14 +55,23 @@ describe('ocean surface continuity', () => {
   })
 
   it('preserves waves resolved across a pixel elongated along the crests', () => {
-    let squaredHeight = 0
+    let squaredHeight = 0, scalarSquaredHeight = 0, longSquaredHeight = 0
     for (let i = 0; i < 32; i++) {
-      const surface = sampleOceanSurface([i * 13.7, 0, i * 7.3], up, 3.7, 140, 1, {
-        dx: [119, 0, -75], dy: [0.01, 0, 0.01]
+      const p: Vec3 = [i * 13.7, 0, i * 7.3]
+      // A 32 m crest segment resolves the packets; a 140 m segment crosses
+      // their changing envelopes even when aligned with the carrier crests.
+      const surface = sampleOceanSurface(p, up, 3.7, 32, 1, {
+        dx: [27.07, 0, -17.06], dy: [0.01, 0, 0.01]
       })
       squaredHeight += surface.height ** 2
+      scalarSquaredHeight += sampleOceanSurface(p, up, 3.7, 32, 1).height ** 2
+      longSquaredHeight += sampleOceanSurface(p, up, 3.7, 140, 1, {
+        dx: [119, 0, -75], dy: [0.01, 0, 0.01]
+      }).height ** 2
     }
     expect(Math.sqrt(squaredHeight / 32)).toBeGreaterThan(0.4)
+    expect(scalarSquaredHeight).toBe(0)
+    expect(Math.sqrt(longSquaredHeight / 32)).toBeLessThan(0.001)
   })
 
   it('retains the unfiltered height and slope when a pixel resolves every band', () => {
@@ -80,6 +119,7 @@ describe('ocean surface continuity', () => {
         const actual = sample(shifted)
         expect(actual.height).toBeCloseTo(reference.height, 8)
         expect(actual.crest).toBeCloseTo(reference.crest, 8)
+        expect(actual.variance).toBeCloseTo(reference.variance, 8)
         actual.gradient.forEach((value, i) => expect(value).toBeCloseTo(reference.gradient[i], 8))
       }
     }
@@ -87,14 +127,18 @@ describe('ocean surface continuity', () => {
 
   it('uses the derivative of its height field for the surface slope', () => {
     const epsilon = 1e-3
-    for (const normal of [up, [1, 0, 0], [0, 0, -1], [-1 / Math.sqrt(3), 1 / Math.sqrt(3), -1 / Math.sqrt(3)]] as Vec3[]) {
-      const surface = sample(point, normal)
-      for (let axis = 0; axis < 3; axis++) {
-        const tangent = normal.map((v, i) => (i === axis ? 1 : 0) - v * normal[axis])
-        const plus = point.map((v, i) => v + epsilon * tangent[i]) as Vec3
-        const minus = point.map((v, i) => v - epsilon * tangent[i]) as Vec3
-        const derivative = (sample(plus, normal).height - sample(minus, normal).height) / (2 * epsilon)
-        expect(surface.gradient[axis]).toBeCloseTo(derivative, 4)
+    const diagonal = 1 / Math.sqrt(3)
+    const normals: Vec3[] = [up, [0, -1, 0], [1, 0, 0], [0, 0, -1], [-diagonal, diagonal, -diagonal]]
+    for (const position of [point, [0, 640, WATER_DETAIL_WRAP_METERS]] as Vec3[]) {
+      for (const normal of normals) {
+        const surface = sample(position, normal)
+        for (let axis = 0; axis < 3; axis++) {
+          const tangent = normal.map((v, i) => (i === axis ? 1 : 0) - v * normal[axis])
+          const plus = position.map((v, i) => v + epsilon * tangent[i]) as Vec3
+          const minus = position.map((v, i) => v - epsilon * tangent[i]) as Vec3
+          const derivative = (sample(plus, normal).height - sample(minus, normal).height) / (2 * epsilon)
+          expect(surface.gradient[axis]).toBeCloseTo(derivative, 4)
+        }
       }
     }
   })
@@ -120,6 +164,16 @@ describe('ocean surface continuity', () => {
     expect(sample(point, up, 9, 0.01, 0)).toMatchObject({
       height: 0, gradient: [0, 0, 0], normal: up, crest: 0, variance: 0
     })
+  })
+
+  it('scales resolved height and slope linearly and unresolved energy quadratically', () => {
+    for (const footprint of [0.01, 5, 1000]) {
+      const reference = sample(point, up, 3.7, footprint, 1)
+      const stronger = sample(point, up, 3.7, footprint, 2.5)
+      expect(stronger.height).toBeCloseTo(reference.height * 2.5, 12)
+      stronger.gradient.forEach((v, i) => expect(v).toBeCloseTo(reference.gradient[i] * 2.5, 12))
+      expect(stronger.variance).toBeCloseTo(reference.variance * 2.5 ** 2, 12)
+    }
   })
 
   it('turns unresolved waves into roughness instead of aliasing', () => {

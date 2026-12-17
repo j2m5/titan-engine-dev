@@ -54,10 +54,10 @@ export function bdBreath(dir: readonly number[], t: number, amplitude: number): 
  * разом: у чёрнотельных цветов он нормирован единицей, и глубина меняла бы
  * только оттенок. Вся прореха уходила в плечо кривой и выцветала в белый.
  */
-export const GAP_GLOW_FLOOR = 0.45
+export const GAP_GLOW_FLOOR = 0.29
 
 /** Растяжка высоты: сырой fbm держится в ±0.4, и палуба не доходила до краёв */
-export const HEIGHT_CONTRAST = 1.25
+export const HEIGHT_CONTRAST = 1.65
 
 /**
  * Разброс толщи палубы ВЫШЕ порога: возвращает в тёмные пояса форму вихрей,
@@ -72,7 +72,7 @@ export const HDR_CEILING = 64
 const mix = (a: number, b: number, t: number): number => a * (1 - t) + b * t
 
 /**
- * Полная раскраска фрагмента: единственная точка композиции на оба LOD.
+ * Цвет разрешённого фрагмента. Усреднение света в дальнем виде проверяет photometry.gpu.ts.
  * Зеркало односкалярное — цвет в GLSL векторный, но композиция покомпонентна,
  * поэтому свойства проверяются на одном канале.
  *
@@ -99,9 +99,7 @@ export function bdShade(
   const limb: number = 1 - limbDarkening * (1 - mu)
   const glow: number = gapGlow * mix(GAP_GLOW_FLOOR, 1, field[2]) * limb
   const hotLit: number = mix(hot, hotDeep, field[2]) * glow * bdBreath(dir, t, breathAmplitude)
-  // Отдельного тонового множителя нет: он рос с высотой, а цвет падал, и они
-  // гасили друг друга — перепад по палубе выходил 1.11 раза
-  const cloudLit: number = mix(cloud, cloudHigh, field[1])
+  const cloudLit: number = mix(cloud, cloudHigh, field[1]) * mix(0.32, 1, mu)
 
   return Math.min(bdCompose(cloudLit, hotLit, transmit), HDR_CEILING)
 }
@@ -127,19 +125,21 @@ const smoothstep = (e0: number, e1: number, x: number): number => {
 }
 
 /**
- * Порог, открывающий прогалины. Полуширина складывается из двух слагаемых с
- * разными ролями: `footprint` (это `fwidth(density)` со стороны GLSL) отвечает
- * за сглаживание и обязан быть в пару пикселей, `softness` — за мягкость
- * кромки и живёт в единицах плотности, поэтому раскрывается при приближении.
- *
- * Порог с фиксированной шириной под HDR-контрастом работает усилителем
- * субпиксельного шума — именно поэтому его убирали в первой реализации.
- * Слагаемое, а не max: оно только расширяет, то есть алиасинг усилить не может.
+ * footprint — изменение широты в долях пояса за пиксель с учётом
+ * локального наклона волны |cos(phase)|. Экранный фильтр и собственная
+ * мягкость кромки складываются в квадратуре.
  */
 export function bdGap(density: number, threshold: number, footprint: number, softness: number): number {
-  const w: number = Math.max(footprint * 1.5, GAP_MIN_WIDTH) + softness
+  const w: number = Math.hypot(0.25 * (1 - BAND_NOISE_MIX) * Math.PI * footprint, GAP_MIN_WIDTH + softness)
 
   return smoothstep(threshold - w, threshold + w, density)
+}
+
+/** Толща основного слоя и дымка над просветом. */
+export function bdCloudTau(density: number, threshold: number, footprint: number, softness: number): number {
+  const tau = bdGap(density, threshold, footprint, softness) * mix(DECK_RELIEF_LOW, DECK_RELIEF_HIGH, density)
+
+  return tau + 0.28 * density * Math.max(1 - tau, 0)
 }
 
 /**
@@ -148,12 +148,14 @@ export function bdGap(density: number, threshold: number, footprint: number, sof
  * почти двоичное, и градиента в нём уже нет.
  */
 export function bdDepth(density: number, threshold: number): number {
-  return 1 - smoothstep(0, threshold, density)
+  const openFraction = threshold > 0 ? 1 - smoothstep(0.125 * threshold, threshold, density) : 0
+
+  return openFraction * mix(openFraction, 1, 0.5)
 }
 
-/** Коробление широты: пояса перестают быть равной ширины */
+/** Амплитуда волны пояса плавно убывает к полюсам */
 export function bdWarpLatitude(latitude: number, warpNoise: number, bandWarp: number): number {
-  return latitude + warpNoise * bandWarp
+  return latitude + warpNoise * bandWarp * (1 - latitude * latitude)
 }
 
 /**
@@ -161,17 +163,13 @@ export function bdWarpLatitude(latitude: number, warpNoise: number, bandWarp: nu
  * поэтому знак чередуется с тем же периодом, что и пояса: попавшее между
  * ними вытягивается вдоль пояса. Домен коробится, а не поле, — размытия нет.
  */
-export function bdShearAngle(latitude: number, bandCount: number, zonalShear: number): number {
-  return Math.sin(latitude * Math.PI * bandCount) * zonalShear
+export function bdShearAngle(latitude: number, bandCount: number, zonalShear: number, phase = 0): number {
+  return Math.sin(latitude * Math.PI * bandCount) * zonalShear * (0.9 + 0.25 * Math.sin(phase))
 }
 
-/**
- * Пер-поясная сила турбулентности: одни пояса спокойные зоны, другие бурлят.
- * Гладкая функция широты, а не ступенька по номеру пояса — ступенька дала бы
- * шов на границе.
- */
-export function bdBandChaos(chaosNoise: number): number {
-  return 0.4 + 0.6 * (0.5 + 0.5 * chaosNoise)
+/** Региональная модуляция турбулентности. */
+export function bdBandChaos(region: number): number {
+  return Math.max(0.4, Math.min(1, 0.7 + 0.38 * region))
 }
 
 /**
@@ -201,102 +199,4 @@ export const OCTAVE_CUTOFF = 1.0
  */
 export function bdOctaveWeight(footprint: number, frequency: number): number {
   return 1 - smoothstep(OCTAVE_NYQUIST, OCTAVE_CUTOFF, footprint * frequency)
-}
-
-/** Полуось главного шторма по широте, в единицах длины дуги */
-export const STORM_MAIN_RADIUS = 0.07
-/** Полуось мелких штормов; разброс даёт хеш */
-export const STORM_SMALL_RADIUS = 0.035
-/** Вытянутость вдоль пояса: у Большого Красного Пятна примерно столько же */
-export const STORM_ELONGATION = 2.2
-/** Доля полуоси, на которой ядро ещё плоское: у шторма есть тело, а не только спад */
-export const STORM_CORE = 0.55
-/** Полярнее этой широты пояса распадаются сами — штормам там делать нечего */
-export const STORM_BELT_LIMIT = 0.85
-/** Число штормов. Дубль BD_VORTEX_COUNT из GLSL — менять синхронно */
-export const VORTEX_COUNT = 5
-
-/**
- * Зеркало GLSL-овского fract(sin(x) * 43758.5453).
- *
- * Ловушка: `v % 1` не годится — у отрицательных значений остаток в JS
- * отрицателен, а fract всегда в [0, 1). И побитово с GLSL это всё равно не
- * сойдётся: там float, здесь double. Тесты обязаны быть независимы от
- * конкретного выпавшего значения.
- */
-const hash = (x: number): number => {
-  const v = Math.sin(x) * 43758.5453
-
-  return v - Math.floor(v)
-}
-
-/**
- * Центр i-го шторма: широта в КОРОБЛЕНЫХ координатах и долгота в радианах.
- *
- * Широта садится в середину ТЁМНОГО пояса — там sin(lat·PI·bandCount) равен
- * единице, то есть lat = (0.5 + 2k)/bandCount. Светлому овалу нужна тёмная
- * подложка, поэтому не на границе.
- *
- * Диапазон k подбирается под bandCount, чтобы центр не уехал в полярную
- * шапку. max(..., 1) — защита от bandCount ниже примерно 0.59, при котором
- * допустимых k не остаётся; там центр зажимается краем пояса.
- */
-export function bdStormCentre(i: number, seed: number, bandCount: number): [number, number] {
-  const h1: number = hash(i * 12.9898 + seed)
-  const h2: number = hash(i * 78.233 + seed * 1.7)
-
-  const kMax: number = Math.floor((STORM_BELT_LIMIT * bandCount - 0.5) * 0.5)
-  const kMin: number = Math.ceil((-STORM_BELT_LIMIT * bandCount - 0.5) * 0.5)
-  const k: number = kMin + Math.floor(h1 * Math.max(kMax - kMin + 1, 1))
-
-  const latitude: number = Math.min(Math.max((0.5 + 2 * k) / bandCount, -STORM_BELT_LIMIT), STORM_BELT_LIMIT)
-
-  return [latitude, h2 * 2 * Math.PI]
-}
-
-/**
- * Эллиптическая маска шторма, 0..1.
- *
- * Обе полуоси приведены к длине дуги одним множителем cos(широты центра):
- * широтная делится на него, долготная умножается. Без этого овал раздувало бы
- * по долготе тем сильнее, чем ближе к полюсу.
- */
-export function bdStormMask(
-  i: number,
-  latitude: number,
-  longitude: number,
-  seed: number,
-  bandCount: number
-): number {
-  const [latC, lonC] = bdStormCentre(i, seed, bandCount)
-  const h3: number = hash(i * 39.425 + seed * 2.3)
-
-  const rLat: number = i < 0.5 ? STORM_MAIN_RADIUS : STORM_SMALL_RADIUS * (0.6 + 0.8 * h3)
-  const cosC: number = Math.sqrt(Math.max(1 - latC * latC, 1e-4))
-
-  const raw: number = longitude - lonC
-  const dLon: number = raw - 2 * Math.PI * Math.floor(raw / (2 * Math.PI) + 0.5)
-
-  const eLat: number = (latitude - latC) / (rLat * cosC)
-  const eLon: number = (dLon * cosC) / (rLat * STORM_ELONGATION)
-
-  return 1 - smoothstep(STORM_CORE, 1, Math.hypot(eLat, eLon))
-}
-
-/**
- * Насколько шторма прорежают палубу. max, а не сумма: наложение двух штормов
- * не должно углублять дыру вдвое — дыра есть дыра.
- */
-export function bdStormDensity(
-  latitude: number,
-  longitude: number,
-  seed: number,
-  bandCount: number,
-  depth: number
-): number {
-  let m = 0
-
-  for (let i = 0; i < VORTEX_COUNT; i++) m = Math.max(m, bdStormMask(i, latitude, longitude, seed, bandCount))
-
-  return m * depth
 }

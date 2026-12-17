@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { Texture } from 'three'
 import { TerrainMaterial } from '@/core/materials/TerrainMaterial'
+import { TerrainBoulderMaterial } from '@/core/materials/TerrainBoulderMaterial'
 import { Actor } from '@/core/models/Actor'
 import { ResourceType } from '@/core/models/types'
 import { resourceStorage } from '@/core/services/ResourceStorage'
-import { STEEP_DETAIL_PATHS } from '@/core/terrain/steepDetailPaths'
+import { CLIFF_MATERIAL_PATHS, STEEP_DETAIL_PATHS } from '@/core/terrain/steepDetailPaths'
 
 function seedTexture(name: string, width: number = 4, height: number = 2): void {
   const texture = new Texture()
@@ -22,10 +23,8 @@ function seedPlaceholderKeys(): void {
   for (const name of ['', 'default.png', 'night.jpg']) seedTexture(name)
 }
 
-function seedSteepTextures(): void {
-  seedTexture(STEEP_DETAIL_PATHS.diffuse)
-  seedTexture(STEEP_DETAIL_PATHS.normal)
-  seedTexture(STEEP_DETAIL_PATHS.arm)
+function seedSteepTextures(paths: { diffuse: string; normal: string; arm: string } = STEEP_DETAIL_PATHS): void {
+  for (const path of Object.values(paths)) seedTexture(path)
 }
 
 // Энцелад (actorId 25) — ледяное тело, родной набор detailDiffuse = ice_diff (не steep)
@@ -69,6 +68,36 @@ function stubActorWithInvalidSteepHandles(): Actor {
 describe('TerrainMaterial: steep-зоны материала (гейт и юниформы, Task 3)', () => {
   afterEach(() => resourceStorage.deleteAllTextures())
 
+  it.each([
+    ['Moon', 'volcanic'], ['Mars', 'cliff_side'], ['Io', 'dark_rock'], ['Europa', 'cliff_side']
+  ])('%s binds the complete %s scan to cliffs and their detached rocks', (body, scan) => {
+    const actor = Actor.query().where({ name: body }).first()!
+    const path = (kind: string) => `terrain/${scan}_${kind}.webp`
+    seedPlaceholderKeys()
+    seedTexture(pathOf(actor, 'diffuse'))
+    seedTexture(path('diff'))
+    seedTexture(path('nor'))
+    const material = new TerrainMaterial(actor)
+    const rock = new TerrainBoulderMaterial(material)
+    try {
+      material.updateMaterial()
+      expect(material.uniforms.uSteepGate.value).toBe(0)
+      seedTexture(path('arm'))
+      material.updateMaterial()
+      expect(material.uniforms.uSteepGate.value).toBe(1)
+      expect(material.uniforms.uSteepDiffMap.value.name).toBe(path('diff'))
+      expect(material.uniforms.uSteepNorMap.value.name).toBe(path('nor'))
+      expect(material.uniforms.uSteepArmMap.value.name).toBe(path('arm'))
+      expect(rock.uniforms.uSteepNorMap).toBe(material.uniforms.uSteepNorMap)
+      resourceStorage.deleteTexture(path('nor'))
+      material.updateMaterial()
+      expect(rock.uniforms.uSteepGate.value).toBe(0)
+    } finally {
+      rock.dispose()
+      material.dispose()
+    }
+  })
+
   it('гейт=1 у Энцелада при всех трёх steep-текстурах в resourceStorage — маска дефолтная', () => {
     seedPlaceholderKeys()
     seedTexture(pathOf(enceladus(), 'diffuse'))
@@ -86,13 +115,13 @@ describe('TerrainMaterial: steep-зоны материала (гейт и юни
   it('скалы Луны используют отдельный набор, сохраняя rocky_trail на грунте', () => {
     seedPlaceholderKeys()
     seedTexture(pathOf(moon(), 'diffuse'))
-    seedSteepTextures()
+    seedSteepTextures(CLIFF_MATERIAL_PATHS.fractured)
 
     const material = new TerrainMaterial(moon())
     material.updateMaterial()
 
     expect(pathOf(moon(), 'detailDiffuse')).toBe('terrain/rocky_trail_diff.webp')
-    expect(STEEP_DETAIL_PATHS.diffuse).not.toBe(pathOf(moon(), 'detailDiffuse'))
+    expect(material.uniforms.uSteepDiffMap.value.name).not.toBe(pathOf(moon(), 'detailDiffuse'))
     expect(material.uniforms.uSteepGate.value).toBe(1)
   })
 

@@ -29,7 +29,8 @@ export function captureCloudFrame(
   serial: number,
   deltaSeconds: number,
   sceneLight?: SceneCloudLightSettings,
-  sampling: CloudSampling = 'temporal'
+  sampling: CloudSampling = 'temporal',
+  localCamera?: PerspectiveCamera
 ): CloudFrame | null {
   const surface = body.getSurface()
   if (!surface || !(body.datumRadiusMeters > 0) || viewport.x <= 0 || viewport.y <= 0) return null
@@ -37,13 +38,12 @@ export function captureCloudFrame(
   surface.updateWorldMatrix(true, false)
   camera.updateWorldMatrix(true, false)
   const centerWorld = body.object.getWorldPosition(new Vector3())
-  const local = camera.clone(false)
+  // The runtime may lend a camera for this frame serial. Standalone captures own their snapshot.
+  const local = localCamera ? localCamera.copy(camera, false) : camera.clone(false)
   local.matrixAutoUpdate = true
-  local.position
-    .copy(camera.getWorldPosition(new Vector3()))
-    .sub(centerWorld)
-    .multiplyScalar(1000 / SpaceScale)
-  camera.getWorldQuaternion(local.quaternion)
+  local.matrixWorldAutoUpdate = true
+  camera.matrixWorld.decompose(local.position, local.quaternion, local.scale)
+  local.position.sub(centerWorld).multiplyScalar(1000 / SpaceScale)
   local.scale.set(1, 1, 1)
   local.near = (camera.near * 1000) / SpaceScale
   local.far = (camera.far * 1000) / SpaceScale

@@ -1,4 +1,4 @@
-import { SceneManager } from '@/core/services/SceneManager'
+import { SceneManager, type InitialCameraView } from '@/core/services/SceneManager'
 import { SceneObserver } from '@/core/services/SceneObserver'
 import { CameraCollision } from '@/core/services/CameraCollision'
 import { Postprocessing } from '@/core/graphic/Postprocessing'
@@ -7,7 +7,7 @@ import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { SimulationClock } from '@/core/time/SimulationClock'
 import { CameraController } from '@/core/camera/CameraController'
 import { UpdateContext } from '@/core/UpdateContext'
-import { Clock, PerspectiveCamera, Raycaster, Scene, Vector2, WebGLRenderer } from 'three'
+import { Clock, Matrix4, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, WebGLRenderer } from 'three'
 import { BLACK_HOLE_LAYER } from '@/core/graphic/passes/DepthVolume'
 import { CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer'
 import { AstroControls } from '@/core/libs/AstroControls'
@@ -20,6 +20,7 @@ import { releaseSceneGeometryGpuHandles } from '@/core/lifecycle/retainedSceneGe
 import type { NebulaBakeQueue } from '@/core/renderables/Nebula/volume/NebulaBakeQueue'
 
 class Engine {
+  private initialView?: InitialCameraView
   private readonly canvas: HTMLCanvasElement
   private readonly overlay: HTMLElement
   private readonly releaseResourceContext: () => void
@@ -103,7 +104,7 @@ class Engine {
       document.body.appendChild(this.stats.dom)
     }
 
-    this.sceneManager.initialize()
+    this.initialView = this.sceneManager.initialize()
     this.postprocessing.initialize()
 
     this.sceneObserver.observable = this.astroControls
@@ -160,6 +161,7 @@ class Engine {
    */
   public dispose(): void {
     // Цель принадлежит сценарию: освобождаем ссылку до разборки его графа.
+    this.initialView = undefined
     this.camera.stopFollowing()
     this.sceneManager.dispose()
     this.postprocessing.dispose()
@@ -214,6 +216,20 @@ class Engine {
     console.error('[Engine] сбой кадра, кадр пропущен:', error)
   }
 
+  /** Положение обоих тел известно только после расчёта орбит на эпоху первого кадра. */
+  private applyInitialView({ target, light, offset }: InitialCameraView): void {
+    const center = target.getWorldPosition(new Vector3())
+    const position = this.renderCamera.position.fromArray(offset)
+    if (light) {
+      const source = light.getWorldPosition(new Vector3())
+      position.applyMatrix4(new Matrix4().lookAt(source, center, this.renderCamera.up))
+    }
+    position.add(center)
+    this.renderCamera.lookAt(center)
+    this.cameraCollision.reset()
+    this.camera.setFollowTarget(target)
+  }
+
   private renderFrame(): void {
     const delta: number = this.renderClock.getDelta()
 
@@ -232,6 +248,10 @@ class Engine {
     }
 
     this.sceneManager.update(ctx)
+    if (this.initialView) {
+      this.applyInitialView(this.initialView)
+      this.initialView = undefined
+    }
     const followUpdate = this.camera.updateFollow(this.renderCamera.position)
 
     if (followUpdate) {

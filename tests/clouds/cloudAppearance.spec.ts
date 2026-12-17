@@ -65,6 +65,29 @@ function evaluateNoiseExpression(expression: string, values: Record<string, Vect
   return result
 }
 describe('cloud appearance', () => {
+  it('applies a configured adaptive step only to the primary pass and restores it on unbind', () => {
+    const effect = new CloudsEffect(new PerspectiveCamera())
+    const config = validCloudConfig()
+    const tex = source()
+    const maps = prepareCloudAppearanceTextures(config.layers[0], () => tex)
+    const cloud = effect.cloudsPass.currentMaterial
+    const shadow = effect.shadowPass.currentMaterial
+    const original = cloud.fragmentShader
+    const intervalStep = 'min(3.0 * stepSize, maxRayDistance / float(maxIterationCount))'
+    try {
+      for (const adaptiveRayStep of [true, false, undefined]) {
+        const binding = bindCloudAppearance(effect, { ...config, adaptiveRayStep }, maps)
+        expect(cloud.fragmentShader.includes(intervalStep)).toBe(adaptiveRayStep === true)
+        expect(shadow.fragmentShader).not.toContain(intervalStep)
+        binding.dispose()
+        expect(cloud.fragmentShader).toBe(original)
+      }
+    } finally {
+      maps.dispose()
+      tex.dispose()
+      effect.dispose()
+    }
+  })
   it.each(['image', 'data'] as const)('uses intrinsic color width for %s texture mip bias', (kind) => {
     // The real binding must use uploaded pixels, not an image's displayed dimensions.
     const image = document.createElement('img')
@@ -187,7 +210,7 @@ describe('cloud appearance', () => {
     pattern.decode.sampleSpace = 'linear'
     pattern.coverageRange = [0, 1]
     const maps = prepareCloudAppearanceTextures(config.layers[0], () => original)
-    expect(Array.from(maps.weather.image.data as Uint8Array).filter((_, i) => i % 4 === 0)).toEqual(
+    expect(Array.from(maps.weather.image.data as Uint8Array)).toEqual(
       flipY ? [64, 224, 32, 192] : [32, 192, 64, 224]
     )
     expect(maps.weather.flipY).toBe(false)

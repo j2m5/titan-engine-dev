@@ -1,13 +1,16 @@
 import { describe, it, expect, vi } from 'vitest'
-import { PerspectiveCamera, Scene, Vector2 } from 'three'
+import { Mesh, PerspectiveCamera, Scene, Vector2 } from 'three'
 import { AtmosphereRegistry } from '@/core/services/AtmosphereRegistry'
 import { Postprocessing } from '@/core/graphic/Postprocessing'
+import { WaterMaterial } from '@/core/renderables/Water/WaterMaterial'
+import type { Actor } from '@/core/models/Actor'
 
 const MAX_RENDERBUFFER_SIZE = 0x84e8
 
 interface Rig {
   pp: Postprocessing
   camera: PerspectiveCamera
+  scene: Scene
   log: string[]
   render: ReturnType<typeof vi.fn>
   blob: Blob
@@ -43,7 +46,8 @@ function rig(cssWidth: number, cssHeight: number, pixelRatio: number, maxSize: n
     }
   }
   const camera = new PerspectiveCamera(50, cssWidth / cssHeight, 0.1, 1000)
-  const pp = new Postprocessing(renderer as never, new Scene(), camera, new AtmosphereRegistry(), null as never)
+  const scene = new Scene()
+  const pp = new Postprocessing(renderer as never, scene, camera, new AtmosphereRegistry(), null as never)
   const render = vi.fn((): void => {
     log.push('composer.render')
   })
@@ -55,8 +59,67 @@ function rig(cssWidth: number, cssHeight: number, pixelRatio: number, maxSize: n
     render
   } as never
 
-  return { pp, camera, log, render, blob, canvas: renderer.domElement }
+  return { pp, camera, scene, log, render, blob, canvas: renderer.domElement }
 }
+
+function waterMaterial(): WaterMaterial {
+  const actor = {
+    renderingObject: { getAttribute: () => ({}) },
+    children: { where: () => ({ first: () => undefined, isNotEmpty: () => false }) },
+    resources: { where: () => ({ first: () => undefined }) }
+  } as unknown as Actor
+  return new WaterMaterial(actor)
+}
+
+describe('screenshot water wave footprint', () => {
+  it.each([
+    { width: 1280, height: 720, dpr: 1, fov: 50, max: 16384, angle: 0.0004317663501435172 },
+    { width: 1280, height: 720, dpr: 2, fov: 90, max: 16384, angle: 0.0009259259259259259 },
+    { width: 3840, height: 1080, dpr: 1.5, fov: 90, max: 4096, angle: 0.001736111111111111 }
+  ])('uses capture pixels and FOV, then restores the screen angle ($dpr DPR, $fov FOV, limit $max)', async ({ width, height, dpr, fov, max, angle }) => {
+    const { pp, camera, scene, render } = rig(width, height, dpr, max)
+    const material = waterMaterial()
+    camera.fov = fov
+    material.setPixelAngle(fov, height * dpr)
+    const screenAngle = material.uniforms.uWaterPixelAngle.value
+    material.uniforms.uTime.value = 123
+    // Actual patches share one material, including multi-material meshes.
+    scene.add(new Mesh(undefined, material), new Mesh(undefined, [material]))
+    render.mockImplementation(() => {
+      expect(material.uniforms.uWaterPixelAngle.value).toBeCloseTo(angle, 12)
+      expect(material.uniforms.uTime.value).toBe(123)
+    })
+
+    await pp.captureScreenshot()
+
+    expect(material.uniforms.uWaterPixelAngle.value).toBe(screenAngle)
+    expect(material.uniforms.uTime.value).toBe(123)
+    material.dispose()
+  })
+
+  it.each(['render', 'encode'] as const)('restores each shared material after a %s failure', async (failure) => {
+    const { pp, scene, render, canvas } = rig(1280, 720, 2)
+    const materials = [waterMaterial(), waterMaterial()]
+    materials[0].uniforms.uWaterPixelAngle.value = 0.0123
+    materials[1].uniforms.uWaterPixelAngle.value = 0.0456
+    scene.add(...materials.map((material) => new Mesh(undefined, material)))
+    const fail = () => {
+      expect(materials.map((material) => material.uniforms.uWaterPixelAngle.value)).toEqual([
+        expect.closeTo(0.0004317663501435172, 12), expect.closeTo(0.0004317663501435172, 12)
+      ])
+      throw Error('capture failure')
+    }
+    if (failure === 'render') {
+      render.mockImplementation(fail)
+      expect(() => pp.captureScreenshot()).toThrow('capture failure')
+    } else {
+      canvas.toBlob = fail
+      await expect(pp.captureScreenshot()).rejects.toThrow('capture failure')
+    }
+    expect(materials.map((material) => material.uniforms.uWaterPixelAngle.value)).toEqual([0.0123, 0.0456])
+    materials.forEach((material) => material.dispose())
+  })
+})
 
 describe('Postprocessing.captureScreenshot — 4K «как на экране»', () => {
   it('uses delta zero and invalidates both capture and restored history even when render throws', async () => {

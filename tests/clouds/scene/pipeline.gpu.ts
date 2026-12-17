@@ -20,6 +20,9 @@ import { createTestContainer } from '../../helpers/createTestContainer'
 import { Tokens } from '@/core/providers/tokens'
 import { createRenderer } from '@/core/graphic/renderingFactories'
 import { CloudBlendPass } from '@/core/graphic/clouds/CloudBlendPass'
+import { TerrainMaterial } from '@/core/materials/TerrainMaterial'
+import { TerrainBoulderMaterial } from '@/core/materials/TerrainBoulderMaterial'
+import { WaterMaterial } from '@/core/renderables/Water/WaterMaterial'
 import { SceneCloudRuntime } from '@/core/clouds/SceneCloudRuntime'
 import { prepareCloudSourceAsync } from '@/core/clouds/appearance/prepareCloudSourceAsync'
 import { prepareCloudSource } from '@/core/clouds/appearance/prepareCloudSource'
@@ -157,10 +160,10 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
     const a = sync.textures.weather.image.data as Uint8Array,
       b = async.textures.weather.image.data as Uint8Array
     check(
-      a.length === b.length && a.every((value, i) => value === b[i]),
+      a.length === 1025 * 17 && a.length === b.length && a.every((value, i) => value === b[i]),
       'actual asymmetric tiled Bitmap equals sync native read'
     )
-    check(b[0] === 111 && b[16 * 1025 * 4] === 0, 'known oriented nonlinear bitmap corners')
+    check(b[0] === 111 && b[16 * 1025] === 0, 'known oriented nonlinear bitmap corners')
     check(
       bitmap.image === image && bitmap.version === versions[0] && bitmap.source.version === versions[1],
       'bitmap and source are immutable borrowed inputs'
@@ -254,11 +257,15 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
         allocation: number[] = [],
         stages: Record<string, number> = {}
       let completedAt = 0,
-        firstActivationMs = 0
+        firstActivationMs = 0,
+        peakTransientRgbaBytes = 0
       const runtime = new SceneCloudRuntime(registry, {
         prepare: (config, resolve, options) =>
           prepareCloudSourceAsync(config, resolve, {
             ...options,
+            transientRgbaBytes: (bytes) => {
+              peakTransientRgbaBytes = Math.max(peakTransientRgbaBytes, bytes)
+            },
             measured: (stage, ms) => {
               if (stage === 'slice') slices.push(ms)
               else if (stage === 'native') native.push(ms)
@@ -406,7 +413,10 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
         (fixture !== 'full' || pendingFrames > 1) && camera.position.distanceTo(positionBefore) > 0,
         `real camera/far frame progression during preparation: ${actorId} frames${pendingFrames} slices${slices.length} ${JSON.stringify(runtime.diagnostics)}`
       )
-      check(Math.max(...slices) < 50, `preparation slice long task ${Math.max(...slices)}ms`)
+      check(
+        Math.max(...slices) < 50,
+        `actor ${actorId} preparation slice ${Math.max(...slices)}ms, max native read ${Math.max(...native)}ms, allocations ${allocation.join(',')}ms`
+      )
       check(Math.max(...native) < 50, 'native read is bounded')
       const activationStart = performance.now()
       post.render(0)
@@ -426,6 +436,10 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
       }
       check(fadeWeights[0] < 0.1 && fadeWeights.length > 10, 'first ready output fades from the far endpoint')
       if (!report.cases.includes('gpu-warmup-and-activation-fade')) report.cases.push('gpu-warmup-and-activation-fade')
+      check(
+        peakTransientRgbaBytes > 0 && peakTransientRgbaBytes <= 2 * 1024 * 16 * 4,
+        `native ${source.image.width}x${source.image.height} preparation uses bounded RGBA scratch: ${peakTransientRgbaBytes}`
+      )
       measurements.push({
         actorId,
         source: [source.image.width, source.image.height],
@@ -443,7 +457,7 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
         maxPendingInterval: Math.max(...pendingIntervals),
         farBaseline,
         maxBaseline: Math.max(...farBaseline),
-        peakCanonicalBytes: source.image.width * source.image.height * 4
+        peakTransientRgbaBytes
       })
       if (fixture === 'scheduling') {
         heightFieldStorage['maps'].set(heightPathOf(actor)!, {
@@ -502,6 +516,7 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
                 ((profile.lod.cutoffDistanceMeters - profile.lod.fullDistanceMeters) * (lo + hi)) / 2
         setDistance(distance)
         if (actorId === 7 && weight === 0.5) {
+          const oldSurfaceReceiver = registry.receivers(actorId)[0]
           heightFieldStorage['maps'].set(heightPathOf(actor)!, {
             width: 4,
             height: 2,
@@ -509,21 +524,27 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
             maxMeters: 1000,
             data: new Uint16Array(8).fill(32768)
           })
-          const previousReceiver = registry.receivers(actorId)[0]
           check(factory.upgradePlanetToTerrain(node), 'production terrain/water upgrade')
-          check(registry.entries()[0] === body && body.getSurface() === node.renderable, 'surface swap retains body')
           const receivers = registry.receivers(actorId)
+          const materials = receivers.map((receiver) => receiver.getEndpointMaterial('far'))
           check(
-            receivers.length === 3 && !receivers.includes(previousReceiver),
-            'terrain, boulders and water replace the sphere cloud receiver'
+            registry.entries()[0] === body && body.getSurface() === node.renderable && !receivers.includes(oldSurfaceReceiver),
+            'surface swap retains the cloud body and replaces the sphere receiver'
+          )
+          check(
+            materials.length === 3 &&
+              materials.some((material) => material instanceof TerrainMaterial) &&
+              materials.some((material) => material instanceof TerrainBoulderMaterial) &&
+              materials.some((material) => material instanceof WaterMaterial),
+            'upgraded terrain, boulders and water each have a cloud receiver'
           )
           report.cases.push('terrain-water-main-composition')
           await settlePrograms()
         }
         const before = runtime.diagnostics
-        const syncs = (weight > 0 ? registry.receivers(actorId) : []).map((receiver) => {
-          const material = receiver.getEndpointMaterial('near'),
-            copy = material.copy
+        const nearMaterials = (weight > 0 ? registry.receivers(actorId) : []).map((r) => r.getEndpointMaterial('near'))
+        const syncs = nearMaterials.map((material) => {
+          const copy = material.copy
           let copies = 0
           material.copy = function (source) {
             copies++

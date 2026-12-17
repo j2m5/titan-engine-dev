@@ -9,7 +9,7 @@ import { Scenarios } from '@/config/scenarios'
 import { config } from '@/core/framework/config'
 import { SphereSurfaceMaterial } from '@/core/materials/SphereSurfaceMaterial'
 import { TerrainMaterial } from '@/core/materials/TerrainMaterial'
-import { STEEP_DETAIL_PATHS } from '@/core/terrain/steepDetailPaths'
+import { CLIFF_MATERIAL_PATHS } from '@/core/terrain/steepDetailPaths'
 import { PlaceholderTexture } from '@/core/textures/PlaceholderTexture'
 import type { SceneObserver, ObservableRecord } from '@/core/services/SceneObserver'
 import type { TextureProvider } from '@/core/textures/TextureProvider'
@@ -155,7 +155,7 @@ describe('ResourceObserver: closestChange end-to-end', () => {
     data.set(observedActor('Korriban I').getAttribute('id')!, record('Korriban I', 100))
     data.set(observedActor('Korriban II').getAttribute('id')!, record('Korriban II', 100))
     const first = handlers.ClosestChange(record('Korriban I', 100))
-    const shared = pending.find((load) => load.request.paths[0] === STEEP_DETAIL_PATHS.diffuse)!
+    const shared = pending.find((load) => load.request.paths[0] === CLIFF_MATERIAL_PATHS.fractured.diffuse)!
     expect(shared).toBeDefined()
     data.delete(observedActor('Korriban I').getAttribute('id')!)
     const second = handlers.ClosestChange(record('Korriban II', 100))
@@ -524,7 +524,7 @@ describe('ResourceObserver: closestChange end-to-end', () => {
     // виден), но height/slope у каждого свои (фикс-раунд 1 Task 4: общая
     // карта, откалиброванная под радиус I, давала VII 577% его бюджета
     // высоты — батч перешёл на пер-тело генерации korriban1..korriban7).
-    const sharedPaths = [...Object.values(STEEP_DETAIL_PATHS), 'terrain/rocky_trail_diff.webp', 'terrain/rocky_trail_nor.webp', 'terrain/rocky_trail_arm.webp']
+    const sharedPaths = [...Object.values(CLIFF_MATERIAL_PATHS.fractured), 'terrain/rocky_trail_diff.webp', 'terrain/rocky_trail_nor.webp', 'terrain/rocky_trail_arm.webp']
     const korribanISlope = 'planets/StarWars/korriban/i/korriban1_slope.webp'
     const korribanIISlope = 'planets/StarWars/korriban/i/korriban2_slope.webp'
 
@@ -569,7 +569,7 @@ describe('ResourceObserver: closestChange end-to-end', () => {
     observer.scenario = HORUSET_SYSTEM
     vi.useFakeTimers()
 
-    const VICTIM = STEEP_DETAIL_PATHS.normal
+    const VICTIM = CLIFF_MATERIAL_PATHS.fractured.normal
     // Процедурное тело без диффуз-ресурса: floor decideStreaming у топ-тела —
     // одна лишь его slope (floorDiffuse не находится, floorPaths = {slope}).
     const FLOOR_SLOPE = 'planets/StarWars/korriban/i/korriban1_slope.webp'
@@ -1060,7 +1060,7 @@ describe('ResourceObserver: closestChange end-to-end', () => {
     const { observer, handlers, data } = makeObserver(SIZE_8K * 6, load)
     observer.scenario = SOLAR_SYSTEM
 
-    const MOON_STEEP_NORMAL = STEEP_DETAIL_PATHS.normal
+    const MOON_STEEP_NORMAL = CLIFF_MATERIAL_PATHS.fractured.normal
     const URANUS_DIFFUSE = 'planets/uranus/uranus.png'
 
     data.set(observedActor('Moon').getAttribute('id')!, record('Moon', 10)) // близко — топ-приоритет, floor

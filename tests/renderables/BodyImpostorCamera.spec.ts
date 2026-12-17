@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Group, PerspectiveCamera, Scene, Vector3, type WebGLRenderer } from 'three'
 import '@/core/framework/TitanThree'
+import { J2000 } from '@/core/constants'
 import type { Actor } from '@/core/models/Actor'
 import { BrownDwarf } from '@/core/renderables/BrownDwarf/BrownDwarf'
 import { BrownDwarfImpostor } from '@/core/renderables/BrownDwarf/BrownDwarfImpostor'
@@ -37,7 +38,7 @@ describe.each(['brown', 'white', 'giant'] as const)('%s: импостор пос
     camera.position.copy(node.position).add(new Vector3(0, 0, 100000))
 
     try {
-      scene.traverse(object => object.updateObject({ delta: 0, epoch: 0, elapsed: 123, camera }))
+      scene.traverse(object => object.updateObject({ delta: 0, epoch: J2000 + 0.25, elapsed: 123, camera }))
       // Те же две поздние операции, что между update и updateView в Engine.
       const offset = scenario === 'follow' ? new Vector3(100000, 0, 10000) : new Vector3(0, 10000, 10000)
       camera.position.copy(node.position).add(offset)
@@ -52,7 +53,10 @@ describe.each(['brown', 'white', 'giant'] as const)('%s: импостор пос
       const pixels = impostor.scale.x * 2160 / (2 * offset.length() * Math.tan(40 * Math.PI / 180))
       const expected = kind === 'white' ? 6 : kind === 'giant' ? 12 * 1.3 : 12
       expect(pixels).toBeCloseTo(expected, 9)
-      if (kind === 'brown') expect(impostor.material.uniforms.time.value).toBe(123)
+      if (kind === 'brown') {
+        expect(impostor.material.uniforms.uWeatherPhase.value).toBeGreaterThan(0)
+        expect(impostor.material.uniforms.uWeatherPhase.value).toBe(body.material.uniforms.uWeatherPhase.value)
+      }
     } finally {
       disposeSceneTree(scene)
     }

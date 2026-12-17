@@ -84,7 +84,7 @@ describe('WaterShaderTemplate: пена прибоя из градиента к�
       'float foamWeight = (1.0 - smoothstep(0.5, 1.0, distFootprint / uFoamShoreMeters)) * waveFade;'
     )
     expect(frag).not.toContain('step(1e-6, uSlopeTexelMeters)')
-    expect(frag).toContain('foam *= uFoamStrength * foamWeight;')
+    expect(frag).toContain('foam = clamp(foam * uFoamStrength * foamWeight, 0.0, 1.0);')
   })
 
   it('три слоя: кайма с пульсом, накаты с фазой к берегу (гребни бегут к берегу), рвань шумом волн без нового сэмплера', () => {
@@ -115,11 +115,9 @@ describe('WaterShaderTemplate: пена прибоя из градиента к�
     expect(frag).toContain('float foamNoise(vec3 dirLocal, vec3 p) {')
   })
 
-  it('пена освещена так же, как wavesColor — не сырой цвет поверх ночной тьмы', () => {
-    const sunTintBlock = frag.match(
-      /#ifdef USE_SUN_TINT\s*\n\s*vec3 foamLit = uFoamColor \* mix\(vec3\(uWaterNightFloor\), sunTintFactor \* eclipse, waveDayFactor\);\s*\n\s*#else\s*\n\s*vec3 foamLit = uFoamColor \* mix\(vec3\(uWaterNightFloor\), eclipse, waveDayFactor\);\s*\n\s*#endif/
-    )
-    expect(sunTintBlock).not.toBeNull()
+  it('shares direct and ambient foam lighting across distances', () => {
+    expect(frag).toContain('vec3 foamLit = waterFoamLight(NdotL, foamSunTint, eclipse, cloudShadow);')
+    expect(frag).toContain('vec3 oceanFoamLit = waterFoamLight(oceanSunHeight, oceanSunTint, eclipse, cloudShadow);')
     expect(frag).toContain('color = mix(color, foamLit, foam);')
   })
 

@@ -47,5 +47,7 @@ export const RotationObjects: IRotationObject[] = [
   { id: 41, actorId: 158, meridianAngle: 30.4805963634, ascendingNode: 168.410737551, inclination: 86.70555883214, period: 6242.120258179, direction: 1 },
   { id: 42, actorId: 159, meridianAngle: 44.6442495123, ascendingNode: 232.5163876284, inclination: 109.0652988111, period: 38.6, direction: 1 },
   { id: 43, actorId: 160, meridianAngle: 311.4293307631, ascendingNode: 12.01084899152, inclination: 56.74773610852, period: 19.7, direction: 1 },
-  { id: 44, actorId: 161, meridianAngle: 89.2828081056, ascendingNode: 26.2605986533, inclination: 118.5714781713, period: 61.3, direction: 1 }
+  { id: 44, actorId: 161, meridianAngle: 89.2828081056, ascendingNode: 26.2605986533, inclination: 118.5714781713, period: 61.3, direction: 1 },
+  { id: 45, actorId: 163, meridianAngle: 60, ascendingNode: 180.6, inclination: 51.6, period: 6, direction: 1 },
+  { id: 46, actorId: 165, meridianAngle: 200, ascendingNode: 0, inclination: 0, period: 10, direction: 1 }
 ]

@@ -1,11 +1,15 @@
-import { CubeTexture, Mesh, type WebGLRenderer } from 'three'
+import { CubeTexture, Mesh, type PerspectiveCamera, type WebGLRenderer } from 'three'
 import { Actor } from '@/core/models/Actor'
 import { TerrainPatchGroup } from '@/core/terrain/TerrainPatchGroup'
 import { WATER_DETAIL_WRAP } from '@/core/terrain/detailWrap'
 import { constantHeightField } from '@/core/terrain/constantHeightField'
+import type { HeightMapData } from '@/core/terrain/heightMapFormat'
 import { WaterMaterial } from '@/core/renderables/Water/WaterMaterial'
 import type { UpdateContext } from '@/core/UpdateContext'
 import type { AtmosphereRegistry } from '@/core/services/AtmosphereRegistry'
+import { TerrainSphere } from '@/core/renderables/TerrainSphere'
+import { WaterDryLandOcclusion } from './WaterDryLandOcclusion'
+import { toThreeJSUnits } from '@/core/helpers/scaling'
 
 /**
  * Вода прозрачна и живёт в прозрачной очереди; отрицательный renderOrder
@@ -71,6 +75,9 @@ export const WATER_MAX_LIVE_PATCHES = 256
 class WaterSphere extends TerrainPatchGroup {
   public model: Actor
   private readonly sharedMaterial: WaterMaterial
+  private readonly dryLandOcclusion = new WaterDryLandOcclusion()
+  private readonly dryHidden = new Set<Mesh>()
+  private readonly waterRadiusUnits: number
 
   /**
    * `skyboxTexture` — кубмапа фона сценария (арка water-shader, Task 2),
@@ -84,15 +91,19 @@ class WaterSphere extends TerrainPatchGroup {
     waterLevelMeters: number,
     renderer: WebGLRenderer,
     skyboxTexture: CubeTexture | null = null,
-    atmosphereRegistry?: AtmosphereRegistry
+    atmosphereRegistry?: AtmosphereRegistry,
+    heightMap?: HeightMapData
   ) {
     const radiusKm: number = model.physicalObject!.getAttribute('radius')!
     const field = constantHeightField(radiusKm, waterLevelMeters)
-    const sharedMaterial = new WaterMaterial(model, skyboxTexture, atmosphereRegistry)
+    const sharedMaterial = new WaterMaterial(model, skyboxTexture, atmosphereRegistry, {
+      bathymetry: heightMap && { map: heightMap, waterLevelMeters }
+    })
 
     super(field, sharedMaterial, renderer, WATER_MAX_LIVE_PATCHES, undefined, WATER_DETAIL_WRAP)
     this.model = model
     this.sharedMaterial = sharedMaterial
+    this.waterRadiusUnits = toThreeJSUnits(radiusKm + waterLevelMeters / 1000)
 
     this.name = this.model.getAttribute('name', '') + 'Water'
     this.userData.type = 'water'
@@ -104,8 +115,31 @@ class WaterSphere extends TerrainPatchGroup {
     return this.sharedMaterial
   }
 
+  public override updateView(camera: PerspectiveCamera): void {
+    // Restore only the patches this optimisation hid. The normal LOD update
+    // then performs its swaps/morphs before the next independent certificate.
+    for (const mesh of this.dryHidden) if (mesh.parent === this) mesh.visible = true
+    this.dryHidden.clear()
+    super.updateView(camera)
+    if (!(this.parent instanceof TerrainSphere) || !this.visible ||
+      this.position.lengthSq() !== 0 || this.quaternion.x !== 0 || this.quaternion.y !== 0 ||
+      this.quaternion.z !== 0 || this.quaternion.w !== 1 || this.scale.x !== 1 || this.scale.y !== 1 || this.scale.z !== 1 ||
+      !this.dryLandOcclusion.covers(this.parent, camera, this.waterRadiusUnits)) return
+    for (const child of this.children) {
+      if (child instanceof Mesh && child.visible) {
+        child.visible = false
+        this.dryHidden.add(child)
+      }
+    }
+  }
+
   public get sceneCloudReceiver() {
     return this.sharedMaterial.sceneCloudReceiver
+  }
+
+  public override dispose(): void {
+    this.dryHidden.clear()
+    super.dispose()
   }
 
   protected configurePatchMesh(mesh: Mesh): void {

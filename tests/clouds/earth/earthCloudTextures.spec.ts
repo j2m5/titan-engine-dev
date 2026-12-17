@@ -83,7 +83,7 @@ describe('Earth RGB cloud preparation', () => {
     const source = texture([0, 64, 255, 255, 64, 0], 3, 2)
     source.flipY = flipY
     const maps = prepareRgbCloudTextures(source)
-    expect(Array.from(maps.weather.image.data as Uint8Array).filter((_, i) => i % 4 === 0)).toEqual(
+    expect(Array.from(maps.weather.image.data as Uint8Array)).toEqual(
       flipY ? [255, 128, 0, 0, 128, 255] : [0, 128, 255, 255, 128, 0]
     )
     expect(maps.weather.flipY).toBe(false)
@@ -99,7 +99,7 @@ describe('Earth RGB cloud preparation', () => {
     )
     const maps = prepareRgbCloudTextures(source, { maxWidth: 2 })
     expect(maps.weather.image.height).toBe(1)
-    expect(Array.from(maps.weather.image.data as Uint8Array)).toEqual([102, 0, 0, 0, 0, 0, 0, 0])
+    expect(Array.from(maps.weather.image.data as Uint8Array)).toEqual([102, 0])
     maps.dispose()
     source.dispose()
   })

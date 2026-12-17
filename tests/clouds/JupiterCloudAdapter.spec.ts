@@ -35,6 +35,7 @@ describe('Jupiter cloud adapter', () => {
     try {
       for (const quality of ['medium', 'low', 'high', 'medium'] as const) {
         setJupiterCloudQuality(clouds, quality)
+        expect(clouds.powderScale).toBe(0.4)
         const active = Array.from(clouds.cloudLayers).filter((entry) => entry.height > 0)
         expect(active).toHaveLength(1)
         expect(active[0].altitude).toBe(layer.baseAltitudeMeters)

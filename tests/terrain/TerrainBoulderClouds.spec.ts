@@ -48,6 +48,7 @@ function setup() {
   surface.traverse(object => {
     if ((object as Mesh).material instanceof TerrainBoulderMaterial) rocks.push(object as Mesh)
   })
+  // Ledges share this material and are created lazily when a steep patch enters range.
   expect(rocks).toHaveLength(4)
   const base = rocks[0].material as TerrainBoulderMaterial
   const receiver = registry.receivers(7).find(candidate => candidate.getEndpointMaterial('far') === base)
@@ -125,6 +126,11 @@ it('borrows cascade changes without copying the terrain near material again', ()
 
 it('updates cascade programs and retries without recompiling or replacing the far material', () => {
   const f = setup(), farVersion = f.base.version
+  const parent = f.surface.sceneCloudReceiver
+  const terrainNear = parent.getEndpointMaterial('near', 4)
+  const copy = vi.spyOn(terrainNear, 'copy')
+  expect(f.receiver.getEndpointMaterial('near').defines.SCENE_CLOUD_SHADOW_CASCADE_COUNT).toBe(4)
+  expect(() => f.receiver.getEndpointMaterial('near', 5)).toThrow(/1\.\.4/)
   const near = f.receiver.getEndpointMaterial('near', 3)
   expect(near.defines.SCENE_CLOUD_SHADOW_CASCADE_COUNT).toBe(3)
   const version = near.version
@@ -144,6 +150,7 @@ it('updates cascade programs and retries without recompiling or replacing the fa
   expect(f.receiver.getEndpointMaterial('far')).toBe(f.base)
   expect(f.base.version).toBe(farVersion)
   expect(f.base.defines.SCENE_CLOUD_NEAR).toBeUndefined()
+  expect(copy).not.toHaveBeenCalled()
 })
 
 it('disposes its own near endpoint without disposing the borrowed terrain receiver', () => {

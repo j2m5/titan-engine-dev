@@ -1,22 +1,30 @@
-import { clamp } from 'three/src/math/MathUtils'
+import { MAX_STORMS } from './BrownDwarfWeather'
+import { clamp, lerp } from 'three/src/math/MathUtils'
 import { Actor } from '@/core/models/Actor'
+import { brownDwarfSequence, brownDwarfSpectralType, type BrownDwarfSpectralType } from '@/core/models/brownDwarfSpectrum'
 import { readRenderingData } from '@/core/helpers/renderingData'
 import { Colorable, IBrownDwarfRenderingObject } from '@/core/models/types'
 
 /** Поздний L / переход L-T: на этой температуре палитра чисто красно-оранжевая */
 export const BROWN_DWARF_DEFAULT_TEMPERATURE_K: number = 1600
 
+/** Только для рендера неполной записи. При наличии измерений используем температуру из каталога. */
+function fallbackTemperature(type?: BrownDwarfSpectralType): number {
+  if (!type || type.startsWith('L')) return BROWN_DWARF_DEFAULT_TEMPERATURE_K
+  if (type.startsWith('Y')) return 405
+
+  return lerp(1210, 729, clamp((brownDwarfSequence(type) - 10.5) / (18 - 10.5), 0, 1))
+}
+
 /**
- * Спред палитры шире звёздного (400K): hot уходит в оранжевое нутро прогалин.
- * Холодный конец у обоих карликов (1210 K, 1350 K) при спреде 600 упирается
- * в COLOR_TEMPERATURE_FLOOR_K (1000 K) — cool у них равен цвету на 1000 K
- * независимо от величины спреда, и ручка двигает только горячую половину
- * палитры. Чтобы cool оторвался от пола, спред должен упасть ниже 210/350 K.
+ * Палитра горячих просветов берётся при T + 500 K и T + 1000 K.
+ * Холодный край обоих карликов Luhman 16 упирается в нижнюю границу
+ * цветовой аппроксимации (1000 K).
  */
-export const BROWN_DWARF_PALETTE_SPREAD_K: number = 600
+export const BROWN_DWARF_PALETTE_SPREAD_K: number = 500
 
 /** Затемнение облачной палубы относительно цвета палубы после подмешивания deckTint */
-export const BROWN_DWARF_CLOUD_DIM: number = 0.25
+export const BROWN_DWARF_CLOUD_DIM: number = 0.16
 
 /**
  * Опорный цвет тонировки палубы, линейный sRGB. Синий ВЫШЕ зелёного — это и
@@ -27,9 +35,10 @@ export const BROWN_DWARF_CLOUD_DIM: number = 0.25
  * равен ровно нулю ниже 1900 K, а ноль умножением не поднимается. Отсюда
  * подмешивание, а не множитель.
  */
-export const BROWN_DWARF_DECK_PLUM: Readonly<Colorable> = { r: 1.0, g: 0.05, b: 0.22 }
+export const BROWN_DWARF_DECK_PLUM: Readonly<Colorable> = { r: 0.72, g: 0.075, b: 0.3 }
 
 export interface BrownDwarfParameters {
+  spectralType?: BrownDwarfSpectralType
   seed: number
   bandCount: number
   turbulence: number
@@ -47,6 +56,11 @@ export interface BrownDwarfParameters {
   polarChaos: number
   vortexStrength: number
   stormDepth: number
+  stormCount: number
+  stormRadius: number
+  breakup: number
+  haze: number
+  weatherPeriodHours: number
   temperature: number
 }
 
@@ -57,33 +71,17 @@ export interface BrownDwarfParameters {
  * с ними: половинное число поясов при прежнем warp даёт вдвое более ровные
  * пояса. Пара 4.5 / 0.16 держит ту же относительную неровность, что 9 / 0.08.
  */
-const DEFAULTS: Omit<BrownDwarfParameters, 'temperature'> = {
+export const BROWN_DWARF_DEFAULTS: Readonly<Omit<BrownDwarfParameters, 'temperature' | 'spectralType'>> = {
   seed: 4096,
   bandCount: 4.5,
   turbulence: 1.6,
   opticalDepth: 3,
   gapGlow: 3.3,
-  /**
-   * Сила лимбового потемнения прогалин, линейный закон I = 1 − u·(1 − mu).
-   * У прогалины tau равен нулю, и деление на mu в bdTauEff ей потемнения не
-   * даёт — этот член единственный. Ноль — точка отката.
-   */
+  /** Потемнение горячих просветов к лимбу, I = 1 − u·(1 − mu). */
   limbDarkening: 0.6,
   gapThreshold: 0.42,
-  /**
-   * Мягкость кромки палубы в единицах ПЛОТНОСТИ — складывается с полушириной
-   * от экранного футпринта. Футпринт отвечает за сглаживание и обязан быть в
-   * пару пикселей; мягкость живёт в плотности и потому раскрывается при
-   * приближении. Ноль — точка отката.
-   *
-   * Полностью открытая прогалина требует, чтобы gapThreshold − w опустился
-   * ниже достижимого минимума плотности — он около 0.09, потому что поле
-   * строится как 0.65·полосы + 0.35·шум и слагаемое шума не даёт плотности
-   * упасть в ноль. Поэтому безопасный потолок мягкости НЕ равен gapThreshold:
-   * он ниже на этот минимум и ещё на слагаемое от футпринта, то есть плывёт
-   * вместе с дистанцией до тела. Кламп [0, 1] этого не ловит.
-   */
-  deckSoftness: 0.20,
+  /** Собственная мягкость кромки облака в единицах плотности. */
+  deckSoftness: 0.2,
   /**
    * Сила подмешивания палубы к BROWN_DWARF_DECK_PLUM. Трогает только палубу:
    * прогалины остаются планковскими, и палуба с прогалинами расходятся по
@@ -97,59 +95,55 @@ const DEFAULTS: Omit<BrownDwarfParameters, 'temperature'> = {
   fineDetail: 0.25,
   polarChaos: 0.8,
   vortexStrength: 0.35,
-  /**
-   * Насколько шторм прорежает палубу. Овал вычитается из плотности до порога,
-   * поэтому мягкую кромку и горячее ядро он получает от deckSoftness и
-   * bdDepth сам. Ноль — точка отката, овалов нет.
-   */
-  stormDepth: 0.5
+  /** Глубина просветов в спиральных рукавах. */
+  stormDepth: 0.5,
+  stormCount: 4,
+  stormRadius: 0.104,
+  breakup: 0.7,
+  haze: 0.42,
+  weatherPeriodHours: 60
 }
 
-/**
- * Параметры карлика из данных актора с дефолтами.
- *
- * Значения дефолтов — стартовая точка, посчитанная при проектировании, а НЕ
- * замер на картинке: приёмку по виду делает владелец.
- *
- * Ловушка: `??` вместо `||` принципиален — нулевые значения (выключенное
- * дыхание, выключенный параллакс) обязаны переживать чтение.
- */
+/** Данные редактора приходят из Record<string, unknown>. Ноль у эффектов отключает их. */
 export function brownDwarfParameters(actor: Actor): BrownDwarfParameters {
-  const data: IBrownDwarfRenderingObject = readRenderingData<IBrownDwarfRenderingObject>(actor) ?? {}
+  const data = readRenderingData<IBrownDwarfRenderingObject>(actor) ?? {}
+  const read = (key: keyof typeof BROWN_DWARF_DEFAULTS): number => {
+    const value = data[key]
+
+    return typeof value === 'number' && Number.isFinite(value) ? value : BROWN_DWARF_DEFAULTS[key]
+  }
+  const temperature = actor.physicalObject?.getAttribute('temperature')
+  const spectralType = brownDwarfSpectralType(data.spectralType)
+  const bandCount = read('bandCount')
 
   return {
-    seed: data.seed ?? DEFAULTS.seed,
-    bandCount: data.bandCount ?? DEFAULTS.bandCount,
-    turbulence: data.turbulence ?? DEFAULTS.turbulence,
-    opticalDepth: data.opticalDepth ?? DEFAULTS.opticalDepth,
-    gapGlow: data.gapGlow ?? DEFAULTS.gapGlow,
-    // Кламп по той же причине, что у breathAmplitude: при u > 1 множитель
-    // 1 − u·(1 − mu) на малых mu отрицателен, то есть кромка получает
-    // отрицательную светимость
-    limbDarkening: clamp(data.limbDarkening ?? DEFAULTS.limbDarkening, 0, 1),
-    gapThreshold: data.gapThreshold ?? DEFAULTS.gapThreshold,
-    // Кламп несущий: отрицательная мягкость сужает полуширину ниже порога
-    // сглаживания, а перевесив его — даёт smoothstep с e0 > e1, что в GLSL
-    // не определено
-    deckSoftness: clamp(data.deckSoftness ?? DEFAULTS.deckSoftness, 0, 1),
-    // Кламп по той же причине, что у соседей: mixColor экстраполирует за
-    // пределы [0, 1] — при t < 0 синий уходит в минус сразу (b = 0.22·t),
-    // при больших t в минус уходит зелёный
-    deckTint: clamp(data.deckTint ?? DEFAULTS.deckTint, 0, 1),
-    parallax: data.parallax ?? DEFAULTS.parallax,
-    // Кламп, а не просто чтение: bdBreath даёт [1-a, 1+a], и при a > 1
-    // яркость нутра уходит в минус — отрицательная светимость
-    breathAmplitude: clamp(data.breathAmplitude ?? DEFAULTS.breathAmplitude, 0, 1),
-    bandWarp: data.bandWarp ?? DEFAULTS.bandWarp,
-    zonalShear: data.zonalShear ?? DEFAULTS.zonalShear,
-    fineDetail: data.fineDetail ?? DEFAULTS.fineDetail,
-    polarChaos: data.polarChaos ?? DEFAULTS.polarChaos,
-    vortexStrength: data.vortexStrength ?? DEFAULTS.vortexStrength,
-    // Кламп несущий: при отрицательной глубине шторм не прорежает палубу, а
-    // сгущает её, и овал становится тёмным пятном в тёмном поясе
-    stormDepth: clamp(data.stormDepth ?? DEFAULTS.stormDepth, 0, 1),
-    temperature:
-      actor.physicalObject?.getAttribute('temperature', BROWN_DWARF_DEFAULT_TEMPERATURE_K) ??
-      BROWN_DWARF_DEFAULT_TEMPERATURE_K
+    spectralType,
+    seed: read('seed'),
+    // Число поясов входит в знаменатель координаты шторма.
+    bandCount: bandCount > 0 ? bandCount : BROWN_DWARF_DEFAULTS.bandCount,
+    turbulence: read('turbulence'),
+    // При отрицательной толще exp(-tau) превышает единицу и расходится на лимбе.
+    opticalDepth: Math.max(0, read('opticalDepth')),
+    gapGlow: Math.max(0, read('gapGlow')),
+    limbDarkening: clamp(read('limbDarkening'), 0, 1),
+    gapThreshold: clamp(read('gapThreshold'), 0, 1),
+    deckSoftness: clamp(read('deckSoftness'), 0, 1),
+    deckTint: clamp(read('deckTint'), 0, 1),
+    parallax: read('parallax'),
+    breathAmplitude: clamp(read('breathAmplitude'), 0, 1),
+    bandWarp: read('bandWarp'),
+    zonalShear: read('zonalShear'),
+    fineDetail: read('fineDetail'),
+    polarChaos: clamp(read('polarChaos'), 0, 1),
+    vortexStrength: read('vortexStrength'),
+    stormDepth: clamp(read('stormDepth'), 0, 1),
+    stormCount: clamp(Math.trunc(read('stormCount')), 0, MAX_STORMS),
+    stormRadius: clamp(read('stormRadius'), 0.02, 0.15),
+    breakup: clamp(read('breakup'), 0, 1),
+    haze: clamp(read('haze'), 0, 1),
+    weatherPeriodHours: Math.max(0, read('weatherPeriodHours')),
+    temperature: typeof temperature === 'number' && Number.isFinite(temperature) && temperature > 0
+      ? temperature
+      : fallbackTemperature(spectralType)
   }
 }

@@ -234,18 +234,20 @@ describe('RenderableFactory: свап поверхности подтягива�
     expect((planet.material as SphereSurfaceMaterial).uniforms.diffuseMap.value.name).toBe(pathOf(moon, 'diffuse'))
   })
 
-  it('водная оболочка получает slope-карту прямо на свапе, не ожидая первого кадра', () => {
+  it.each([false, true])('оболочка получает родную карту высот прямо на свапе (slope загружена: %s)', (hasSlope) => {
     const earth: Actor = Actor.find(7)!
-    const slopePath: string = pathOf(earth, 'slope')
-    seedTexture(slopePath)
+    if (hasSlope) seedTexture(pathOf(earth, 'slope'))
 
     const node = factory.make(earth) as DynamicNode
-    heightFieldStorage['maps'].set(heightPathOf(earth)!, flatMap())
+    const map = flatMap()
+    heightFieldStorage['maps'].set(heightPathOf(earth)!, map)
     factory.upgradePlanetToTerrain(node)
 
     const water = lodOf(node).levels[0].object.children.find((child): child is WaterSphere => child instanceof WaterSphere)
 
     expect(water).toBeDefined()
-    expect((water!.material.uniforms.uSlopeMap.value as Texture | null)?.name).toBe(slopePath)
+    expect(water!.material.defines).toMatchObject({ USE_WATER_HEIGHT: '1', USE_WATER_DEPTH: '1' })
+    expect(water!.material.uniforms.uWaterHeightMap.value.image.data).toBe(map.data)
+    expect(water!.material.uniforms.uSlopeMap.value).toBeNull()
   })
 })

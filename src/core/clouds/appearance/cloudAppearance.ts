@@ -31,7 +31,7 @@ export function bindCloudAppearance(
   }))
   // Validate both passes before changing either pass or any effect parameter.
   const shaders = originals.map((original, index) =>
-    adaptCloudAppearanceShader(original.shader, index === 0 ? 'cloud' : 'shadow')
+    adaptCloudAppearanceShader(original.shader, index === 0 ? 'cloud' : 'shadow', config.adaptiveRayStep)
   )
   const layer = config.layers[0]
   const ecefToPlanet = new Matrix3()

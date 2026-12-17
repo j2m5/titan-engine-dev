@@ -1,9 +1,12 @@
+import { BROWN_DWARF_DEFAULTS } from '@/core/renderables/BrownDwarf/BrownDwarfParameters'
+import { brownDwarfStorms, MAX_STORMS } from '@/core/renderables/BrownDwarf/BrownDwarfWeather'
 import { AppShaderChunk } from '@/core/materials/shaders/lib/chunks'
 import { brownDwarfSurface } from '@/core/materials/shaders/lib/chunks/BrownDwarfSurface'
 import {
   bdBandChaos,
   bdBands,
   bdBreath,
+  bdCloudTau,
   bdCompose,
   bdDepth,
   bdGap,
@@ -11,9 +14,6 @@ import {
   bdPolarWeight,
   bdShade,
   bdShearAngle,
-  bdStormCentre,
-  bdStormDensity,
-  bdStormMask,
   bdTauEff,
   bdTransmit,
   bdWarpLatitude,
@@ -24,13 +24,7 @@ import {
   GAP_MIN_WIDTH,
   HDR_CEILING,
   OCTAVE_CUTOFF,
-  OCTAVE_NYQUIST,
-  STORM_BELT_LIMIT,
-  STORM_CORE,
-  STORM_ELONGATION,
-  STORM_MAIN_RADIUS,
-  STORM_SMALL_RADIUS,
-  VORTEX_COUNT
+  OCTAVE_NYQUIST
 } from './brownDwarfSurfaceMirror'
 
 describe('чанк brownDwarfSurface: композиция через пропускание', () => {
@@ -112,8 +106,7 @@ describe('bdShade: единственная точка композиции на
     const field: [number, number, number] = [0.4, 0.7, 0.3]
     const LIMB = 0.6
     const manual = bdCompose(
-      // Тонового множителя нет: цвет палубы несёт всю её яркость сам
-      0.2 * (1 - field[1]) + 0.05 * field[1],
+      (0.2 * (1 - field[1]) + 0.05 * field[1]) * (0.32 + 0.68 * 0.8),
       // Множитель яркости растёт с глубиной: без него красный канал был бы
       // равен gapGlow по всей прогалине разом
       (9 * (1 - field[2]) + 20 * field[2]) *
@@ -142,8 +135,14 @@ describe('bdShade: единственная точка композиции на
 })
 
 describe('глубина прогалин', () => {
+  it('нулевой порог выключает горячие ядра даже при нулевой плотности', () => {
+    expect(bdDepth(0, 0)).toBe(0)
+    expect(bdDepth(0.7, 0)).toBe(0)
+  })
+
   it('открытая прогалина глубокая, сомкнутая палуба — нулевая', () => {
     expect(bdDepth(0, 0.42)).toBe(1)
+    expect(bdDepth(0.05, 0.42)).toBe(1)
     expect(bdDepth(0.42, 0.42)).toBe(0)
     expect(bdDepth(0.8, 0.42)).toBe(0)
   })
@@ -157,31 +156,28 @@ describe('глубина прогалин', () => {
     expect(samples[3]).toBeLessThan(0.2)
   })
 
+  it('в полураскрытой прогалине жар ядра приглушён', () => {
+    const half = bdDepth(0.21, 0.42)
+    expect(half).toBeGreaterThan(0.25)
+    expect(half).toBeLessThan(0.5)
+  })
+
   it('объявлена в чанке и посчитана до порога', () => {
     expect(brownDwarfSurface).toContain('float bdDepth(')
-    // bdField обязан звать её от density (плотности), а не от tau
-    // (уже пороговой толщи) — иначе градиент выродится в ступеньку
+    // Расчёт от пороговой толщи превратил бы градиент в ступеньку.
     expect(brownDwarfSurface).toContain('bdDepth(density, gapThreshold)')
   })
 })
 
 describe('яркость прогалины растёт с глубиной, а не только оттенок', () => {
-  // Зеркало поканальное; у чёрнотельных цветов красный канал нормирован
-  // единицей, поэтому здесь проверяется он. Замеренная яркость по Rec.709
-  // для оттенка нутра карлика B: ядро 1.36 (блумит, порог 1.0), середина
-  // 0.92, кромка 0.54 — светится только ядро.
-  //
-  // Глубина единицы НЕ достигает: плотность строится как 0.65*полосы +
-  // 0.35*шум, шум держится около середины, поэтому минимум плотности около
-  // 0.09, а потолок глубины около 0.89. Расчёт на depth = 1 занижал бы
-  // яркость ядра и гасил блум — этим и была вызвана регрессия.
-  const DEPTH_CEILING = 0.888
+  // Сравниваем одинаковый красный канал в открытом и частично закрытом просвете.
+  const DEEP_GAP = 0.888
   const gap = (depth: number): number => bdShade([0, 0.5, depth], 1, [1, 0, 0], 0, 0, 1, 1, 3, 3.3, 0.6, 0, 0)
 
-  it('кромка прогалины вдвое тусклее её ядра', () => {
+  it('ядро прогалины хотя бы вдвое ярче её кромки', () => {
     // Без множителя по глубине красный канал равен gapGlow по всей прогалине
     // разом: вся она уходит в плечо кривой и выцветает в белый
-    expect(gap(DEPTH_CEILING) / gap(0)).toBeGreaterThan(1.9)
+    expect(gap(DEEP_GAP) / gap(0)).toBeGreaterThan(2)
   })
 
   it('мелкая прореха не гаснет в чёрную дыру', () => {
@@ -189,7 +185,7 @@ describe('яркость прогалины растёт с глубиной, а
   })
 
   it('яркость монотонна по глубине', () => {
-    const s = [0, 0.25, 0.5, 0.75, DEPTH_CEILING].map(gap)
+    const s = [0, 0.25, 0.5, 0.75, DEEP_GAP].map(gap)
     for (let i = 1; i < s.length; i++) expect(s[i]).toBeGreaterThan(s[i - 1])
   })
 })
@@ -228,12 +224,20 @@ describe('лимбовое потемнение прогалины', () => {
   })
 
   it('в чанке линейный закон, а не степенной', () => {
-    expect(brownDwarfSurface).toContain('1.0 - limbDarkening * (1.0 - mu)')
+    expect(brownDwarfSurface).toContain('1.0 - uLimbDarkening * (1.0 - mu)')
     expect(brownDwarfSurface).not.toContain('pow(mu')
   })
 })
 
 describe('тёмная палуба не ровная', () => {
+  it('плотные облака темнеют к лимбу, оставаясь видимыми на силуэте', () => {
+    const deckAt = (mu: number) => bdShade([1, 0, 0], mu, [0, 0, 1], 0.2, 0.1, 0, 0, 100, 1, 0, 0, 0)
+
+    expect(deckAt(0)).toBeGreaterThan(0)
+    expect(deckAt(0)).toBeLessThan(deckAt(0.5))
+    expect(deckAt(0.5)).toBeLessThan(deckAt(1))
+  })
+
   // Жалоба владельца: светлые полосы детализированы, тёмные однородны.
   // Причина была в том, что два механизма гасили друг друга — цвет палубы
   // темнел с высотой верхушки, а тоновый множитель с высотой светлел.
@@ -258,14 +262,8 @@ describe('тёмная палуба не ровная', () => {
   })
 })
 
-describe('структурный контракт: время отрезано от формы', () => {
+describe('разделение погоды и оптической толщи', () => {
   it('в толщу время не входит', () => {
-    // Единственная функция чанка, принимающая время, — bdBreath. Если время
-    // появится в bdTauEff, bdTransmit или bdCompose, вернётся механизм
-    // прошлого дефекта.
-    // Индексы проверяются явно: если сигнатура переименована и indexOf
-    // вернёт -1, slice тихо схлопнется в '' и обе проверки ниже пройдут на
-    // пустой строке — такой снос защиты обязан падать, а не молчать.
     const start = brownDwarfSurface.indexOf('float bdTauEff(')
     const end = brownDwarfSurface.indexOf('vec3 bdCompose(')
 
@@ -274,7 +272,7 @@ describe('структурный контракт: время отрезано �
 
     const tauEff = brownDwarfSurface.slice(start, end)
 
-    expect(tauEff).not.toContain('time')
+    expect(tauEff).not.toContain('uWeatherPhase')
     // Граница слова обязательна: `float tau` содержит `float t` подстрокой
     expect(tauEff).not.toMatch(/\bfloat t\b/)
   })
@@ -294,12 +292,6 @@ describe('структурный контракт: время отрезано �
     expect(brownDwarfSurface).toContain(`#define BD_HDR_CEILING ${HDR_CEILING.toFixed(1)}`)
     expect(brownDwarfSurface).toContain(`#define BD_DECK_RELIEF_LOW ${DECK_RELIEF_LOW}`)
     expect(brownDwarfSurface).toContain(`#define BD_DECK_RELIEF_HIGH ${DECK_RELIEF_HIGH}`)
-    expect(brownDwarfSurface).toContain(`#define BD_VORTEX_COUNT ${VORTEX_COUNT}`)
-    expect(brownDwarfSurface).toContain(`#define BD_STORM_MAIN_RADIUS ${STORM_MAIN_RADIUS}`)
-    expect(brownDwarfSurface).toContain(`#define BD_STORM_SMALL_RADIUS ${STORM_SMALL_RADIUS}`)
-    expect(brownDwarfSurface).toContain(`#define BD_STORM_ELONGATION ${STORM_ELONGATION}`)
-    expect(brownDwarfSurface).toContain(`#define BD_STORM_CORE ${STORM_CORE}`)
-    expect(brownDwarfSurface).toContain(`#define BD_STORM_BELT_LIMIT ${STORM_BELT_LIMIT}`)
     expect(brownDwarfSurface).toContain(`#define BD_OCTAVE_NYQUIST ${OCTAVE_NYQUIST}`)
     expect(brownDwarfSurface).toContain(`#define BD_OCTAVE_CUTOFF ${OCTAVE_CUTOFF.toFixed(1)}`)
 
@@ -370,61 +362,51 @@ describe('мягкость кромки палубы', () => {
 
   it('мягкость складывается с футпринтом, а не заменяет его', () => {
     // При огромном футпринте порог и так размыт — мягкость обязана размыть ещё
-    const wide = bdGap(0.3, 0.42, 0.2, 0)
-    const wider = bdGap(0.3, 0.42, 0.2, 0.04)
+    const wide = bdGap(0.3, 0.42, 0.4, 0)
+    const wider = bdGap(0.3, 0.42, 0.4, 0.04)
 
     expect(wide).toBeGreaterThan(0)
     expect(wider).toBeGreaterThan(wide)
   })
 
-  it('нулевая мягкость не меняет прежнюю формулу', () => {
-    // Ручная сборка прежнего порога: полуширина только от футпринта
-    const manual = (density: number, threshold: number, footprint: number): number => {
-      const w = Math.max(footprint * 1.5, GAP_MIN_WIDTH)
-      const t = Math.min(1, Math.max(0, (density - (threshold - w)) / (2 * w)))
-
-      return t * t * (3 - 2 * t)
-    }
-
-    for (const footprint of [0, 0.001, 0.01, 0.5]) {
-      expect(bdGap(0.43, 0.42, footprint, 0)).toBeCloseTo(manual(0.43, 0.42, footprint), 12)
-    }
+  it('нулевая мягкость сохраняет сглаживание поперёк пояса', () => {
+    // У синусоиды амплитудой 0.325 при шаге 0.2 пояса полуширина ~0.102.
+    expect(bdGap(0.4, 0.5, 0.2, 0)).toBeCloseTo(0, 3)
+    expect(bdGap(0.45, 0.5, 0.2, 0)).toBeCloseTo(0.162, 3)
+    expect(bdGap(0.5, 0.5, 0.2, 0)).toBeCloseTo(0.5)
   })
 
   it('нутро палубы остаётся непрозрачным: смягчается кромка, а не пояс', () => {
-    const relief = DECK_RELIEF_LOW + (DECK_RELIEF_HIGH - DECK_RELIEF_LOW) * 0.6
-    const tau = bdGap(0.6, 0.42, 0, 0.04) * relief
+    const tau = bdCloudTau(0.6, 0.42, 0, 0.04)
 
     expect(bdTransmit(bdTauEff(tau, 1, 3))).toBeLessThan(0.1)
   })
 
-  it('в чанке мягкость складывается с футпринтом', () => {
-    expect(brownDwarfSurface).toContain('max(fwidth(density) * 1.5, BD_GAP_MIN_WIDTH) + deckSoftness')
+  it('дымка оставляет пустой просвет прозрачным и смягчает частичный у лимба', () => {
+    const tau = bdCloudTau(0.1, 0.42, 0, 0.1)
+
+    expect(bdCloudTau(0, 0.42, 0, 0.1)).toBe(0)
+    expect(bdTransmit(bdTauEff(tau, 1, 3))).toBeGreaterThan(0.9)
+    expect(bdTransmit(bdTauEff(tau, 0.05, 3))).toBeLessThan(0.25)
+  })
+
+  it('глубокий просвет сохраняет свет при двух пикселях на пояс', () => {
+    // Даже при совместном действии мягкости и экранного фильтра
+    // не должно быть дополнительной толщи в прозрачном центре.
+    expect(bdGap(0.08, 0.42, 0.5, 0.2)).toBe(0)
+    expect(bdGap(0.25, 0.42, 0.5, 0.2)).toBeGreaterThan(0)
   })
 })
 
 describe('структурный контракт поля', () => {
-  it('bdField объявлен и берёт fwidth от плотности', () => {
-    expect(brownDwarfSurface).toContain('vec3 bdField(')
-    expect(brownDwarfSurface).toContain('fwidth(')
+  it('bdField не берёт вторую производную через отфильтрованный шум', () => {
+    expect(brownDwarfSurface).toContain('vec4 bdField(')
+    expect(brownDwarfSurface.replace(/\/\/.*$/gm, '')).not.toContain('fwidth(density)')
   })
 
-  it('времени в поле нет', () => {
-    // Слайс обязан быть ОГРАНИЧЕН телом bdField: bdShade ниже по чанку
-    // законно принимает свой параметр `float t` (время дыхания) — открытый
-    // до конца строки срез поймал бы его как ложное срабатывание.
-    // Индексы проверяются явно по тому же образцу, что и в
-    // «в толщу время не входит»: тихий откат к пустой строке обязан падать.
-    const start = brownDwarfSurface.indexOf('vec3 bdField(')
-    const end = brownDwarfSurface.indexOf('float bdTauEff(')
-
-    expect(start).toBeGreaterThanOrEqual(0)
-    expect(end).toBeGreaterThan(start)
-
-    const field = brownDwarfSurface.slice(start, end)
-
-    expect(field).not.toContain('time')
-    expect(field).not.toMatch(/\bfloat t\b/)
+  it('погоду задаёт фаза симуляции, часы кадра не участвуют', () => {
+    expect(brownDwarfSurface).toContain('uWeatherPhase')
+    expect(brownDwarfSurface).not.toMatch(/\btime\b/)
   })
 
   it('поле не держит собственной копии fbm', () => {
@@ -433,10 +415,12 @@ describe('структурный контракт поля', () => {
   })
 })
 
-describe('турбулентность газового гиганта', () => {
+describe('турбулентность коричневого карлика', () => {
   it('коробление сдвигает широту, а нулевая ручка его выключает', () => {
     expect(bdWarpLatitude(0.3, 0.8, 0)).toBe(0.3)
-    expect(bdWarpLatitude(0.3, 0.8, 0.1)).toBeCloseTo(0.38, 10)
+    expect(bdWarpLatitude(0.3, 0.8, 0.1)).toBeCloseTo(0.3728, 10)
+    expect(bdWarpLatitude(1, -0.8, 0.1)).toBe(1)
+    expect(bdWarpLatitude(-1, 0.8, 0.1)).toBe(-1)
   })
 
   it('пояса перестают быть равной ширины: расстояния между нулями расходятся', () => {
@@ -464,8 +448,9 @@ describe('турбулентность газового гиганта', () => {
     const bandCount = 9
     const center = (band: number): number => (band + 0.5) / bandCount
 
-    expect(bdShearAngle(center(1), bandCount, 0.5)).toBeCloseTo(-0.5, 10)
-    expect(bdShearAngle(center(2), bandCount, 0.5)).toBeCloseTo(0.5, 10)
+    expect(bdShearAngle(center(1), bandCount, 0.5)).toBeCloseTo(-0.45, 10)
+    expect(bdShearAngle(center(2), bandCount, 0.5)).toBeCloseTo(0.45, 10)
+    expect(bdShearAngle(center(2), bandCount, 0.5, Math.PI / 2)).toBeGreaterThan(0.5)
   })
 
   it('нулевой сдвиг — точка отката', () => {
@@ -486,18 +471,14 @@ describe('турбулентность газового гиганта', () => {
 
 describe('структурный контракт турбулентности', () => {
   it('поле берёт деталь двух масштабов', () => {
-    const start = brownDwarfSurface.indexOf('vec3 bdField(')
+    const start = brownDwarfSurface.indexOf('vec4 bdField(')
     const end = brownDwarfSurface.indexOf('float bdTauEff(')
     const field = brownDwarfSurface.slice(start, end)
 
     expect(start).toBeGreaterThanOrEqual(0)
     expect(end).toBeGreaterThan(start)
-    // Считает оба имени намеренно: bdFbm( — ограниченная по полосе, fbm( —
-    // общая (warpNoise, chaos). Без флага i, чтобы не подхватить чужую *Fbm(.
-    // Порог — точный счёт (5), а не запас: с меньшим порогом потеря одного
-    // вызова прошла бы незамеченной
-    expect((field.match(/\bbdFbm\(|(?<![A-Za-z])fbm\(/g) ?? []).length).toBeGreaterThanOrEqual(5)
-    expect(field).not.toContain('time')
+    expect((field.match(/\bbdFbm\(/g) ?? []).length).toBe(3)
+    expect(field).toContain('bdVeil(upperDir)')
   })
 })
 
@@ -521,145 +502,54 @@ describe('полярный развал поясов', () => {
 })
 
 describe('структурный контракт вихрей', () => {
-  it('вихри объявлены, крутят домен вокруг своей оси и имеют ноль', () => {
-    expect(brownDwarfSurface).toContain('vec3 bdVortices(')
-    // Формула Родрига: поворот вокруг оси, проходящей через центр вихря
-    expect(brownDwarfSurface).toContain('cross(centre, warped)')
-    expect(brownDwarfSurface).toContain('BD_VORTEX_COUNT')
-  })
-
   it('вихри стоят до вычисления домена шума, иначе они его не коробят', () => {
-    const field = brownDwarfSurface.slice(brownDwarfSurface.indexOf('vec3 bdField('))
+    const field = brownDwarfSurface.slice(brownDwarfSurface.indexOf('vec4 bdField('))
     const vort = field.indexOf('bdVortices(')
-    const domain = field.indexOf('vec4 p =')
+    const domain = field.indexOf('vec3 p =')
 
     expect(vort).toBeGreaterThanOrEqual(0)
     expect(domain).toBeGreaterThan(vort)
   })
 
-  it('завих берёт ту же маску, что и овал, — значит крутит там, где пятно', () => {
-    expect(brownDwarfSurface).toContain('float mask = bdStormMask(fi, lat, lon, seed, bandCount)')
-  })
-
-  it('знак вращения берёт свой хеш, а не хеш размера', () => {
-    // Общий хеш давал бы всем крупным штормам одно направление, всем мелким —
-    // противоположное. Проверяется по КОНСТАНТЕ хеша, а не по имени
-    // переменной: переименование не должно ронять тест, а переиспользование
-    // хеша размера — должно
-    const start = brownDwarfSurface.indexOf('vec3 bdVortices(')
-    const end = brownDwarfSurface.indexOf('}', brownDwarfSurface.indexOf('return normalize(warped)', start))
-    const body = brownDwarfSurface.slice(start, end)
-
-    expect(start).toBeGreaterThanOrEqual(0)
-    expect(end).toBeGreaterThan(start)
-    // 39.4250 — множитель хеша РАЗМЕРА, он живёт в bdStormMask и в завихе
-    // появляться не должен
-    expect(body).not.toContain('39.4250')
-    expect(body).toContain('21.7351')
-  })
-
-  it('овал вычитается из плотности до порога, иначе мягкой кромки у него не будет', () => {
-    const field = brownDwarfSurface.slice(brownDwarfSurface.indexOf('vec3 bdField('))
-    const storm = field.indexOf('bdStormDensity(')
-    const threshold = field.indexOf('float w = max(fwidth(density)')
-
-    expect(storm).toBeGreaterThanOrEqual(0)
-    expect(threshold).toBeGreaterThan(storm)
-  })
-
-  it('маска шторма берёт долготу от тела, а не от сдвинутого домена', () => {
-    // Шторм прибит к телу; долгота от swept уезжала бы вместе с зональным сдвигом
-    expect(brownDwarfSurface).toContain('float lon = atan(dir.z, dir.x + 1e-9)')
+  it('число и расположение вихрей задаёт материал тела', () => {
+    expect(brownDwarfSurface).toContain('uStorms[i]')
+    expect(brownDwarfSurface).toContain('uStormCount')
   })
 })
 
-describe('штормы', () => {
-  // Хеш в зеркале не воспроизводит GLSL побитово (double против float),
-  // поэтому все проверки ниже верны при ЛЮБОМ выборе хеша: они про инварианты
-  // размещения и формы, а не про конкретные широту с долготой
-  const SEED = 4096
+describe('координаты циклонов', () => {
+  const layout = (bandCount: number, seed = 4096) =>
+    brownDwarfStorms({ stormRadius: BROWN_DWARF_DEFAULTS.stormRadius, bandCount, seed })
 
-  it('каждый шторм садится в середину тёмного пояса, а не на границу', () => {
-    // В середине тёмного пояса bdBands равна единице по построению; на
-    // границе, куда центры садились раньше, она равна половине
-    for (const bandCount of [3.5, 4.5, 9]) {
-      for (let i = 0; i < VORTEX_COUNT; i++) {
-        const [latitude] = bdStormCentre(i, SEED, bandCount)
-
-        expect(bdBands(latitude, 0, bandCount, 1.6)).toBeCloseTo(1, 6)
+  it('у каждого сида воспроизводимый набор центров на тёмных поясах', () => {
+    for (const count of [3.5, 4.5, 9]) {
+      const storms = layout(count)
+      expect(storms).toHaveLength(MAX_STORMS)
+      expect(storms).toEqual(layout(count))
+      expect(storms).not.toEqual(layout(count, 8192))
+      for (const storm of storms) {
+        expect(bdBands(storm.x, 0, count, 1.6)).toBeCloseTo(1, 6)
+        expect(Math.abs(storm.y)).toBeLessThanOrEqual(Math.PI)
       }
     }
   })
 
-  it('вырожденный bandCount не отправляет шторм в полярную шапку', () => {
-    // Ниже единицы допустимых k не остаётся вовсе — центр обязан удержаться
-    for (let i = 0; i < VORTEX_COUNT; i++) {
-      const [latitude] = bdStormCentre(i, SEED, 0.5)
-
-      expect(Math.abs(latitude)).toBeLessThanOrEqual(STORM_BELT_LIMIT)
+  it('при малом числе поясов оси конечны и лежат за пределами полярных шапок', () => {
+    for (const storm of layout(0.5)) {
+      expect(Math.abs(storm.x)).toBeLessThanOrEqual(0.85)
+      expect(storm.toArray().every(Number.isFinite)).toBe(true)
     }
   })
 
-  it('маска равна единице в центре и нулю на другой стороне тела', () => {
-    const [latitude, longitude] = bdStormCentre(0, SEED, 4.5)
-
-    expect(bdStormMask(0, latitude, longitude, SEED, 4.5)).toBeCloseTo(1, 10)
-    expect(bdStormMask(0, latitude, longitude + Math.PI, SEED, 4.5)).toBe(0)
-  })
-
-  it('овал вытянут вдоль пояса, а не поперёк', () => {
-    const [latitude, longitude] = bdStormCentre(0, SEED, 4.5)
-    const cosC = Math.sqrt(1 - latitude * latitude)
-    // Один и тот же сдвиг по ДЛИНЕ ДУГИ в двух направлениях
-    const arc = STORM_MAIN_RADIUS * 0.9
-
-    const meridional = bdStormMask(0, latitude + arc * cosC, longitude, SEED, 4.5)
-    const zonal = bdStormMask(0, latitude, longitude + arc / cosC, SEED, 4.5)
-
-    expect(zonal).toBeGreaterThan(meridional)
-  })
-
-  it('главный шторм крупнее любого мелкого', () => {
-    // Сдвиг по дуге, на котором главный ещё внутри овала, а мелкий уже
-    // снаружи при ЛЮБОМ разбросе хеша: у мелкого полуось максимум
-    // STORM_SMALL_RADIUS * 1.4, то есть меньше этого сдвига
-    const arc = STORM_SMALL_RADIUS * 1.5
-
-    const [lat0, lon0] = bdStormCentre(0, SEED, 4.5)
-    const cos0 = Math.sqrt(1 - lat0 * lat0)
-
-    expect(bdStormMask(0, lat0 + arc * cos0, lon0, SEED, 4.5)).toBeGreaterThan(0)
-
-    for (let i = 1; i < VORTEX_COUNT; i++) {
-      const [latitude, longitude] = bdStormCentre(i, SEED, 4.5)
-      const cosC = Math.sqrt(1 - latitude * latitude)
-
-      expect(bdStormMask(i, latitude + arc * cosC, longitude, SEED, 4.5)).toBe(0)
+  it('учитывает длину параллели и сохраняет вытянутость на разных широтах', () => {
+    for (const [i, storm] of layout(4.5).entries()) {
+      const cos = Math.sqrt(1 - storm.x ** 2)
+      const north = 1 / (storm.z * cos)
+      const east = cos / Math.abs(storm.w)
+      expect(east / north).toBeCloseTo(1.45)
+      if (i === 0) expect(north).toBeCloseTo(BROWN_DWARF_DEFAULTS.stormRadius)
+      else expect(north).toBeLessThan(BROWN_DWARF_DEFAULTS.stormRadius)
     }
-  })
-
-  it('нулевая глубина — точный откат', () => {
-    const [latitude, longitude] = bdStormCentre(0, SEED, 4.5)
-
-    expect(bdStormDensity(latitude, longitude, SEED, 4.5, 0)).toBe(0)
-  })
-
-  it('глубина дыры нигде не превышает ручку', () => {
-    // Сумма пяти масок дала бы на наложении до пяти глубин; max держит
-    // потолок. Пробегом по сетке проверяется сам инвариант; выбор max против
-    // суммы дополнительно приколочен строковым тестом ниже
-    for (let a = -0.9; a <= 0.9; a += 0.05) {
-      for (let b = -Math.PI; b <= Math.PI; b += 0.1) {
-        expect(bdStormDensity(a, b, SEED, 4.5, 0.5)).toBeLessThanOrEqual(0.5)
-      }
-    }
-  })
-
-  it('в чанке объявлены все три и глубина берётся по max', () => {
-    expect(brownDwarfSurface).toContain('vec2 bdStormCentre(')
-    expect(brownDwarfSurface).toContain('float bdStormMask(')
-    expect(brownDwarfSurface).toContain('float bdStormDensity(')
-    expect(brownDwarfSurface).toContain('m = max(m, bdStormMask(')
   })
 })
 
@@ -708,26 +598,10 @@ describe('ограничение октав по экрану', () => {
     expect(brownDwarfSurface).toContain('maxValue += amplitude * w')
   })
 
-  it('след берётся от домена, а не от плотности', () => {
-    // fwidth(density) сам высокочастотен: он скачет вместе с шумом, который
-    // призван измерять
-    expect(brownDwarfSurface).toContain('float footprint = length(fwidth(p.xyz))')
-  })
-
-  it('каждый вызов получает след в единицах СВОЕГО домена', () => {
+  it('у независимых слоёв своё ограничение частоты с учётом масштаба', () => {
+    expect(brownDwarfSurface).toContain('float footprint = starDomainPerPixel(p)')
     expect(brownDwarfSurface).toContain('bdFbm(p, 6, 0.85, footprint)')
-    expect(brownDwarfSurface).toContain(
-      'bdFbm(p * BD_FINE_SCALE + 23.0, BD_FINE_OCTAVES, 0.7, footprint * BD_FINE_SCALE)'
-    )
+    expect(brownDwarfSurface).toContain('starDomainPerPixel(wisps) * BD_FINE_SCALE')
     expect(brownDwarfSurface).toContain('bdFbm(p * 2.3 + 11.0, 4, 0.7, footprint * 2.3)')
-  })
-
-  it('одномерные модуляторы остаются на общей fbm', () => {
-    // warpNoise и chaos низкочастотны и служат модуляторами — полосу им
-    // ограничивать нечего
-    const field = brownDwarfSurface.slice(brownDwarfSurface.indexOf('vec3 bdField('))
-
-    expect(field).toContain('fbm(vec4(0.0, dir.y * 2.0')
-    expect(field).toContain('fbm(vec4(0.0, lat * 3.0')
   })
 })

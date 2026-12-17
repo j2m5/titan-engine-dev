@@ -5,7 +5,7 @@ import { TerrainMaterial } from '@/core/materials/TerrainMaterial'
 import { Actor } from '@/core/models/Actor'
 import { resourceStorage } from '@/core/services/ResourceStorage'
 import { heightFieldStorage } from '@/core/services/HeightFieldStorage'
-import { STEEP_DETAIL_PATHS } from '@/core/terrain/steepDetailPaths'
+import { seedCliffTextures } from '../helpers/planetSeeds'
 
 const frag: string = TerrainShaderTemplate.fragmentShader
 const vert: string = TerrainShaderTemplate.vertexShader
@@ -67,7 +67,7 @@ function seedTexture(name: string, width: number = 4, height: number = 2): void 
 function seedFor(actor: Actor): void {
   for (const name of ['', 'default.png', 'night.jpg']) seedTexture(name)
   for (const resource of actor.resources.all()) seedTexture(resource.getAttribute('path') as string)
-  for (const path of Object.values(STEEP_DETAIL_PATHS)) seedTexture(path)
+  seedCliffTextures(actor)
 }
 
 /** Регистрирует карту высот тела в heightFieldStorage — тем же путём, что читает heightPathOf. */

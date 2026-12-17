@@ -89,7 +89,7 @@ export async function verifySimulationPresentations(
     if (current) current.exit = snapshot()
   }
   // The Earth fixture is already built/initialized; normal production update/render methods remain real.
-  manager.initialize = () => {}
+  manager.initialize = () => undefined
   post.initialize = () => {}
   const overlay = document.createElement('div')
   const engine = new Engine(

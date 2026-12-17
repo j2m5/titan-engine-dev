@@ -20,13 +20,15 @@ it.each([
   })
 })
 it('resolves Earth, Jupiter and Neptune volume presets', () => {
+  expect(resolveSceneClouds(7, undefined, ids).volume).toMatchObject({ adaptiveRayStep: true })
   expect(resolveSceneClouds(7, undefined, ids).volume?.layers[0].pattern).toMatchObject({ encoding: 'rgb-cloud-map' })
   expect(resolveSceneClouds(10, undefined, ids)).toMatchObject({
     qualityProfile: 'giant',
     far: null,
-    volume: { enabled: true }
+    volume: { enabled: true, powderScale: 0.4 }
   })
   expect(resolveSceneClouds(13, undefined, ids).volume?.layers[0].pattern).toMatchObject({ encoding: 'rgb-cloud-map' })
+  expect(resolveSceneClouds(13, undefined, ids).volume).toMatchObject({ powderScale: 0.4 })
 })
 it('keeps a checked catalog far map but never a preset volume after explicit errors', () => {
   const result = resolveSceneClouds(7, { enabled: true, layers: [] }, ids)

@@ -71,6 +71,7 @@ function makeStand(swapped: (node: DynamicNode) => boolean): {
 }
 
 function restoreContext(canvas: EventTarget): void {
+  canvas.dispatchEvent(new Event('webglcontextlost'))
   canvas.dispatchEvent(new Event('webglcontextrestored'))
 }
 
@@ -80,6 +81,34 @@ afterEach(() => {
 })
 
 describe('HeightFieldGate: восстановление WebGL-контекста', () => {
+  it('retires uploaded surfaces and detached upgrades during loss, before the renderer changes contexts', () => {
+    const { gate, factory, canvas } = makeStand(() => true)
+    const recompute = vi.spyOn(gate, 'recompute')
+
+    canvas.dispatchEvent(new Event('webglcontextlost'))
+
+    expect(factory.clearPendingUpgrades).toHaveBeenCalledTimes(1)
+    expect(factory.downgradeTerrainToPlanet).toHaveBeenCalledTimes(2)
+    expect(recompute).not.toHaveBeenCalled()
+    factory.downgradeTerrainToPlanet.mockClear()
+    canvas.dispatchEvent(new Event('webglcontextrestored'))
+    expect(factory.downgradeTerrainToPlanet).not.toHaveBeenCalled()
+    expect(recompute).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not start new upgrades while the context is lost, including observer ticks', () => {
+    const { gate, observer, factory, canvas, nodes } = makeStand(() => true)
+    const moon = Actor.find(MOON_ID)!
+    heightFieldStorage['maps'].set(heightPathOf(moon)!, { width: 4, height: 2, minMeters: 0, maxMeters: 1000, data: new Uint16Array(8) })
+    observer.data.set(MOON_ID, { actorId: MOON_ID, name: nodes[0].name, distance: 1, position: undefined as never })
+
+    canvas.dispatchEvent(new Event('webglcontextlost'))
+    gate.recompute()
+    observer.emit('ClosestChange', null)
+
+    expect(factory.upgradePlanetToTerrain).not.toHaveBeenCalled()
+  })
+
   it('webglcontextrestored даунгрейдит каждый узел сцены и ресинкает материалы только подменённых', () => {
     const { observer, factory, canvas, nodes } = makeStand((node) => node === nodes[0])
     const refresh = vi.spyOn(observer, 'refreshObservableObjects')

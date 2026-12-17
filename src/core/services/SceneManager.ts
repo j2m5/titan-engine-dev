@@ -1,4 +1,6 @@
-import { Object3D, PerspectiveCamera, Scene } from 'three'
+import { Object3D, PerspectiveCamera, Scene, Vector3 } from 'three'
+import { smoothstep } from 'three/src/math/MathUtils'
+import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer'
 import { disposeSceneTree } from '@/core/lifecycle/disposeSceneTree'
 import { MarkerManager } from '@/core/services/MarkerManager'
@@ -6,6 +8,8 @@ import { Acceptable } from '@/core/services/visitors/Acceptable'
 import { IObject3DVisitor } from '@/core/services/visitors/IObject3DVisitor'
 import { Object3DVisitor } from '@/core/services/visitors/Object3DVisitor'
 import { Actor } from '@/core/models/Actor'
+import { resolveLightSource } from '@/core/helpers/lightSource'
+import { BrownDwarf } from '@/core/renderables/BrownDwarf/BrownDwarf'
 import { Crosshair } from '@/core/renderables/utils/Crosshair'
 import { DynamicNode } from '@/core/renderables/utils/DynamicNode'
 import type { RenderableFactory } from '@/core/renderables/RenderableFactory'
@@ -26,11 +30,19 @@ export function hasOrbit(object: unknown): object is ShouldRenderOrbitLine {
   return object !== null && typeof object === 'object' && 'orbit' in object
 }
 
+export interface InitialCameraView {
+  target: Object3D
+  light?: Object3D
+  offset: [number, number, number]
+}
+
 class SceneManager {
   public crosshair: CSS2DObject = new Crosshair()
   private buffer: Map<number, Object3D> = new Map()
   private orbitNodes: DynamicNode[] = []
   private orbitDisplayEnabled: boolean | null = null
+  private readonly eye = new Vector3()
+  private readonly center = new Vector3()
 
   public constructor(
     private markerManager: MarkerManager,
@@ -39,10 +51,11 @@ class SceneManager {
     private factory: RenderableFactory
   ) {}
 
-  public initialize(): void {
+  public initialize(): InitialCameraView | undefined {
     this.orbitNodes = []
     this.orbitDisplayEnabled = null
-    if (!scenarioContext.current) return
+    const scenario = scenarioContext.current
+    if (!scenario) return
 
     const root = Actor.find(scenarioContext.rootId!)
 
@@ -78,8 +91,21 @@ class SceneManager {
       }
     })
 
+    // Оба узла уже созданы, порядок звезды и спутника в каталоге не важен.
+    this.buffer.set(scenario.rootId, rootObject3D)
+    for (const node of this.orbitNodes) {
+      if (!(node.renderable instanceof BrownDwarf)) continue
+      const lightId = resolveLightSource(node.model)?.getAttribute('id')
+      const star = lightId === undefined ? undefined : this.buffer.get(lightId)
+      if (star instanceof DynamicNode) node.renderable.setIlluminator(star, scenario.reflectedLightExposure ?? 1)
+    }
+
+    const target = scenario.initialTargetId === undefined ? undefined : this.buffer.get(scenario.initialTargetId)
+    const light = this.buffer.get(scenario.lightSources[0])
     this.buffer.clear()
     this.syncOrbitVisibility()
+
+    if (target) return { target, light, offset: scenario.defaultCameraPosition }
   }
 
   /**
@@ -130,6 +156,8 @@ class SceneManager {
     this.syncOrbitVisibility()
     if (!this.settings.showOrbitLines) return false
 
+    const fadeRadii = scenarioContext.current?.orbitFadeRadii ?? 0
+    if (fadeRadii > 0) camera.getWorldPosition(this.eye)
     let drawable = false
     for (const node of this.orbitNodes) {
       let line = node.allocatedOrbit
@@ -149,7 +177,23 @@ class SceneManager {
         if (line) line.visible = false
         continue
       }
+      // Линии рисуются поверх диска без проверки глубины. В крупном плане
+      // убираем только путь самого тела, оставляя видимыми дальние орбиты.
+      let opacity = 1
+      if (fadeRadii > 0) {
+        const radius = toThreeJSUnits(node.model.physicalObject?.getAttribute('radius', 0) ?? 0)
+        const start = radius * fadeRadii
+        if (start > 0) opacity = smoothstep(node.getWorldPosition(this.center).distanceTo(this.eye), start, 2 * start)
+        if (!opacity) {
+          if (line) line.visible = false
+          continue
+        }
+      }
       line = node.ensureOrbit(orbit)
+      if (fadeRadii > 0) {
+        line.material.transparent = true
+        line.material.opacity = opacity
+      }
       line.visible = line.geometry.drawRange.count > 1
       if (!line.visible || !line.material.visible) continue
       line.prepareView(camera, viewportHeight)

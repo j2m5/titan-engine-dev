@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { DETAIL_TEXTURE_STATS, detailTintNorm } from '@/core/terrain/detailTextureStats'
-import { STEEP_DETAIL_PATHS } from '@/core/terrain/steepDetailPaths'
+import { CLIFF_MATERIAL_PATHS, STEEP_DETAIL_PATHS } from '@/core/terrain/steepDetailPaths'
 import { measureDetailStats } from '../../scripts/lib/detailTextureStats'
 
 const STORAGE = 'storage/images/textures/'
@@ -20,8 +20,10 @@ describe('detailTextureStats: нормировка детального слоя
       expect(DETAIL_TEXTURE_STATS[`terrain/${set}_diff.webp`]?.meanLum).toBeGreaterThan(0)
       expect(DETAIL_TEXTURE_STATS[`terrain/${set}_arm.webp`]?.meanAo).toBeGreaterThan(0)
     }
-    expect(DETAIL_TEXTURE_STATS[STEEP_DETAIL_PATHS.diffuse]).toBeDefined()
-    expect(DETAIL_TEXTURE_STATS[STEEP_DETAIL_PATHS.arm]).toBeDefined()
+    for (const paths of Object.values(CLIFF_MATERIAL_PATHS)) {
+      expect(DETAIL_TEXTURE_STATS[paths.diffuse]?.meanLum).toBeGreaterThan(0)
+      expect(DETAIL_TEXTURE_STATS[paths.arm]?.meanAo).toBeGreaterThan(0)
+    }
   })
 
   // Страж констант по реальным файлам (вне git): пересчёт тем же рецептом,

@@ -117,6 +117,9 @@ it.each(patterns)('accepts pattern $kind and both color/far representations', (p
   }
 })
 const invalidFields: [string, unknown][] = [
+  ['adaptiveRayStep', 'true'],
+  ['powderScale', -0.1],
+  ['powderScale', 1.1],
   ['layers', []],
   ['mapping', null],
   ['lod', null],
@@ -200,7 +203,7 @@ it('rejects duplicate ids but accepts multiple distinct layers', () => {
 it('builds a usable Jupiter profile with fresh nested data', () => {
   const profile = createJupiterCloudProfile()
   expect(resolveCloudConfig(profile, new Set([32])).state).toBe('configured')
-  expect(profile).toEqual(validCloudConfig())
+  expect(profile).toEqual({ ...validCloudConfig(), powderScale: 0.4 })
   profile.layers[0].detail.seed = 1
   expect(createJupiterCloudProfile().layers[0].detail.seed).toBe(0x4a757069)
 })

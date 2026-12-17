@@ -1,3 +1,5 @@
+import type { BrownDwarfSpectralType } from '@/core/models/brownDwarfSpectrum'
+
 /**
  * Справка и замер для карточки объекта. Значения без форматирования, в
  * единицах из имён полей: форматирует интерфейс.
@@ -20,6 +22,7 @@ export interface BodyPhysics {
   escapeKms: number | null
   schwarzschildKm: number | null
   temperatureK: number | null
+  spectralType?: BrownDwarfSpectralType
   /** У чёрной дыры temperature физобъекта — температура аккреционного диска (BlackHoleParameters) */
   diskTemperatureK: number | null
   luminositySun: number | null

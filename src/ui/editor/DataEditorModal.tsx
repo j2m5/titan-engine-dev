@@ -18,6 +18,7 @@ const DataEditorModal: FC<Closable & { visible: boolean }> = ({ visible, onClose
       Scenarios.map((s) => ({
         id: s.id,
         rootId: s.rootId,
+        initialTargetId: s.initialTargetId,
         lightSources: s.lightSources,
         skybox: s.skybox
       })),

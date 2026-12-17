@@ -7,6 +7,7 @@ import { degToRad } from 'three/src/math/MathUtils'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { requireRenderingData } from '@/core/helpers/renderingData'
 import { IRingRenderingObject } from '@/core/models/types'
+import { registerRestorableGeometry } from '@/core/lifecycle/retainedSceneGeometry'
 
 /**
  * Порядок внутри прозрачной очереди: кольцо до пыли (DUST_RENDER_ORDER) —
@@ -36,7 +37,7 @@ class Ring extends Mesh {
 
     const material: RingMaterial = new RingMaterial(this.model)
 
-    this.geometry = new RingGeometry(innerRadius, outerRadius, 256)
+    this.geometry = registerRestorableGeometry(new RingGeometry(innerRadius, outerRadius, 256))
     this.material = material
 
     this.name = this.model.getAttribute('name', '') + 'Ring'

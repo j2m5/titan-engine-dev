@@ -1,30 +1,13 @@
 import { ShaderProps } from '@/core/materials/shaders/AbstractShader'
-import { Color, ShaderChunk, Uniform, Vector3 } from 'three'
+import { ShaderChunk, Uniform, Vector3 } from 'three'
+import { BROWN_DWARF_DEFAULTS } from './BrownDwarfParameters'
+import { surfaceDeclarations, surfaceUniforms } from './BrownDwarfSurfaceUniforms'
 
 export const BrownDwarfShaderTemplate: ShaderProps = {
   uniforms: {
+    ...surfaceUniforms,
     uCameraObject: new Uniform(new Vector3()),
-    uColorCloud: new Uniform(new Color()),
-    uColorCloudHigh: new Uniform(new Color()),
-    uColorHot: new Uniform(new Color()),
-    uColorHotDeep: new Uniform(new Color()),
-    uOpticalDepth: new Uniform(3),
-    uGapGlow: new Uniform(3.3),
-    uLimbDarkening: new Uniform(0.6),
-    uGapThreshold: new Uniform(0.42),
-    uDeckSoftness: new Uniform(0.20),
-    uParallax: new Uniform(0.02),
-    uBreathAmplitude: new Uniform(0.08),
-    uSeed: new Uniform(4096),
-    uBandCount: new Uniform(4.5),
-    uTurbulence: new Uniform(1.6),
-    uBandWarp: new Uniform(0.16),
-    uZonalShear: new Uniform(0.5),
-    uFineDetail: new Uniform(0.25),
-    uPolarChaos: new Uniform(0.8),
-    uVortexStrength: new Uniform(0.35),
-    uStormDepth: new Uniform(0.5),
-    time: new Uniform(0)
+    uParallax: new Uniform(BROWN_DWARF_DEFAULTS.parallax)
   },
   vertexShader: `
     varying vec3 vPosition;
@@ -43,42 +26,11 @@ export const BrownDwarfShaderTemplate: ShaderProps = {
     ${ShaderChunk['common']}
     ${ShaderChunk['logdepthbuf_pars_fragment']}
 
-    /**
-     * Позиция камеры в ОБЪЕКТНЫХ координатах тела.
-     *
-     * Весь фрагментный шейдер живёт в одной системе координат, и это
-     * структурная защита, а не удобство: смешать мировой вектор с объектным
-     * здесь физически нечем, потому что мировых векторов нет. Смешение дало бы
-     * сдвиг выборки, зависящий от поворота тела, — то есть рисунок поехал бы
-     * при вращении, ровно тот класс дефекта, от которого уходит вся арка.
-     *
-     * Перевод делает CPU в updateObject: modelMatrix во фрагментном шейдере
-     * three недоступна (в префикс попадают только viewMatrix, cameraPosition
-     * и isOrthographic), а GLSL ES 1.00 не умеет inverse().
-     */
+    // Камера и поверхность находятся в одной системе координат.
+    // Обратное преобразование делает BrownDwarf.onBeforeRender.
     uniform vec3 uCameraObject;
-
-    uniform vec3 uColorCloud;
-    uniform vec3 uColorCloudHigh;
-    uniform vec3 uColorHot;
-    uniform vec3 uColorHotDeep;
-    uniform float uOpticalDepth;
-    uniform float uGapGlow;
-    uniform float uLimbDarkening;
-    uniform float uGapThreshold;
-    uniform float uDeckSoftness;
     uniform float uParallax;
-    uniform float uBreathAmplitude;
-    uniform float uSeed;
-    uniform float uBandCount;
-    uniform float uTurbulence;
-    uniform float uBandWarp;
-    uniform float uZonalShear;
-    uniform float uFineDetail;
-    uniform float uPolarChaos;
-    uniform float uVortexStrength;
-    uniform float uStormDepth;
-    uniform float time;
+    ${surfaceDeclarations}
 
     varying vec3 vPosition;
 
@@ -98,13 +50,9 @@ export const BrownDwarfShaderTemplate: ShaderProps = {
       // координатах тот же, что был бы в мировых
       float mu = clamp(dot(dir, viewO), 0.0, 1.0);
 
-      // Параллакс: верхушки облаков смещаются относительно провалов при
-      // движении камеры. Высота берётся дешёвым bdHeight — не потому, что он
-      // близок к точной высоте из bdField (домены у них разные, это два
-      // независимых поля), а потому что для художественного сдвига на пару
-      // текселей годится любая, а полный вызов стоил бы восемнадцати лишних
-      // октав ради одного канала
-      float height = bdHeight(dir, uSeed);
+      // Отдельное поле высоты позволяет сместить верхушки облаков
+      // перед единственной выборкой подробного поля.
+      float height = bdHeight(dir);
 
       // Параллакс гаснет к центру диска сам: |tangent| равен синусу угла
       // взгляда, то есть нулю там, где взгляд совпадает с нормалью.
@@ -114,12 +62,14 @@ export const BrownDwarfShaderTemplate: ShaderProps = {
       vec3 tangent = viewO - dir * dot(viewO, dir);
       vec3 shifted = normalize(dir - tangent * (height * uParallax));
 
-      vec3 field = bdField(shifted, uSeed, uBandCount, uTurbulence, uGapThreshold, uDeckSoftness, uBandWarp, uZonalShear, uFineDetail, uPolarChaos, uVortexStrength, uStormDepth);
+      // Верхняя дымка расположена над вершинами основного слоя.
+      vec3 upperDir = normalize(dir - tangent * (1.6 * uParallax));
+      float meanShift;
+      vec4 field = bdField(shifted, upperDir, meanShift);
 
       // Вся композиция — одной точкой входа чанка. Импостор зовёт ту же
       // функцию теми же аргументами: разойтись двум LOD нечем
-      vec3 color = bdShade(field, mu, dir, uColorCloud, uColorCloudHigh, uColorHot, uColorHotDeep,
-                           uOpticalDepth, uGapGlow, uLimbDarkening, time, uBreathAmplitude);
+      vec3 color = bdShade(field, meanShift, mu, dir);
 
       gl_FragColor = vec4(color, 1.0);
 

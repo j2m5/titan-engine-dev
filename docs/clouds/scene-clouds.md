@@ -37,14 +37,20 @@ All images come from production ResourceObserver / ResourceStorage. Clouds borro
 the original Texture, Source and ImageBitmap without loading duplicates, flipping
 the bitmap or disposing shared owners. RGB decoding happens before reduction;
 Earth's derived coverage is capped at 2048 × 1024. The far endpoint retains the
-original source. Tiled cooperative preparation yields between bounded CPU slices;
-source preparation wall time and first shader activation are separate costs.
+original source. Cooperative preparation decodes native pixels before averaging
+their coverage, yielding between bounded CPU slices. For browser images it reads
+tiles of up to 1024 × 16 pixels. The scratch canvas and one live tile together
+use at most 128 KiB of RGBA storage. DataTexture input is read directly from its
+owner's bytes. Source preparation wall time and first shader activation are
+separate costs.
 
 ## Quality, selection and composition
 
-Settings exposes Show clouds and low / medium / high quality. Quality changes
-retire owned volume resources and prepare the current generation again. The
-initial setting is medium. Only one volume and its shadows are active, with no
+Settings exposes Show clouds and low / medium / high quality. A quality change
+reuses the prepared weather, color and procedural textures. The current preset
+continues rendering during shader warmup. Once the new volume and receiver
+programs are ready, they take over with fresh temporal history. The
+initial setting is medium. Only one volume and its shadows are drawn, with no
 depth, cloud or shadow work outside the cutoff.
 
 LOD uses distance to the cloud shell, rather than distance to the model datum.
@@ -52,7 +58,11 @@ Earth's layer is 4–8 km, full volume below a shell distance of 62 km and far-o
 at 142 km. Above the layer these correspond to datum altitudes 70 and 150 km.
 Jupiter's layer is 10–30 km, with full / cutoff shell distances 100 / 1000 km
 (datum altitudes 130 / 1030 km). Selection considers containment, frustum
-intersection, distance and hysteresis.
+intersection, distance and hysteresis. When the camera briefly looks away, the
+runtime keeps the selected body's prepared map and warmed renderer for up to
+one second. The first visible frame draws using the current camera, depth and
+shadows. Crossing the distance cutoff releases the volume renderer immediately
+and gives the prepared map the same one-second grace period.
 
 Additional Solar profiles use the same one-layer renderer and quality budgets:
 
@@ -173,8 +183,14 @@ LUTs and lighting remain authoritative; near aerial perspective occurs once.
 The application keeps ownership of exposure, bloom and AgX. Earth powder
 darkening stays disabled.
 
-Depth uses actual current opaque geometry and visible water, then merges their
-depths. It retains the source camera's logarithmic far-plane encoding. Terrain,
+Depth copies the current opaque geometry depth into a single-channel R32F
+texture. When a visible mesh on the camera's layers uses a visible water
+material, a second R32F copy supplies the water depth for the merge. Other frames
+use the opaque copy directly and skip the water draw, water copy and merge.
+For a frame with water, the two copy textures together use 24 fewer bytes per
+pixel than the original RGBA32F pair, saving 47.46 MiB at 1920 × 1080 and
+189.84 MiB at 3840 × 2160.
+Both paths retain the source camera's logarithmic far-plane encoding. Terrain,
 foreground geometry and water stop the volume at the visible surface. Separate
 far and near receiver materials preserve the sampler limit while borrowing the
 exact current Uniform objects. Cloud shadows modulate direct light without

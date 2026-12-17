@@ -22,6 +22,7 @@ import {
 import { FakeStarShaderTemplate } from '@/core/materials/shaders/lib/FakeStarShaderTemplate'
 import { starActivityFor, starLimbCoeffFor } from '@/core/renderables/utils/starActivity'
 import { UpdateContext } from '@/core/UpdateContext'
+import { registerRestorableGeometry } from '@/core/lifecycle/retainedSceneGeometry'
 
 /**
  * Билборд-импостор звезды: LOD-уровень 2 звёздного меша. Поверхность —
@@ -62,7 +63,7 @@ class FakeStar extends Mesh {
     const palette: StarPalette = buildStarPalette(temperature)
     const radius: number = toThreeJSUnits(this.model.physicalObject?.getAttribute('radius') ?? 0)
 
-    this.geometry = new PlaneGeometry(1, 1)
+    this.geometry = registerRestorableGeometry(new PlaneGeometry(1, 1))
 
     // NormalBlending: билборд перекрывает фон, как непрозрачный диск L1 —
     // аддитив складывался бы с туманностью и вспыхивал на стыке.

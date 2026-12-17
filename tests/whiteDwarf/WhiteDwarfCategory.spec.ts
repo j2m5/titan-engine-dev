@@ -28,9 +28,8 @@ describe('категория белого карлика', () => {
     const template = renderingDataTemplates.find((t) => t.value === 'whiteDwarf')
 
     expect(template).toBeDefined()
-    // Ручка ровно одна: всё остальное выводится из температуры физического
-    // объекта, и дублировать это в data значило бы разрешить им разойтись
-    expect(Object.keys(template!.data as object)).toEqual(['exposureBias'])
+    // lightTint управляет отражением на спутнике. Цвет самой звезды по-прежнему определяется её температурой.
+    expect(template!.data).toEqual({ exposureBias: 1, lightTint: 0 })
   })
 })
 

@@ -63,6 +63,10 @@ describe('шаблоны data редактора', () => {
     expect(dataField.templates).toBe(renderingDataTemplates)
   })
 
+  it('показывает редактируемый спектральный тип у коричневого карлика', () => {
+    expect(templateFor('brownDwarf')).toMatchObject({ spectralType: 'L' })
+  })
+
   const cases: Array<[string, number]> = [
     ['nebula', 7],
     ['atmosphere', 5],

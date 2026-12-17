@@ -142,8 +142,17 @@ describe('импостор коричневого карлика', () => {
       'uGapGlow',
       'uLimbDarkening',
       'uBreathAmplitude',
+      'uBandWarp',
+      'uZonalShear',
+      'uFineDetail',
+      'uPolarChaos',
+      'uVortexStrength',
       'uStormDepth',
-      'time'
+      'uWeatherPhase',
+      'uBreakup',
+      'uStorms',
+      'uStormCount',
+      'uHaze'
     ]
 
     for (const key of shared) {
@@ -152,79 +161,42 @@ describe('импостор коричневого карлика', () => {
     }
   })
 
-  it('копирует с тела весь список юниформов, а не только часть ключей', () => {
-    // Список продублирован из конструктора BrownDwarfImpostor: забытый там
-    // ключ оставляет юниформ дефолтным вместо значения тела, и тест обязан
-    // упасть именно на этом ключе. toBe проверяет «то же значение» по-разному
-    // для двух видов юниформов: у цветов — тождество объекта Color (копия по
-    // ссылке, дальше живёт синхронно с телом), у скаляров — равенство числа
-    // (копия по значению один раз здесь, в конструкторе; дальше не следит)
-    //
-    // Данные актора ниже намеренно расходятся с DEFAULTS из
-    // BrownDwarfParameters по каждому скаляру: те дефолты совпадают с
-    // дефолтами обоих шаблонов юниформов один в один, и на пустых данных
-    // (как у stubActor()) пропуск копирования скаляра был бы не виден —
-    // импостор молча остался бы на СВОЁМ дефолте, который случайно равен
-    // значению тела
-    const actor = {
-      getAttribute: (key: string, def?: unknown): unknown =>
-        key === 'categoryId' ? 8 : key === 'name' ? 'Dwarf' : def,
-      rotation: null,
-      renderingObject: {
-        getAttribute: (): unknown => ({
-          seed: 777,
-          bandCount: 6,
-          turbulence: 2.4,
-          opticalDepth: 1.5,
-          gapGlow: 2.2,
-          limbDarkening: 0.35,
-          gapThreshold: 0.55,
-          deckSoftness: 0.12,
-          breathAmplitude: 0.3,
-          bandWarp: 0.28,
-          zonalShear: 0.2,
-          fineDetail: 0.45,
-          polarChaos: 0.55,
-          vortexStrength: 0.6,
-          stormDepth: 0.22
-        })
-      },
-      physicalObject: {
-        getAttribute: (key: string, def?: unknown): unknown =>
-          key === 'radius' ? 69900 : key === 'temperature' ? 1600 : def
-      }
-    } as unknown as Actor
-
-    const copiedKeys = [
-      'uSeed',
-      'uBandCount',
-      'uTurbulence',
-      'uGapThreshold',
-      'uDeckSoftness',
-      'uColorCloud',
-      'uColorCloudHigh',
-      'uColorHot',
-      'uColorHotDeep',
-      'uOpticalDepth',
-      'uGapGlow',
-      'uLimbDarkening',
-      'uBreathAmplitude',
-      'uBandWarp',
-      'uZonalShear',
-      'uFineDetail',
-      'uPolarChaos',
-      'uVortexStrength',
-      'uStormDepth'
-    ]
-
-    const body = new BrownDwarf(actor)
+  it('оба уровня видят текущие настройки своего карлика, соседний карлик их не наследует', () => {
+    const body = new BrownDwarf(stubActor())
+    const other = new BrownDwarf(stubActor())
     const impostor = new BrownDwarfImpostor(body, fakeRenderer)
 
-    for (const key of copiedKeys) {
-      expect(impostor.material.uniforms[key].value).toBe(body.material.uniforms[key].value)
-    }
+    try {
+      body.material.uniforms.uGapGlow.value = 2.7
+      body.updateObject({ delta: 0, elapsed: 234, epoch: 2451545.25, camera: new PerspectiveCamera() })
 
-    body.dispose()
+      expect(impostor.material.uniforms.uGapGlow.value).toBe(2.7)
+      expect(other.material.uniforms.uGapGlow.value).not.toBe(2.7)
+      expect(impostor.material.uniforms.uWeatherPhase.value).toBeGreaterThan(0)
+      expect(other.material.uniforms.uWeatherPhase.value).toBe(0)
+    } finally {
+      body.dispose()
+      other.dispose()
+      impostor.geometry.dispose()
+      impostor.material.dispose()
+    }
+  })
+
+  it('разделяет с телом все параметры поверхности, включая скаляры', () => {
+    const body = new BrownDwarf(stubActor())
+    const impostor = new BrownDwarfImpostor(body, fakeRenderer)
+
+    try {
+      const shared = Object.keys(body.material.uniforms).filter(key => key !== 'uCameraObject' && key !== 'uParallax')
+      expect(Object.keys(impostor.material.uniforms).sort()).toEqual([...shared, 'uBodyRotation'].sort())
+      for (const key of shared) {
+        expect(impostor.material.uniforms[key]).toBe(body.material.uniforms[key])
+      }
+    } finally {
+      body.dispose()
+      impostor.geometry.dispose()
+      impostor.material.dispose()
+    }
   })
 
   it('поворот берётся от самого билборда, а не от камеры', () => {

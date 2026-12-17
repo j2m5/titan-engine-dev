@@ -4,7 +4,8 @@ import { TerrainMaterial } from '@/core/materials/TerrainMaterial'
 import { terrainDetailFunctions, terrainDetailUniforms } from '@/core/materials/shaders/lib/chunks/TerrainDetail'
 import { Actor } from '@/core/models/Actor'
 import { resourceStorage } from '@/core/services/ResourceStorage'
-import { STEEP_DETAIL_PATHS } from '@/core/terrain/steepDetailPaths'
+import { CLIFF_MATERIAL_PATHS, STEEP_DETAIL_PATHS } from '@/core/terrain/steepDetailPaths'
+import { seedCliffTextures } from '../helpers/planetSeeds'
 import { DETAIL_TEXTURE_STATS } from '@/core/terrain/detailTextureStats'
 
 /**
@@ -48,7 +49,7 @@ function seedTexture(name: string, width: number = 4, height: number = 2): void 
 function seedFor(actor: Actor): void {
   for (const name of ['', 'default.png', 'night.jpg']) seedTexture(name)
   for (const resource of actor.resources.all()) seedTexture(resource.getAttribute('path') as string)
-  for (const path of Object.values(STEEP_DETAIL_PATHS)) seedTexture(path)
+  seedCliffTextures(actor)
 }
 
 describe('TerrainMaterial: uDetailTintNorm/uSteepTintNorm из путей ресурсов', () => {
@@ -63,8 +64,8 @@ describe('TerrainMaterial: uDetailTintNorm/uSteepTintNorm из путей рес
     const steep = material.uniforms.uSteepTintNorm.value as Vector2
     expect(native.x).toBeCloseTo(1 / DETAIL_TEXTURE_STATS['terrain/rocky_trail_diff.webp']!.meanLum!, 9)
     expect(native.y).toBeCloseTo(1 / DETAIL_TEXTURE_STATS['terrain/rocky_trail_arm.webp']!.meanAo!, 9)
-    expect(steep.x).toBeCloseTo(1 / DETAIL_TEXTURE_STATS[STEEP_DETAIL_PATHS.diffuse]!.meanLum!, 9)
-    expect(steep.y).toBeCloseTo(1 / DETAIL_TEXTURE_STATS[STEEP_DETAIL_PATHS.arm]!.meanAo!, 9)
+    expect(steep.x).toBeCloseTo(1 / DETAIL_TEXTURE_STATS[CLIFF_MATERIAL_PATHS.fractured.diffuse]!.meanLum!, 9)
+    expect(steep.y).toBeCloseTo(1 / DETAIL_TEXTURE_STATS[CLIFF_MATERIAL_PATHS.fractured.arm]!.meanAo!, 9)
   })
 
   it('Энцелад: родная норма — ice, steep — cliff; resetMaterial возвращает 1', () => {

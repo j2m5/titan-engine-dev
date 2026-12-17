@@ -1,3 +1,5 @@
+import type { CliffMaterial } from '@/core/terrain/steepDetailPaths'
+import type { BrownDwarfSpectralType } from './brownDwarfSpectrum'
 import type {
   ColorSpace,
   MagnificationTextureFilter,
@@ -409,6 +411,8 @@ export interface IPlanetRenderingObject {
 
   /** Цвет каменной зоны на крутом (hex sRGB, множитель в линейном); дефолт 0xe7e7e7 ≈ ×0.8. */
   steepTint?: number | string
+  /** Matched diffuse, OpenGL normal and ARM maps for exposed rock and its boulders. */
+  cliffMaterial?: CliffMaterial
   /** Композиция света суши (арка «Свет»): резолвер terrainLightParams.ts, дефолты глобальные. */
   terrainOcclusionDirect?: number
   skyAmbientStrength?: number
@@ -597,6 +601,7 @@ export interface IAsteroidBeltRenderingObject {
 }
 
 export interface IBrownDwarfRenderingObject {
+  spectralType?: BrownDwarfSpectralType
   seed?: number
   bandCount?: number
   turbulence?: number
@@ -614,6 +619,15 @@ export interface IBrownDwarfRenderingObject {
   polarChaos?: number
   vortexStrength?: number
   stormDepth?: number
+  /** Число основных циклонов и широтная полуось крупнейшего в радианах. */
+  stormCount?: number
+  stormRadius?: number
+  /** Доля крупномасштабных разрывов поясов. */
+  breakup?: number
+  /** Оптическая плотность дымки над облаками. */
+  haze?: number
+  /** Период погоды в часах симуляции. Ноль фиксирует рисунок. */
+  weatherPeriodHours?: number
 }
 
 /**
@@ -646,6 +660,8 @@ export interface IPulsarRenderingObject {
  * объекта, а не задаются здесь — см. WhiteDwarfParameters.
  */
 export interface IWhiteDwarfRenderingObject {
+  /** Доля цвета белого карлика в освещении спутника, от 0 до 1. */
+  lightTint?: number
   /**
    * Множитель поверх откалиброванного уровня яркости
    * (WHITE_DWARF_DISPLAY_SCALE). Единица — нейтральное значение.

@@ -16,6 +16,12 @@ import {
 } from '@/core/clouds/receivers/SceneCloudReceiver'
 import { resolveLightTint } from '@/core/helpers/lightSource'
 import { WaterSkyBinding } from './WaterSkyBinding'
+import { type HeightMapData, rowMeanRaw } from '@/core/terrain/heightMapFormat'
+import { createWaterHeightTexture } from './waterHeightTexture'
+
+type WaterMaterialParameters = ShaderMaterialParameters & {
+  bathymetry?: { map: HeightMapData; waterLevelMeters: number }
+}
 
 /**
  * Отражение фоновой кубмапы в воде — ОТКЛЮЧЕНО РЕШЕНИЕМ ВЛАДЕЛЬЦА
@@ -86,6 +92,8 @@ class WaterMaterial extends AbstractShaderMaterial {
   }
 
   public override dispose(): void {
+    this.uniforms.uWaterHeightMap.value?.dispose()
+    this.uniforms.uWaterHeightMap.value = null
     this.sceneCloudReceiver.dispose()
     this.sceneCloudDepthMaterial?.dispose()
     this.sceneCloudDepthMaterial = null
@@ -97,17 +105,8 @@ class WaterMaterial extends AbstractShaderMaterial {
   /** Снимок дефайнов конструирования — см. PlanetSurfaceMaterial.baseDefines, тот же приём. */
   private readonly baseDefines: Record<string, unknown>
 
-  /**
-   * Последний известный гейт USE_WATER_DEPTH — updateMaterial зовётся КАЖДЫЙ
-   * кадр (WaterSphere.onVisibleUpdate, slope стримится асинхронно и может
-   * догрузиться в любой момент жизни оболочки, не только при конструировании
-   * — ResourceObserver её не видит, см. докблок WaterSphere/task-3-report).
-   * needsUpdate=true пересобирает шейдерную программу — дорого; без этого
-   * флага каждый кадр триггерил бы перекомпиляцию ВНЕ зависимости от того,
-   * поменялось ли вообще что-то. Флаг переключается только на фактической
-   * смене гейта, не на каждом попадании текстуры в хранилище.
-   */
-  private hasWaterDepth = false
+  /** Гейт стриминговой slope-карты. Родная карта высот задаёт глубину на весь срок жизни материала. */
+  private hasSlopeDepth = false
 
   /**
    * slope-путь актора — резолвится ОДИН раз (конструктор, освежается в
@@ -134,7 +133,7 @@ class WaterMaterial extends AbstractShaderMaterial {
    */
   private waterNormalPath: string | undefined
 
-  /** Последний известный гейт USE_WATER_WAVES — тот же приём, что hasWaterDepth (needsUpdate только на фактической смене). */
+  /** Последний известный гейт USE_WATER_WAVES — тот же приём, что hasSlopeDepth (needsUpdate только на фактической смене). */
   private hasWaterWaves = false
 
   /**
@@ -179,7 +178,7 @@ class WaterMaterial extends AbstractShaderMaterial {
     model: Actor,
     skyboxTexture: CubeTexture | null = null,
     atmosphereRegistry?: AtmosphereRegistry,
-    parameters?: ShaderMaterialParameters
+    { bathymetry, ...parameters }: WaterMaterialParameters = {}
   ) {
     super({
       transparent: true,
@@ -205,6 +204,16 @@ class WaterMaterial extends AbstractShaderMaterial {
     const { uniforms, defines, vertexShader, fragmentShader } = new WaterShader(this.model)
 
     this.uniforms = uniforms
+    if (bathymetry) {
+      const { map, waterLevelMeters } = bathymetry
+      this.uniforms.uWaterHeightMap.value = createWaterHeightTexture(map)
+      this.uniforms.uWaterHeightSize.value.set(map.width, map.height)
+      this.uniforms.uWaterHeightDecode.value.set(
+        waterLevelMeters - map.minMeters, (map.maxMeters - map.minMeters) / 65535,
+        rowMeanRaw(map, 0), rowMeanRaw(map, map.height - 1)
+      )
+      this.setTexelSize(map.width, map.height)
+    }
     this.vertexShader = vertexShader
     this.fragmentShader = fragmentShader
     this.uniforms.uSkyboxMap.value = skyboxTexture
@@ -219,6 +228,7 @@ class WaterMaterial extends AbstractShaderMaterial {
 
     this.baseDefines = {
       ...defines,
+      ...(bathymetry && { USE_WATER_DEPTH: '1', USE_WATER_HEIGHT: '1' }),
       ...(useWaterReflection && { USE_WATER_REFLECTION: '1' }),
       ...(lightTint.active && { USE_LIGHT_TINT: '1' })
     }
@@ -242,44 +252,14 @@ class WaterMaterial extends AbstractShaderMaterial {
   }
 
   /**
-   * Перечитывает slope-текстуру актора из resourceStorage по закешированному
-   * пути (см. slopePath) — тот же реестр, что TerrainMaterial берёт под
-   * bumpMap, но без повторного ORM-джойна на каждый кадр. Текстура может
-   * быть ещё не догружена (streamable) — тогда сэмплер остаётся null и
-   * USE_WATER_DEPTH не ставится (константный режим шаблона, см.
-   * WaterShaderTemplate). Гейт не переспрашивает hasHeightField (в отличие
-   * от useSlope у TerrainMaterial) — WaterSphere существует только когда
-   * RenderableFactory.createPlanet уже проверил обе ручки разом (высота И
-   * waterLevelMeters, см. её докблок), дублировать проверку тут незачем.
-   *
-   * Диагностика для Task 6: тело с waterLevelMeters, чья slope-карта ещё НЕ
-   * пересобрана с флагом --water-level-meters (Task 1), несёт 3-канальную
-   * (RGB) текстуру — GPU-сэмплер `.a` такой текстуры отдаёт 1.0 по спеке
-   * WebGL (нет альфа-плейна = непрозрачно), а не «канала нет». Гейт по факту
-   * ставится (текстура ЕСТЬ в реестре), но depthA≡1.0 везде — вода почти
-   * непрозрачна (поглощение на пределе глубины), плотнее константного режима
-   * (потолок 0.85); кодовый путь другой (USE_WATER_DEPTH=1, не #else) — если понадобится отличать
-   * «карты нет» от «карта старого формата», нужен отдельный маркер не отсюда.
-   *
-   * `elapsed` — секунды с запуска часов рендера (`UpdateContext.elapsed`,
-   * см. WaterSphere.onVisibleUpdate), не `performance.now()` напрямую
-   * (фикс-раунд 1, №3 ревью: докблок `UpdateContext` прямо запрещает
-   * материалам брать время в обход контекста — тот же приём, что
-   * `NebulaRaymarchMaterial.updateMaterial(elapsed)`). Без аргумента uTime
-   * не трогается: materialSync зовёт этот метод на событиях стримера
-   * (loadPath/evictPath/catchUp), время там неизвестно.
-   *
-   * Без сворачивания (`epoch - floor(epoch/wrap)*wrap`, как у
-   * BlackHoleMaterial): там wrap кратен РЕАЛЬНОМУ периоду вращения диска —
-   * физически осмысленная граница. Здесь делители времени — авторские
-   * художественные константы (см. WaterShaderTemplate.getNoiseWeighted), их НОК на
-   * порядки больше любой разумной длины сессии, и общий делитель нашёлся бы
-   * только у 3 из 8 — сворачивание на такой границе давало бы фазовый скачок
-   * у 5 октав из 8, а не «честную» точку. Float32 на реальных длинах сессий
-   * (часы, не годы) даёт суб-миллисекундную ошибку — незаметно для волн.
+   * Обновляет стриминговые текстуры и время волн. Материал с родной картой высот
+   * получает глубину и шаг сетки при создании. Автономный материал читает глубину
+   * из альфа-канала slope-текстуры по мере её загрузки. События стримера без
+   * времени симуляции сохраняют последнюю фазу волн.
    */
   public updateMaterial(elapsed?: number): void {
-    const slopeMap: Texture | undefined = this.slopePath ? resourceStorage.getTexture(this.slopePath) : undefined
+    const nativeDepth = this.uniforms.uWaterHeightMap.value !== null
+    const slopeMap = !nativeDepth && this.slopePath ? resourceStorage.getTexture(this.slopePath) : undefined
 
     this.uniforms.uSlopeMap.value = slopeMap ?? null
 
@@ -289,19 +269,9 @@ class WaterMaterial extends AbstractShaderMaterial {
     // v-тексель (πR/height, широты не касается) — равнопрямоугольная сетка
     // несёт разные метры на тексель по осям (см. блок пены в шейдере).
     const image = slopeMap?.image as { width?: number; height?: number } | undefined
-    if (image?.width && image.height) {
-      const radiusMeters = this.uniforms.uFoamRadiusMeters.value
-      this.uniforms.uSlopeTexel.value.set(1 / image.width, 1 / image.height)
-      this.uniforms.uSlopeTexelMeters.value.set(
-        (2 * Math.PI * radiusMeters) / image.width,
-        (Math.PI * radiusMeters) / image.height
-      )
-    } else {
-      this.uniforms.uSlopeTexel.value.set(0, 0)
-      this.uniforms.uSlopeTexelMeters.value.set(0, 0)
-    }
+    if (!nativeDepth) this.setTexelSize(image?.width ?? 0, image?.height ?? 0)
 
-    const useWaterDepth = Boolean(slopeMap)
+    const useSlopeDepth = Boolean(slopeMap)
 
     // waterNormal — независимый гейт (USE_WATER_WAVES), тот же ленивый
     // стрим-паттерн, что slope: путь закеширован конструктором, текстура
@@ -319,9 +289,9 @@ class WaterMaterial extends AbstractShaderMaterial {
     // время там неизвестно, писать 0 значило бы рвать фазу волн на кадр.
     if (elapsed !== undefined) this.uniforms.uTime.value = elapsed
 
-    if (useWaterDepth === this.hasWaterDepth && useWaterWaves === this.hasWaterWaves) return // ни один гейт не изменился — перекомпиляция не нужна
+    if (useSlopeDepth === this.hasSlopeDepth && useWaterWaves === this.hasWaterWaves) return // ни один гейт не изменился — перекомпиляция не нужна
 
-    this.hasWaterDepth = useWaterDepth
+    this.hasSlopeDepth = useSlopeDepth
     this.hasWaterWaves = useWaterWaves
     this.rebuildDefines()
   }
@@ -330,7 +300,7 @@ class WaterMaterial extends AbstractShaderMaterial {
     this.defines = {
       ...this.baseDefines,
       ...sceneCloudReceiverDefines(this),
-      ...(this.hasWaterDepth && { USE_WATER_DEPTH: '1' }),
+      ...(this.hasSlopeDepth && { USE_WATER_DEPTH: '1' }),
       ...(this.hasWaterWaves && { USE_WATER_WAVES: '1' }),
       // Пересборка от снимка стирает и дефайн тинта — он не про карты и живёт
       // своей синхронизацией (см. syncSunTint), поэтому восстанавливается
@@ -341,6 +311,14 @@ class WaterMaterial extends AbstractShaderMaterial {
       ...(this.waterSky.active && { USE_WATER_SKY: '1' })
     }
     this.needsUpdate = true
+  }
+
+  private setTexelSize(width: number, height: number): void {
+    const du = width > 0 ? 1 / width : 0
+    const dv = height > 0 ? 1 / height : 0
+    const halfCircumference = Math.PI * this.uniforms.uFoamRadiusMeters.value
+    this.uniforms.uSlopeTexel.value.set(du, dv)
+    this.uniforms.uSlopeTexelMeters.value.set(2 * halfCircumference * du, halfCircumference * dv)
   }
 
   /** Затмение: данные кладёт EclipseSystem каждый кадр (центры тел и звезда — в системе тела, юниты). */
@@ -368,10 +346,9 @@ class WaterMaterial extends AbstractShaderMaterial {
     this.slopePath = WaterMaterial.resolveSlopePath(this.model)
     this.waterNormalPath = WaterMaterial.resolveWaterNormalPath(this.model)
     this.uniforms.uSlopeMap.value = null
-    this.uniforms.uSlopeTexel.value.set(0, 0)
-    this.uniforms.uSlopeTexelMeters.value.set(0, 0)
+    if (!this.uniforms.uWaterHeightMap.value) this.setTexelSize(0, 0)
     this.uniforms.uWaterNormalMap.value = null
-    this.hasWaterDepth = false
+    this.hasSlopeDepth = false
     this.hasWaterWaves = false
     this.defines = { ...this.baseDefines, ...sceneCloudReceiverDefines(this) }
     // Снимок конструирования тинта не знает — проводка забывает запись, чтобы

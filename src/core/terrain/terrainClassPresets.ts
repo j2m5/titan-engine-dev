@@ -10,6 +10,7 @@ export const TERRAIN_PRESET_KEYS: readonly (keyof IPlanetRenderingObject)[] = [
   'terrainAmbient',
   'terrainOcclusionDirect',
   'steepTint',
+  'cliffMaterial',
   'midbandShade',
   'macroStreakStrength',
   'macroTerraceStrength',
@@ -43,6 +44,7 @@ const ICE: Readonly<Partial<IPlanetRenderingObject>> = {
 export const TERRAIN_CLASS_PRESETS: Readonly<Record<TerrainClass, Readonly<Partial<IPlanetRenderingObject>>>> = {
   'rocky-airless': {
     landform: 'impact',
+    cliffMaterial: 'fractured',
     terrainAmbient: 0.1,
     bedrockStrength: 0.3,
     bedrockWeathering: 0.85,
@@ -51,6 +53,7 @@ export const TERRAIN_CLASS_PRESETS: Readonly<Record<TerrainClass, Readonly<Parti
   'rocky-atmosphere': {
     landform: 'eroded',
     terrainAmbient: 0.18,
+    cliffMaterial: 'fractured',
     midbandShade: 0.4,
     macroTerraceStrength: 0.4,
     bedrockStrength: 0.28,
@@ -79,6 +82,7 @@ export const TERRAIN_CLASS_PRESETS: Readonly<Record<TerrainClass, Readonly<Parti
   'volcanic-atmosphere': {
     landform: 'volcanic',
     terrainAmbient: 0.16,
+    cliffMaterial: 'jointed',
     steepTint: 0xf2f2f2,
     bedrockStrength: 0.36,
     bedrockWeathering: 0.7,
@@ -87,6 +91,7 @@ export const TERRAIN_CLASS_PRESETS: Readonly<Record<TerrainClass, Readonly<Parti
   'volcanic-airless': {
     landform: 'volcanic',
     terrainAmbient: 0.1,
+    cliffMaterial: 'jointed',
     steepTint: 0xf2f2f2,
     bedrockStrength: 0.36,
     bedrockWeathering: 0.7,

@@ -32,6 +32,28 @@ export interface SceneCloudDepthFrame {
   viewport: Vector2
   serial: number
 }
+
+/** Object/geometry inputs that can select a different Three shader program.
+ * Attribute counts and buffer identities differ between otherwise equivalent water patches.
+ */
+function waterPreparationLayout(mesh: Mesh): string {
+  const { attributes, morphAttributes } = mesh.geometry
+  return JSON.stringify([
+    Object.keys(attributes)
+      .sort()
+      .map((name) => [name, attributes[name].itemSize]),
+    Object.entries(morphAttributes)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, values]) => [name, values?.map((attribute) => attribute.itemSize)]),
+    'isSkinnedMesh' in mesh && mesh.isSkinnedMesh === true,
+    'isInstancedMesh' in mesh && mesh.isInstancedMesh === true,
+    'instanceColor' in mesh && mesh.instanceColor !== null,
+    'morphTexture' in mesh && mesh.morphTexture !== null,
+    'isBatchedMesh' in mesh && mesh.isBatchedMesh === true,
+    '_colorsTexture' in mesh && mesh._colorsTexture !== null
+  ])
+}
+
 export class SceneCloudDepth {
   private readonly opaque = new WebGLRenderTarget(1, 1)
   private readonly water = new WebGLRenderTarget(1, 1)
@@ -77,13 +99,32 @@ export class SceneCloudDepth {
         this.warmup.compile(renderer, this.combineScene, this.combineCamera)
         for (const pass of [this.opaqueCopy, this.waterCopy])
           this.warmup.compile(renderer, new Mesh(this.quad.geometry, pass.fullscreenMaterial!), this.combineCamera)
+        // Preparation belongs to this cycle: a reset/context recreation must synchronize
+        // the current owners and submit their programs again.
+        const waterOwners = new Map<WaterMaterial, { depth: ShaderMaterial; layouts: Set<string> }>()
         this.scene.traverseVisible((object) => {
           const mesh = object as Mesh
-          if (!mesh.isMesh) return
+          if (!mesh.isMesh || !mesh.layers.test(frame.sceneCamera.layers)) return
           for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material])
-            if (material instanceof WaterMaterial) {
-              const depth = material.getSceneCloudDepthMaterial(this.opaqueCopy.texture, frame.viewport)
-              this.warmup.compile(renderer, new Mesh(mesh.geometry, depth), frame.sceneCamera, this.scene)
+            if (material.visible && material instanceof WaterMaterial) {
+              let owner = waterOwners.get(material)
+              if (!owner) {
+                owner = {
+                  depth: material.getSceneCloudDepthMaterial(this.opaqueCopy.texture, frame.viewport),
+                  layouts: new Set()
+                }
+                waterOwners.set(material, owner)
+              }
+              const layout = waterPreparationLayout(mesh)
+              if (owner.layouts.has(layout)) continue
+              owner.layouts.add(layout)
+              // compile only inspects the mesh's program inputs. Inherit specialized
+              // flags/buffers (instancing, skinning, batching) without cloning resources
+              // or traversing its children with their original color materials.
+              const representative = Object.create(mesh) as Mesh
+              representative.material = owner.depth
+              representative.children = []
+              this.warmup.compile(renderer, representative, frame.sceneCamera, this.scene)
             }
         })
         this.warmupStarted = true
@@ -110,8 +151,10 @@ export class SceneCloudDepth {
     }
     this.opaqueCopy.setDepthTexture(this.opaque.depthTexture!, BasicDepthPacking)
     this.waterCopy.setDepthTexture(this.water.depthTexture!, BasicDepthPacking)
-    this.opaqueCopy.initialize(renderer, false, FloatType)
-    this.waterCopy.initialize(renderer, false, FloatType)
+    for (const copy of [this.opaqueCopy, this.waterCopy]) {
+      copy.texture.format = RedFormat
+      copy.initialize(renderer, false, FloatType)
+    }
     this.combineScene.add(this.quad)
   }
   public setSize(width: number, height: number): void {
@@ -135,12 +178,13 @@ export class SceneCloudDepth {
     const background = this.scene.background,
       override = this.scene.overrideMaterial
     const flags = new Map<Material, { visible: boolean; colorWrite: boolean; depthWrite: boolean }>()
-    const meshes: Array<{ object: Mesh; material: Material | Material[] }> = []
+    const waterMeshes: Array<{ object: Mesh; material: Material | Material[] }> = []
     this.scene.traverseVisible((object) => {
       const mesh = object as Mesh
-      if (!mesh.isMesh || !mesh.material) return
-      meshes.push({ object: mesh, material: mesh.material })
+      if (!mesh.isMesh || !mesh.material || !mesh.layers.test(frame.sceneCamera.layers)) return
+      let drawsWater = false
       for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+        if (material.visible && material instanceof WaterMaterial) drawsWater = true
         if (!flags.has(material))
           flags.set(material, {
             visible: material.visible,
@@ -148,6 +192,7 @@ export class SceneCloudDepth {
             depthWrite: material.depthWrite
           })
       }
+      if (drawsWater) waterMeshes.push({ object: mesh, material: mesh.material })
     })
     try {
       this.scene.background = null
@@ -167,14 +212,22 @@ export class SceneCloudDepth {
       // Switching attachments resolves MSAA before DepthCopyPass samples the depth texture.
       renderer.setRenderTarget(null)
       this.opaqueCopy.render(renderer, null, null)
-      for (const [material, saved] of flags) material.visible = saved.visible
-      const waterMaterials = new Map<WaterMaterial, Material>()
-      for (const material of flags.keys()) {
-        if (material instanceof WaterMaterial)
-          waterMaterials.set(material, material.getSceneCloudDepthMaterial(this.opaqueCopy.texture, this.viewport))
-        else material.visible = false
+      const result: SceneCloudDepthFrame = {
+        texture: this.opaqueCopy.texture,
+        sceneLogFarFactor: Math.log2(frame.sceneCamera.far + 1),
+        sceneUnitsToMeters: 1000 / SpaceScale,
+        viewport: this.viewport.clone(),
+        serial: frame.serial
       }
-      for (const { object, material } of meshes) {
+      if (!waterMeshes.length) return result
+      const waterMaterials = new Map<WaterMaterial, Material>()
+      for (const [material, saved] of flags) {
+        if (saved.visible && material instanceof WaterMaterial) {
+          material.visible = true
+          waterMaterials.set(material, material.getSceneCloudDepthMaterial(this.opaqueCopy.texture, this.viewport))
+        } else material.visible = false
+      }
+      for (const { object, material } of waterMeshes) {
         const replace = (m: Material): Material => waterMaterials.get(m as WaterMaterial) ?? m
         object.material = Array.isArray(material) ? material.map(replace) : replace(material)
       }
@@ -187,15 +240,10 @@ export class SceneCloudDepth {
       this.combineMaterial.uniforms.waterDepth.value = this.waterCopy.texture
       renderer.setRenderTarget(this.resolved)
       renderer.render(this.combineScene, this.combineCamera)
-      return {
-        texture: this.resolved.texture,
-        sceneLogFarFactor: Math.log2(frame.sceneCamera.far + 1),
-        sceneUnitsToMeters: 1000 / SpaceScale,
-        viewport: this.viewport.clone(),
-        serial: frame.serial
-      }
+      result.texture = this.resolved.texture
+      return result
     } finally {
-      for (const { object, material } of meshes) object.material = material
+      for (const { object, material } of waterMeshes) object.material = material
       for (const [material, saved] of flags) Object.assign(material, saved)
       this.scene.background = background
       this.scene.overrideMaterial = override

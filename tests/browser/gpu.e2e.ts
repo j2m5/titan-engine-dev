@@ -32,6 +32,7 @@ const probes: { title: string; path: string; name: string; args?: unknown[] }[] 
   { title: 'eclipse distance order', path: 'eclipse/distance', name: 'checkEclipseDistance' },
   { title: 'ring shadow gradients', path: 'eclipse/ringShadowGradients', name: 'checkRingShadowGradients' },
   { title: 'water ocean surface', path: 'water/oceanView', name: 'checkOceanView' },
+  { title: 'water shoreline bathymetry', path: 'water/bathymetry', name: 'checkWaterBathymetry' },
   {
     title: 'near shadow float filtering',
     path: 'terrain/nearShadowFiltering',
@@ -111,12 +112,15 @@ const probes: { title: string; path: string; name: string; args?: unknown[] }[] 
     args: [4]
   },
   { title: 'star LOD photometry', path: 'star/lodPhotometry', name: 'checkStarLodPhotometry' },
+  { title: 'brown dwarf weather', path: 'brownDwarf/weather', name: 'checkBrownDwarfWeather' },
+  { title: 'brown dwarf LOD photometry', path: 'brownDwarf/photometry', name: 'checkBrownDwarfPhotometry' },
   { title: 'star granulation filtering', path: 'star/granulationFiltering', name: 'checkStarGranulationFiltering' },
   { title: 'star granulation photometry', path: 'star/granulationPhotometry', name: 'checkStarGranulationPhotometry' },
   { title: 'star camera finalization', path: 'star/cameraFinalization', name: 'checkStarCameraFinalization' },
   { title: 'star prominences', path: 'star/prominences', name: 'checkStarProminences' },
   { title: 'stellar bloom', path: 'graphic/stellarBloom', name: 'checkStellarBloom' },
   { title: 'gaia context restoration', path: 'sky/contextRecovery', name: 'checkGaiaContextRecovery' },
+  { title: 'retained scene geometry context restoration', path: 'graphic/retainedSceneGeometry', name: 'checkRetainedSceneGeometry' },
   { title: 'close distant body orbit alignment', path: 'graphic/orbitLine', name: 'checkOrbitLineAlignment' },
   { title: 'bitmap context restoration', path: 'textures/ImageBitmapLifecycle', name: 'checkImageBitmapLifecycle' }
 ]

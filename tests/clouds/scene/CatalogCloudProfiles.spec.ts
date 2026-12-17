@@ -35,11 +35,12 @@ it.each([
     expect(asyncPrepared.textures.weather.image.data).toEqual(prepared.textures.weather.image.data)
     const weather = prepared.textures.weather.image.data
     if (!weather) throw new Error('Prepared cloud coverage is missing')
-    expect(weather[4]).toBeGreaterThan(weather[0])
+    expect(weather).toHaveLength(2)
+    expect(weather[1]).toBeGreaterThan(weather[0])
     if (actorId === 13 || actorId === 88) {
       // Authored mask backgrounds stay empty; bright systems become volume.
       expect(weather[0]).toBe(0)
-      expect(weather[4]).toBe(255)
+      expect(weather[1]).toBe(255)
       expect(descriptor.far).toEqual({
         pattern: config.layers[0].pattern,
         mapping: config.mapping,
@@ -48,7 +49,7 @@ it.each([
     } else {
       // A dark atmospheric band is still a cloud deck, not a hole down to the surface.
       expect(weather[0]).toBeGreaterThan(0)
-      expect(weather[4]).toBeLessThan(255)
+      expect(weather[1]).toBeLessThan(255)
       const color = prepared.textures.color
       expect(color instanceof DataTexture ? color.image.data : null).toBe(source.image.data)
       expect(color?.wrapS).toBe(RepeatWrapping)

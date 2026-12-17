@@ -22,7 +22,7 @@ export function prepareCloudSource(
     if (!source) throw new Error(`Cloud texture resource ${layer.pattern.map.resourceId} is unavailable`)
     const density = prepareRgbCloudTextures(source, { color: { kind: 'constant', srgb: [1, 1, 1] } })
     try {
-      const appearance = prepareCloudColor(layer.color, resolveTexture)
+      const appearance = prepareCloudColor(layer.color, resolveTexture, source)
       let disposed = false
       textures = {
         ...density,

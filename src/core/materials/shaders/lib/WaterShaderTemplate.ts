@@ -1,11 +1,12 @@
 import { ShaderProps } from '@/core/materials/shaders/AbstractShader'
-import { Color, ShaderChunk, Uniform, UniformsUtils, Vector2, Vector3 } from 'three'
+import { Color, ShaderChunk, Uniform, UniformsUtils, Vector2, Vector3, Vector4 } from 'three'
 import { createSkyboxSampleUniforms } from '@/core/materials/shaders/lib/chunks/SkyboxSample'
 import { WATER_DEFAULT_PIXEL_ANGLE, WATER_FAR_ALPHA2 } from '@/core/materials/shaders/lib/chunks/waterOctavesMath'
 import { SpaceScale } from '@/core/constants'
 import { createEclipseUniforms } from '@/core/eclipse/eclipseUniforms'
-import { waterOceanFunctions, waterOceanShading } from './chunks/WaterOcean'
+import { waterLightingFunctions, waterOceanFunctions, waterOceanShading } from './chunks/WaterOcean'
 import { createWaterSkyUniforms, waterSkyFunctions } from './chunks/WaterSky'
+import { waterBathymetryFunctions } from './chunks/WaterBathymetry'
 
 // Юниты сцены → метры (арка water-shader, Task 2, находка ревью фикс-раунда
 // 1 №1): дисторсия Water.js писана для сцены В МЕТРАХ (0.001 + 1/distance,
@@ -23,10 +24,11 @@ const defaultUniforms = {
   // материалы, ноль здесь корректен и согласован с терминатором планеты.
   lightPosition: new Uniform(new Vector3()),
   uLightColor: new Uniform(new Color(1, 1, 1)),
-  // Канал A slope-карты суши тела (запечённая глубина воды) — та же
-  // текстура/путь, что читает TerrainMaterial под USE_SLOPE, здесь читается
-  // только канал A. null допустим — гейт USE_WATER_DEPTH решает, читать ли.
+  // Автономный материал без карты высот читает запечённую глубину из канала A.
   uSlopeMap: new Uniform(null),
+  uWaterHeightMap: new Uniform(null),
+  uWaterHeightSize: new Uniform(new Vector2()),
+  uWaterHeightDecode: new Uniform(new Vector4()),
   uWaterColor: new Uniform(new Color(0x0b3d66)),
   // Для совместимости данных: в режиме глубины не читается (роль у поглощения)
   uWaterShallowColor: new Uniform(new Color(0x2e8b9e)),
@@ -209,6 +211,14 @@ export const WaterShaderTemplate: ShaderProps = {
       // поглощение по каналам, 1/м; глубина при depthA = 1, м
       uniform vec3 uWaterAbsorption;
       uniform float uWaterDepthRangeMeters;
+      #ifdef USE_WATER_HEIGHT
+        #ifdef USE_WATER_WAVES
+          #define WATER_FOAM_SLOPE (uFoamStrength > 0.0)
+        #else
+          #define WATER_FOAM_SLOPE false
+        #endif
+        ${waterBathymetryFunctions}
+      #endif
     #endif
 
 
@@ -276,6 +286,7 @@ export const WaterShaderTemplate: ShaderProps = {
 
       // Мелкие октавы ряби (2560…10 м) и веса октав по футпринту пикселя
       #include <waterOctavesFunctions>
+      ${waterLightingFunctions}
       ${waterOceanFunctions}
       ${waterSkyFunctions}
 
@@ -441,17 +452,19 @@ export const WaterShaderTemplate: ShaderProps = {
       vec3 viewDir = normalize(vViewPosition);
 
       #ifdef USE_WATER_DEPTH
-        // Мелководье из канала A slope-карты — запечённая глубина воды,
-        // декод НАПРЯМУЮ [0,1] (см. scripts/lib/slopeMapEncode.ts, Task 1):
-        // 0 на урезе (мелко/берег), 1 на насыщении shallowRangeMeters от
-        // уровня. В отличие от R/G (уклон) и B (cavity) канал A без
-        // множителя и без знаковой перекодировки — сырое значение текселя.
         vec3 dirLocal = normalize(vLocalDir);
         vec2 uv = terrainUv(dirLocal);
-        float depthA = texture2D(uSlopeMap, uv).a;
+        #ifdef USE_WATER_HEIGHT
+          // Сначала восстанавливаем дно, затем ограничиваем оптическую глубину.
+          float minCellDepth;
+          vec3 column = waterColumnAndSlope(uv, WATER_FOAM_SLOPE, minCellDepth);
+          float depthMeters = clamp(column.x, 0.0, uWaterDepthRangeMeters);
+        #else
+          float depthA = texture2D(uSlopeMap, uv).a;
+          float depthMeters = depthA * uWaterDepthRangeMeters;
+        #endif
         // Бер–Ламберт по каналам: путь вниз и обратно вверх по столбу;
         // μv — по аналитической нормали: длину пути задаёт геометрия, не рябь.
-        float depthMeters = depthA * uWaterDepthRangeMeters;
         float muV = max(dot(viewDir, normal), 0.1);
         vec3 transmittance = exp(-uWaterAbsorption * depthMeters * (1.0 + 1.0 / muV));
         // Пропускание одно на все каналы (одно альфа-смешивание): альфа по
@@ -726,6 +739,12 @@ export const WaterShaderTemplate: ShaderProps = {
           // Гейт юниформный (однородный поток: fwidth и выборки ниже определены);
           // тела с выключенной пеной и до прихода карты не платят ни одной выборки
           if (uFoamStrength > 0.0 && uSlopeTexelMeters.y > 0.0) {
+            #ifdef USE_WATER_HEIGHT
+              vec2 texelMeters = uSlopeTexelMeters * vec2(length(dirLocal.xz), 1.0);
+              float foamRange = max(1.15 * uFoamShoreMeters, uFoamSurfStrength > 0.0 ? uFoamSurfMeters : 0.0);
+              float dist = waterShoreDistance(uv, column, minCellDepth, texelMeters, foamRange);
+            #else
+            // Резервный расчёт для материала только с запечённой глубиной.
             // Расстояние до уреза — из глубины и её градиента по метру:
             // dist = depth/|∇depth|, диапазон обмеления сокращается. Плоское
             // дно: градиент под полом → dist → ∞, пены нет.
@@ -741,6 +760,7 @@ export const WaterShaderTemplate: ShaderProps = {
             // тексель вдоль градиента: смещение уреза (texel/3) считается по нему
             float texelAlong = gradLen / max(length(gradM / texelM), 1e-12);
             dist = max(dist - FOAM_SHORE_BIAS * texelAlong, 0.0);
+            #endif
             float distFootprint = fwidth(dist);
             float foamWeight = (1.0 - smoothstep(0.5, 1.0, distFootprint / uFoamShoreMeters)) * waveFade;
             float t = uTime / uFoamPeriod;
@@ -759,13 +779,14 @@ export const WaterShaderTemplate: ShaderProps = {
             foam = clamp(shore + surf, 0.0, 1.0);
             // рвань: плотность каймы гуляет в [1 − FOAM_TEAR, 1]; сплошная кайма рвётся меньше гребней
             foam *= mix(1.0 - FOAM_TEAR, 1.0, smoothstep(0.3, 0.7, noise + 0.3 * foam));
-            foam *= uFoamStrength * foamWeight;
-            // пена освещена так же, как wavesColor (её ночной пол/тинт) — не сырой цвет поверх темноты
+            // Strength controls coverage, whose physical bounds also protect alpha and glint.
+            foam = clamp(foam * uFoamStrength * foamWeight, 0.0, 1.0);
+            // Match near-water lighting: clouds attenuate direct sunlight, ambient retains its floor.
+            vec3 foamSunTint = vec3(1.0);
             #ifdef USE_SUN_TINT
-              vec3 foamLit = uFoamColor * mix(vec3(uWaterNightFloor), sunTintFactor * eclipse, waveDayFactor);
-            #else
-              vec3 foamLit = uFoamColor * mix(vec3(uWaterNightFloor), eclipse, waveDayFactor);
+              foamSunTint = sunTintFactor;
             #endif
+            vec3 foamLit = waterFoamLight(NdotL, foamSunTint, eclipse, cloudShadow);
             // после готового цвета волн: отражение под пеной гаснет самим mix, блик — множителем (1 − foam) ниже
             color = mix(color, foamLit, foam);
             alpha = max(alpha, foam);
@@ -799,6 +820,11 @@ export const WaterShaderTemplate: ShaderProps = {
         ${waterOceanShading}
       #endif
 
+      #ifdef USE_WATER_HEIGHT
+        float coverage = waterCoastCoverage(column.x, fwidth(column.x));
+        if (coverage <= 0.0) discard;
+        alpha *= coverage;
+      #endif
       #ifdef SCENE_CLOUD_WATER_DEPTH
         if (alpha <= 0.0) discard;
         float opaqueDepth = texture2D(sceneCloudOpaqueDepth, gl_FragCoord.xy / sceneCloudViewport).r;

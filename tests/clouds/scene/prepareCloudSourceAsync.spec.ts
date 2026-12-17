@@ -1,10 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
-import { DataTexture, SRGBColorSpace } from 'three'
+import { DataTexture, RedFormat, RGBAFormat, SRGBColorSpace, Texture } from 'three'
 import { createEarthCloudProfile } from '@/core/clouds/profiles/earthCloudProfile'
 import { createJupiterCloudProfile } from '@/core/clouds/profiles/jupiterCloudProfile'
 import { prepareCloudSource } from '@/core/clouds/appearance/prepareCloudSource'
 import { prepareCloudSourceAsync } from '@/core/clouds/appearance/prepareCloudSourceAsync'
 import { createCloudReduction } from '@/core/clouds/appearance/cloudPreparationSteps'
+import * as cloudPixels from '@/core/clouds/appearance/cloudImagePixels'
+import { createCloudImageTileReader } from '@/core/clouds/appearance/cloudImageTiles'
+import { streamCloudCoverage } from '@/core/clouds/appearance/streamCloudCoverage'
 
 describe('resumable cloud preparation', () => {
   it('prepares the jitter mask in cancellable slices only on the first cold start', async () => {
@@ -37,12 +40,206 @@ describe('resumable cloud preparation', () => {
     }
   })
 
+  // Canvas itself is unavailable in jsdom. This boundary double preserves native
+  // source coordinates, and refuses the full-image staging this regression covers.
+  const nativeImage = (width: number, height: number) => {
+    const image = document.createElement('img')
+    Object.defineProperties(image, {
+      naturalWidth: { value: width },
+      naturalHeight: { value: height },
+      complete: { value: true }
+    })
+    let readX = 0,
+      readY = 0,
+      bounded = true
+    const native = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+      () =>
+        ({
+          clearRect() {},
+          drawImage(_image: unknown, ...args: number[]) {
+            readX = args.length === 8 ? args[0] : 0
+            readY = args.length === 8 ? args[1] : 0
+          },
+          getImageData(_x: number, _y: number, w: number, h: number) {
+            if (bounded && (w > 1024 || h > 16)) throw Error('unbounded native read')
+            const data = new Uint8ClampedArray(w * h * 4)
+            for (let y = 0; y < h; y++)
+              for (let x = 0; x < w; x++) {
+                const at = (y * w + x) * 4
+                data[at] = ((readX + x) * 37 + (readY + y) * 53) % 256
+                data[at + 1] = ((readX + x) * 13 + (readY + y) * 71) % 256
+                data[at + 2] = ((readX + x) * 97 + (readY + y) * 19) % 256
+                data[at + 3] = 255
+              }
+            return { data }
+          }
+        }) as never
+    )
+    return {
+      texture: new Texture(image),
+      native,
+      setBounded(value: boolean) {
+        bounded = value
+      }
+    }
+  }
+  it('streams an 8K HTML image with measured bounded transient RGBA memory', async () => {
+    const { texture, native } = nativeImage(8192, 4096)
+    const allocations: number[] = []
+    try {
+      const prepared = await prepareCloudSourceAsync(createEarthCloudProfile(), () => texture, {
+        yield: async () => {},
+        transientRgbaBytes: (bytes: number) => allocations.push(bytes)
+      })
+      expect(prepared.textures.weather.image.width).toBe(2048)
+      expect(prepared.textures.weather.image.height).toBe(1024)
+      expect(allocations.length).toBeGreaterThan(0)
+      expect(Math.max(...allocations)).toBeLessThanOrEqual(2 * 1024 * 16 * 4)
+      prepared.dispose()
+    } finally {
+      native.mockRestore()
+      texture.dispose()
+    }
+  })
+  it.each([false, true])('matches the sync oracle across fractional HTML tile boundaries, flipY=%s', async (flipY) => {
+    const { texture, native, setBounded } = nativeImage(2051, 35)
+    texture.flipY = flipY
+    texture.colorSpace = SRGBColorSpace
+    try {
+      for (const config of [createEarthCloudProfile(), createJupiterCloudProfile()]) {
+        setBounded(false)
+        const oracle = prepareCloudSource(config, () => texture)
+        setBounded(true)
+        const prepared = await prepareCloudSourceAsync(config, () => texture, { yield: async () => {}, budgetMs: 0 })
+        expect(prepared.textures.weather.image.data).toEqual(oracle.textures.weather.image.data)
+        expect([prepared.textures.weather.image.width, prepared.textures.weather.image.height]).toEqual(
+          config.layers[0].pattern.kind === 'appearance' ? [1024, 17] : [2048, 34]
+        )
+        prepared.dispose()
+        oracle.dispose()
+      }
+    } finally {
+      native.mockRestore()
+      texture.dispose()
+    }
+  })
+  it('keeps already oriented ImageBitmap rows independent of texture.flipY', async () => {
+    class OrientedBitmap {
+      width = 2051
+      height = 35
+    }
+    vi.stubGlobal('ImageBitmap', OrientedBitmap)
+    const { texture, native, setBounded } = nativeImage(2051, 35)
+    ;(texture as Texture).image = new OrientedBitmap()
+    texture.colorSpace = SRGBColorSpace
+    try {
+      const outputs: Uint8Array[] = []
+      for (const flipY of [false, true]) {
+        texture.flipY = flipY
+        setBounded(false)
+        const oracle = prepareCloudSource(createEarthCloudProfile(), () => texture)
+        setBounded(true)
+        const prepared = await prepareCloudSourceAsync(createEarthCloudProfile(), () => texture, {
+          yield: async () => {}
+        })
+        expect(prepared.textures.weather.image.data).toEqual(oracle.textures.weather.image.data)
+        outputs.push(prepared.textures.weather.image.data as Uint8Array)
+        prepared.dispose()
+        oracle.dispose()
+      }
+      expect(outputs[0]).toEqual(outputs[1])
+    } finally {
+      native.mockRestore()
+      texture.dispose()
+      vi.unstubAllGlobals()
+    }
+  })
+  it.each([
+    [2053, 3, 1, 1],
+    [7, 39, 3, 1]
+  ])('preserves fractional sample order when one output texel exceeds a native tile (%sx%s)', (sw, sh, dw, dh) => {
+    const bytes = Uint8Array.from({ length: sw * sh * 4 }, (_, i) => (i * 37) % 256)
+    const texture = new DataTexture(bytes, sw, sh)
+    texture.flipY = true
+    const reader = createCloudImageTileReader(texture)
+    const config = createJupiterCloudProfile(),
+      pattern = config.layers[0].pattern
+    if (pattern.kind !== 'appearance') throw Error('expected scalar profile')
+    const pixels = cloudPixels.readCloudImagePixels(texture)
+    const decode = (offset: number) => {
+      const value = pixels.bytes[offset] / 255
+      // This fixture uses the public scalar decoder through the sync oracle below.
+      return [value]
+    }
+    // Override to a hand-computable scalar map: the reduction remains fractional.
+    pattern.decode = { channel: 'r', inputRange: [0, 1], exponent: 1, invert: false, sampleSpace: 'linear' }
+    pattern.coverageRange = [0, 1]
+    const expected = cloudPixels.reduceCloudPixels(sw, sh, dw, dh, decode, 1)
+    const steps = streamCloudCoverage(reader, dw, dh, pattern)
+    let next = steps.next()
+    while (!next.done) next = steps.next()
+    expect(next.value).toEqual(expected)
+    reader.dispose()
+    texture.dispose()
+  })
+  it('validates a distinct borrowed HTML color map in bounded tiles without retaining RGBA pixels', async () => {
+    const source = new DataTexture(new Uint8Array([64, 64, 64, 255]), 1, 1)
+    const { texture: color, native } = nativeImage(4097, 33)
+    const config = createEarthCloudProfile()
+    config.layers[0].color = { kind: 'map', map: { resourceId: 99 }, strength: 0.7 }
+    const memory: number[] = []
+    try {
+      const prepared = await prepareCloudSourceAsync(config, (id) => (id === 99 ? color : source), {
+        yield: async () => {},
+        budgetMs: 0,
+        transientRgbaBytes: (bytes) => memory.push(bytes)
+      })
+      expect(prepared.textures.color!.image).toBe(color.image)
+      expect(prepared.textures.color!.source).not.toBe(color.source)
+      expect(Math.max(...memory)).toBeLessThanOrEqual(2 * 1024 * 16 * 4)
+      expect(memory.at(-1)).toBe(0)
+      prepared.dispose()
+    } finally {
+      native.mockRestore()
+      color.dispose()
+      source.dispose()
+    }
+  })
+  it.each([createJupiterCloudProfile, createEarthCloudProfile])(
+    'reads each distinct image once during synchronous preparation',
+    (profile) => {
+      const config = profile(),
+        layer = config.layers[0]
+      layer.color = { kind: 'map', map: { resourceId: 99 }, strength: 1 }
+      const pattern = new DataTexture(new Uint8Array([32, 53, 96, 255]), 1, 1)
+      const color = new DataTexture(new Uint8Array([96, 53, 32, 255]), 1, 1)
+      const read = vi.spyOn(cloudPixels, 'readCloudImagePixels')
+      try {
+        for (const colorSource of [pattern, color]) {
+          read.mockClear()
+          const prepared = prepareCloudSource(config, (id) => (id === 99 ? colorSource : pattern))
+          try {
+            expect(read.mock.calls.map(([texture]) => texture)).toEqual(
+              colorSource === pattern ? [pattern] : [pattern, color]
+            )
+            expect((prepared.textures.color as DataTexture).image.data).toBe(colorSource.image.data)
+          } finally {
+            prepared.dispose()
+          }
+        }
+      } finally {
+        read.mockRestore()
+        pattern.dispose()
+        color.dispose()
+      }
+    }
+  )
   it('integrates fractional source pixel weights without quantizing before reduction', () => {
     const job = createCloudReduction(7, 1, 3, 1, (i) => [i / 4 >= 3 ? 1 : 0], 1)
     while (!job.step(1)) {
       /* advance one bounded source sample */
     }
-    expect([job.output[0], job.output[4], job.output[8]]).toEqual([0, 182, 255])
+    expect(Array.from(job.output)).toEqual([0, 182, 255])
   })
   it.each([false, true])('matches canonical asymmetric nonlinear scalar/RGB preparation, flipY=%s', async (flipY) => {
     const bytes = Uint8Array.from({ length: 7 * 5 * 4 }, (_, i) => (i * 37) % 256)
@@ -64,6 +261,12 @@ describe('resumable cloud preparation', () => {
         budgetMs: 0
       })
       expect(async.config).toEqual(sync.config)
+      for (const { textures } of [sync, async]) {
+        expect(textures.weather.format).toBe(RedFormat)
+        expect(textures.weather.image.data).toHaveLength(7 * 5)
+        expect(textures.weather.unpackAlignment).toBe(1)
+        expect(textures.color?.format).toBe(RGBAFormat)
+      }
       expect(async.textures.weather.image.data).toEqual(sync.textures.weather.image.data)
       expect(async.textures.color!.source).not.toBe(color.source)
       expect((async.textures.color as DataTexture).image.data).toBe(color.image.data)

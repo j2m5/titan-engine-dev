@@ -24,6 +24,8 @@ export const DETAIL_TEXTURE_STATS: Readonly<Record<string, Readonly<Partial<Deta
   'terrain/rocky_trail_arm.webp': { meanAo: 0.628 },
   'terrain/cliff_side_diff.webp': { meanLum: 0.104456 },
   'terrain/cliff_side_arm.webp': { meanAo: 0.960332 },
+  'terrain/dark_rock_diff.webp': { meanLum: 0.012366426 },
+  'terrain/dark_rock_arm.webp': { meanAo: 0.898433 },
   'terrain/ice_diff.webp': { meanLum: 0.258 },
   'terrain/ice_arm.webp': { meanAo: 0.942 },
   'terrain/sand_diff.webp': { meanLum: 0.342 },

@@ -376,7 +376,8 @@ class RenderableFactory {
           waterLevelMeters,
           this.renderer,
           this.resourceObserver.sceneBackground,
-          this.atmosphereRegistry
+          this.atmosphereRegistry,
+          heightMap
         )
       )
     }

@@ -11,6 +11,7 @@ import {
   IActorResource
 } from '@/core/models/types'
 import { nebulaDataProblems } from '@/core/renderables/Nebula/nebulaDataProblems'
+import { isBrownDwarfSpectralType } from '@/core/models/brownDwarfSpectrum'
 import { ringMoonletProblems } from '@/core/renderables/DetailedRingStreamingSystem/ringMoonlets'
 import { LinearSRGBColorSpace, NoColorSpace, SRGBColorSpace } from 'three'
 import { resolveCloudConfig } from '@/core/clouds/validateCloudConfig'
@@ -55,6 +56,7 @@ export interface DatabaseSnapshot {
 export interface ScenarioRefs {
   id: number
   rootId: number
+  initialTargetId?: number
   lightSources: number[]
   skybox: number[]
 }
@@ -784,10 +786,11 @@ function checkHasOneCardinality<T extends { id: number; actorId: number }>(
 }
 
 /**
- * Обнаруживает циклы и самоссылки в дереве акторов по parentId.
+ * Проверяет дерево и возвращает корень каждого актора для проверки ссылок сценариев.
  */
-function checkActorTree(actors: IActor[], issues: ValidationIssue[]): void {
+function checkActorTree(actors: IActor[], issues: ValidationIssue[]): Map<number, number> {
   const byId = new Map<number, IActor>()
+  const roots = new Map<number, number>()
   for (const a of actors) byId.set(a.id, a)
 
   for (const actor of actors) {
@@ -803,6 +806,7 @@ function checkActorTree(actors: IActor[], issues: ValidationIssue[]): void {
 
     // идём вверх по родителям, ловим цикл
     const visited = new Set<number>([actor.id])
+    let root = actor.id
     let current: number | null = actor.parentId
 
     while (current !== null && current !== undefined) {
@@ -818,9 +822,12 @@ function checkActorTree(actors: IActor[], issues: ValidationIssue[]): void {
       visited.add(current)
       const parent: IActor | undefined = byId.get(current)
       if (!parent) break // висячий parentId уже поймает checkForeignKey
+      root = parent.id
       current = parent.parentId
     }
+    if (current == null) roots.set(actor.id, root)
   }
+  return roots
 }
 
 export function validateDatabase(db: DatabaseSnapshot, scenarios: ScenarioRefs[] = []): ValidationResult {
@@ -894,7 +901,7 @@ export function validateDatabase(db: DatabaseSnapshot, scenarios: ScenarioRefs[]
   }
 
   // --- 3. Дерево акторов: циклы и самоссылки ---
-  checkActorTree(db.actors, issues)
+  const rootByActor = checkActorTree(db.actors, issues)
 
   // --- 4. FK дочерних коллекций -> actors ---
   const childCollections: Array<{ name: string; rows: Array<{ id: number; actorId: number }> }> = [
@@ -1050,6 +1057,18 @@ export function validateDatabase(db: DatabaseSnapshot, scenarios: ScenarioRefs[]
   // --- 6f. Форма конфига туманностей ---
   checkNebulaShapes(renderingObjects, aliasByActor, issues)
 
+  for (const { id, actorId, data } of renderingObjects) {
+    if (aliasByActor.get(actorId) !== 'brownDwarf' || data.spectralType === undefined) continue
+    if (!isBrownDwarfSpectralType(data.spectralType)) {
+      issues.push({
+        level: 'error',
+        collection: 'renderingObjects',
+        entity: id,
+        message: `renderingObjects#${id} (actor ${actorId}) data.spectralType must be L, T or Y with an optional subtype (e.g. L7.5, T8, Y0.5)`
+      })
+    }
+  }
+
   // --- 6h. Форма конфига пояса астероидов ---
   checkAsteroidBeltShapes(renderingObjects, aliasByActor, issues)
   checkRingMoonlets(renderingObjects, aliasByActor, issues)
@@ -1136,6 +1155,12 @@ export function validateDatabase(db: DatabaseSnapshot, scenarios: ScenarioRefs[]
       issues.push({
         level: 'error', collection: 'actors', entity: root.id,
         message: `Actor ${root.id} is scenario ${sc.id} root and must have category barycenter`
+      })
+    }
+    if (sc.initialTargetId !== undefined && rootByActor.get(sc.initialTargetId) !== sc.rootId) {
+      issues.push({
+        level: 'error', collection: 'scenarios', entity: sc.id,
+        message: `scenarios#${sc.id}.initialTargetId=${sc.initialTargetId} must reference an actor in this system`
       })
     }
     for (const lightId of sc.lightSources) {

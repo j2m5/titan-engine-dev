@@ -6,7 +6,7 @@ import { resourceStorage } from '@/core/services/ResourceStorage'
 import { heightFieldStorage } from '@/core/services/HeightFieldStorage'
 import { heightPathOf } from '@/core/terrain/heightPath'
 import { SLOPE_RANGE, isValidSlopeRange } from '@/core/terrain/slopeMapFormat'
-import { STEEP_DETAIL_PATHS, TALUS_DETAIL_PATHS } from '@/core/terrain/steepDetailPaths'
+import { steepDetailPathsFor, TALUS_DETAIL_PATHS } from '@/core/terrain/steepDetailPaths'
 import { detailTintNorm } from '@/core/terrain/detailTextureStats'
 import { resolveSteepZoneParams } from '@/core/terrain/steepZoneParams'
 import { resolveFrostParams } from '@/core/terrain/frostParams'
@@ -69,9 +69,7 @@ class TerrainMaterial extends PlanetSurfaceMaterial {
       midTiltParent: [0, 0, 0]
     }
 
-    // Steep-зона (чанк TerrainDetail): второй набор detail-сэмплеров и маска
-    // уклона — юниформы материала: steep-набор общий на все терраформные тела
-    // (см. STEEP_DETAIL_PATHS), не данные шейдера тела.
+    // Класс породы меняет текстуры в тех же трёх слотах TerrainDetail.
     this.uniforms.uSteepNorMap = new Uniform(null)
     Object.assign(this.uniforms, createBoulderShadowUniforms())
     this.uniforms.uSteepArmMap = new Uniform(null)
@@ -210,7 +208,8 @@ class TerrainMaterial extends PlanetSurfaceMaterial {
     // Собственная тень рельефа: карта тени — по карте высот, не по полю (от
     // радиуса и полосы не зависит). Сила — ручка данных, 0 держит шейдер
     // бит-в-бит прежним; юниформ форвардится независимо от гейта.
-    const light = resolveTerrainLightParams(planetData, this.model.getAttribute?.('name', '?') ?? '?')
+    const bodyName = this.model.getAttribute?.('name', '?') ?? '?'
+    const light = resolveTerrainLightParams(planetData, bodyName)
     this.shadowSoftness = light.terrainShadowSoftness
     this.nearShadowStrength = light.nearShadowStrength
     const useTerrainShadow = hasHeightField && light.terrainShadowStrength > 0
@@ -253,17 +252,15 @@ class TerrainMaterial extends PlanetSurfaceMaterial {
       this.model.resources.where('resourceType', 'detailDiffuse').first()?.getAttribute('path'),
       this.model.resources.where('resourceType', 'detailArm').first()?.getAttribute('path')
     )
-    const steepNorm = detailTintNorm(STEEP_DETAIL_PATHS.diffuse, STEEP_DETAIL_PATHS.arm)
+    const steep = steepDetailPathsFor(planetData.cliffMaterial)
+    const steepNorm = detailTintNorm(steep.diffuse, steep.arm)
     ;(this.uniforms.uDetailTintNorm.value as Vector2).set(nativeNorm.x, nativeNorm.y)
     ;(this.uniforms.uSteepTintNorm.value as Vector2).set(steepNorm.x, steepNorm.y)
 
-    // Steep-зона: отдельная скальная порода на крутых склонах терраформного тела
-    // (см. STEEP_DETAIL_PATHS). Гейт открыт только когда набор полный (все три
-    // текстуры доехали) И родной detailDiffuse тела — не сам steep-набор
-    // (при совпадении второй проход был бы двойной выборкой).
-    const steepNorMap = resourceStorage.getTexture(STEEP_DETAIL_PATHS.normal)
-    const steepArmMap = resourceStorage.getTexture(STEEP_DETAIL_PATHS.arm)
-    const steepDiffMap = resourceStorage.getTexture(STEEP_DETAIL_PATHS.diffuse)
+    // Открываем скальный слой целиком после загрузки всех трёх карт одной породы.
+    const steepNorMap = resourceStorage.getTexture(steep.normal)
+    const steepArmMap = resourceStorage.getTexture(steep.arm)
+    const steepDiffMap = resourceStorage.getTexture(steep.diffuse)
     const nativeDetailDiffusePath = this.model.resources
       .where('resourceType', 'detailDiffuse')
       .first()
@@ -273,12 +270,12 @@ class TerrainMaterial extends PlanetSurfaceMaterial {
     this.uniforms.uSteepNorMap.value = steepNorMap ?? null
     this.uniforms.uSteepArmMap.value = steepArmMap ?? null
     this.uniforms.uSteepDiffMap.value = steepDiffMap ?? null
-    this.uniforms.uSteepGate.value = steepSetComplete && nativeDetailDiffusePath !== STEEP_DETAIL_PATHS.diffuse ? 1 : 0
+    this.uniforms.uSteepGate.value = steepSetComplete && nativeDetailDiffusePath !== steep.diffuse ? 1 : 0
 
     // Маска зависит только от ручек данных (context = имя тела) — резолвится
     // безусловно, независимо от гейта. Опциональный getAttribute: стаб-акторы
     // спеков не несут его на верхнем уровне.
-    const steepZoneParams = resolveSteepZoneParams(planetData, this.model.getAttribute?.('name', '?') ?? '?')
+    const steepZoneParams = resolveSteepZoneParams(planetData, bodyName)
     ;(this.uniforms.uSteepMask.value as Vector3).set(
       steepZoneParams.steepStart,
       steepZoneParams.steepFull,
@@ -288,7 +285,7 @@ class TerrainMaterial extends PlanetSurfaceMaterial {
 
     // Иней (frostParams.ts): та же безусловная резолвка ручек данных, гейт
     // ниже требует ещё slope-карту (terrainMapSlopeVec экспозиции).
-    const frost = resolveFrostParams(planetData, this.model.getAttribute?.('name', '?') ?? '?')
+    const frost = resolveFrostParams(planetData, bodyName)
     this.uniforms.uFrostStrength.value = frost.frostStrength
     ;(this.uniforms.uFrostLine.value as Vector4).set(
       frost.frostLineMeters,

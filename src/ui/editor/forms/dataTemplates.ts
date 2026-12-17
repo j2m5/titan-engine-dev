@@ -1,4 +1,5 @@
 import { EARTH_SOLAR, EMPTY_LAYER, expLayer } from '@/core/renderables/Atmosphere/AtmosphereConfig'
+import { BROWN_DWARF_DEFAULTS } from '@/core/renderables/BrownDwarf/BrownDwarfParameters'
 
 /**
  * Заготовки renderingObject.data по категориям.
@@ -113,31 +114,14 @@ export const renderingDataTemplates: DataTemplate[] = [
   {
     value: 'brownDwarf',
     label: 'brownDwarf',
-    data: {
-      seed: 4096,
-      bandCount: 4.5,
-      turbulence: 1.6,
-      opticalDepth: 3,
-      gapGlow: 3.3,
-      limbDarkening: 0.6,
-      gapThreshold: 0.42,
-      deckSoftness: 0.20,
-      deckTint: 0.5,
-      parallax: 0.02,
-      breathAmplitude: 0.08,
-      bandWarp: 0.16,
-      zonalShear: 0.5,
-      fineDetail: 0.25,
-      polarChaos: 0.8,
-      vortexStrength: 0.35,
-      stormDepth: 0.5
-    }
+    data: { spectralType: 'L', ...BROWN_DWARF_DEFAULTS }
   },
   {
     value: 'whiteDwarf',
     label: 'whiteDwarf',
     data: {
-      exposureBias: 1
+      exposureBias: 1,
+      lightTint: 0
     }
   },
   {

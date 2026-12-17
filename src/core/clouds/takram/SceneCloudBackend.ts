@@ -51,6 +51,8 @@ export interface SceneCloudOutput {
   stbn: Data3DTexture
 }
 
+type SharedCloudNoise = { textures: ReturnType<typeof createCloudTextures>; owners: number }
+
 /** Pinned CSM unprojects z=1; reject its exact nonfinite boundary without changing scene projection. */
 export function assertSceneCloudProjection(camera: PerspectiveCamera): void {
   const inverse = camera.projectionMatrixInverse
@@ -76,7 +78,10 @@ export class SceneCloudBackend {
     return this.effect.shadow.cascadeCount
   }
   private effect!: CloudsEffect
-  private noise: ReturnType<typeof createCloudTextures>
+  private noiseOwner: SharedCloudNoise
+  private get noise(): SharedCloudNoise['textures'] {
+    return this.noiseOwner.textures
+  }
   private appearance!: CloudAppearanceBinding
   private patches!: SceneCloudPatchBinding
   private restoreTargets!: () => void
@@ -96,19 +101,29 @@ export class SceneCloudBackend {
     private readonly atmosphere: AtmosphereEntry,
     private readonly prepared: ReturnType<typeof prepareCloudSource>,
     private readonly profile: CloudQualityProfile,
-    private readonly quality: CloudQuality
+    public readonly quality: CloudQuality,
+    sharedNoise?: SharedCloudNoise
   ) {
     if (!atmosphere.ready) throw new Error('Scene cloud atmosphere LUT is not ready')
     this.atmosphereGeneration = atmosphere.generation
     this.width = frame.viewport.x
     this.height = frame.viewport.y
-    this.noise = createCloudTextures(this.programCacheSuffix())
+    this.noiseOwner = sharedNoise ?? { textures: createCloudTextures(this.programCacheSuffix()), owners: 0 }
+    this.noiseOwner.owners++
     try {
       this.createEffect()
     } catch (error) {
-      this.noise.dispose()
+      this.releaseNoise()
       throw error
     }
+  }
+
+  public createQualityVariant(frame: CloudFrame, quality: CloudQuality): SceneCloudBackend {
+    return new SceneCloudBackend(frame, this.atmosphere, this.prepared, this.profile, quality, this.noiseOwner)
+  }
+
+  private releaseNoise(): void {
+    if (--this.noiseOwner.owners === 0) this.noise.dispose()
   }
 
   private createEffect(): void {
@@ -136,7 +151,7 @@ export class SceneCloudBackend {
         this.profile === 'terrestrial' && this.frame.sceneLight !== undefined
       )
       this.restoreTargets = prepareCloudTargets(effect)
-      setCloudQuality(effect, this.profile, this.quality)
+      setCloudQuality(effect, this.profile, this.quality, config.powderScale)
       const current = effect.cloudsPass.currentMaterial
       current.fragmentShader = adaptSceneCloudDensitySampling(current.fragmentShader)
       current.fragmentShader = adaptSceneCloudDensityProfile(current.fragmentShader, effect.cloudLayers)
@@ -297,8 +312,9 @@ export class SceneCloudBackend {
       if (compilation.failed) SceneCloudBackend.programEpoch++
       this.releaseEffect()
       if (compilation.failed) {
-        this.noise.dispose()
-        this.noise = createCloudTextures(this.programCacheSuffix())
+        const textures = createCloudTextures(this.programCacheSuffix())
+        this.releaseNoise()
+        this.noiseOwner = { textures, owners: 1 }
       }
       this.historyGeneration++
       this.createEffect()
@@ -361,6 +377,6 @@ export class SceneCloudBackend {
     if (this.disposed) return
     this.disposed = true
     this.releaseEffect()
-    this.noise.dispose()
+    this.releaseNoise()
   }
 }

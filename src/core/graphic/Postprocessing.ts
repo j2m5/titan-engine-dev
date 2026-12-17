@@ -1,4 +1,4 @@
-import { HalfFloatType, PerspectiveCamera, Scene, Vector2, WebGLRenderer } from 'three'
+import { HalfFloatType, Mesh, PerspectiveCamera, Scene, Vector2, WebGLRenderer } from 'three'
 import {
   BlendFunction,
   BloomEffect,
@@ -30,6 +30,7 @@ import { DitheringEffect } from '@/core/graphic/effects/dithering/DitheringEffec
 import { config } from '@/core/framework/config'
 import { screenshotSize, type ScreenshotSize } from '@/core/graphic/screenshot'
 import type { Settings } from '@/core/ports/Settings'
+import { WaterMaterial } from '@/core/renderables/Water/WaterMaterial'
 import type { PrepareOrbitLines } from './passes/OverlayPass'
 
 // Опции эффектов вынесены в константы под контракт-тесты
@@ -338,7 +339,10 @@ class Postprocessing {
         cloudSampling
       )
       const blendReady = plan ? this.blend.prepare(this.renderer, this.composer.inputBuffer) : false
-      if (!plan) this.composition?.cancelPreparation()
+      if (!plan) {
+        if (!this.cloudRuntime?.isEnabled) this.composition?.releaseVolumeResources()
+        else if (!this.cloudRuntime.hasSuspendedBackend) this.composition?.cancelPreparation()
+      }
       const near = plan
         ? blendReady
           ? this.composition?.prepare(plan, snapshot)
@@ -398,6 +402,18 @@ class Postprocessing {
     )
     const size: ScreenshotSize = screenshotSize(cssSize.width, cssSize.height, maxSize)
     const canvas: HTMLCanvasElement = this.renderer.domElement
+    // Capture renders outside the scene update loop. Change only the wave sampling
+    // footprint, once per shared material, and preserve its exact screen value.
+    const waterPixelAngles = new Map<WaterMaterial, number>()
+    this.scene.traverse((object) => {
+      if (!(object instanceof Mesh)) return
+      const materials = Array.isArray(object.material) ? object.material : [object.material]
+      for (const material of materials) {
+        if (material instanceof WaterMaterial && !waterPixelAngles.has(material)) {
+          waterPixelAngles.set(material, material.uniforms.uWaterPixelAngle.value)
+        }
+      }
+    })
     let blob: Promise<Blob | null>
 
     try {
@@ -405,9 +421,11 @@ class Postprocessing {
       this.renderer.setPixelRatio(1)
       this.composer?.setSize(size.width, size.height, false)
       this.composition?.setSize(size.width, size.height)
+      for (const material of waterPixelAngles.keys()) material.setPixelAngle(this.camera.fov, size.height)
       this.render(0, 'complete')
       blob = new Promise((resolve: (value: Blob | null) => void): void => canvas.toBlob(resolve, 'image/png'))
     } finally {
+      for (const [material, angle] of waterPixelAngles) material.uniforms.uWaterPixelAngle.value = angle
       this.renderer.setSize(cssSize.width, cssSize.height, false)
       this.renderer.setPixelRatio(pixelRatio)
       this.composer?.setSize(cssSize.width, cssSize.height, false)

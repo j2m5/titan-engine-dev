@@ -5,6 +5,7 @@ import {
   LinearFilter,
   LinearMipmapLinearFilter,
   NoColorSpace,
+  RedFormat,
   RepeatWrapping,
   RGBAFormat,
   SRGBColorSpace,
@@ -16,7 +17,7 @@ import {
   createCloudTextureView
 } from '@/core/clouds/appearance/cloudImagePixels'
 import type { CloudColor, CloudLayerConfig } from '@/core/clouds/CloudConfig'
-import { coverageFromScalar, decodeCloudScalar } from '@/core/clouds/cloudPatternMath'
+import { compileCloudByteCoverage } from './cloudByteCoverage'
 
 export type CloudTextureResolver = (resourceId: number) => Texture | undefined
 export type CloudAppearanceTextures = {
@@ -27,14 +28,33 @@ export type CloudAppearanceTextures = {
   dispose(): void
 }
 
+export function createCloudDataTexture(
+  bytes: Uint8Array,
+  width: number,
+  height: number,
+  format: typeof RedFormat | typeof RGBAFormat = RedFormat
+): DataTexture {
+  const texture = new DataTexture(bytes, width, height, format)
+  texture.colorSpace = NoColorSpace
+  texture.wrapS = RepeatWrapping
+  texture.wrapT = ClampToEdgeWrapping
+  texture.minFilter = LinearMipmapLinearFilter
+  texture.magFilter = LinearFilter
+  texture.generateMipmaps = true
+  texture.flipY = false
+  texture.needsUpdate = true
+  return texture
+}
+
 export function prepareCloudColor(
   choice: CloudColor,
-  resolveTexture: CloudTextureResolver
+  resolveTexture: CloudTextureResolver,
+  validatedSource?: Texture
 ): Pick<CloudAppearanceTextures, 'color' | 'constantColorLinear' | 'colorStrength'> {
   const source = choice.kind === 'map' ? resolveTexture(choice.map.resourceId) : undefined
   if (choice.kind === 'map') {
     if (!source) throw new Error(`Cloud texture resource ${choice.map.resourceId} is unavailable`)
-    readCloudImagePixels(source)
+    if (source !== validatedSource) readCloudImagePixels(source)
   }
   return finalizeCloudColor(choice, source)
 }
@@ -87,26 +107,11 @@ export function prepareCloudAppearanceTextures(
       sh,
       width,
       height,
-      (from) => {
-        const scalar = decodeCloudScalar(
-          [bytes[from] / 255, bytes[from + 1] / 255, bytes[from + 2] / 255, bytes[from + 3] / 255],
-          pattern.decode,
-          space
-        )
-        return [coverageFromScalar(scalar, pattern)]
-      },
+      compileCloudByteCoverage(bytes, pattern, space),
       1
     )
-    weather = new DataTexture(output, width, height, RGBAFormat)
-    weather.colorSpace = NoColorSpace
-    weather.wrapS = RepeatWrapping
-    weather.wrapT = ClampToEdgeWrapping
-    weather.minFilter = LinearMipmapLinearFilter
-    weather.magFilter = LinearFilter
-    weather.generateMipmaps = true
-    weather.flipY = false
-    weather.needsUpdate = true
-    const appearance = prepareCloudColor(layer.color, resolveTexture)
+    weather = createCloudDataTexture(output, width, height)
+    const appearance = prepareCloudColor(layer.color, resolveTexture, original)
     color = appearance.color
     let disposed = false
     const ownedWeather = weather

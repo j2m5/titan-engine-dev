@@ -729,6 +729,37 @@ export async function run(): Promise<SceneCloudProbeReport> {
         await settle(earth, altitude < 150)
         const budget = await assertBudget()
         await checkpoint(`earth-${altitude}km`, earth, { altitudeKm: altitude, budget })
+        if (altitude === 12) {
+          await wait('settled-volume-before-camera-turn', () => runtime.diagnostics.effectiveWeight === 1)
+          const generation = runtime.preparationGeneration
+          const before = runtime.diagnostics
+          const rotation = e.renderCamera.quaternion.clone()
+          e.renderCamera.lookAt(e.renderCamera.position.clone().add(direction))
+          await frame()
+          const away = runtime.diagnostics
+          e.renderCamera.quaternion.copy(rotation)
+          await frame()
+          const back = runtime.diagnostics
+          assert(
+            away.actorId === null &&
+              away.effectiveWeight === 0 &&
+              away.depthPasses === before.depthPasses &&
+              away.cloudUpdates === before.cloudUpdates &&
+              away.shadowUpdates === before.shadowUpdates,
+            'looking into space skips volume work'
+          )
+          assert(
+            back.actorId === earth.actorId &&
+              back.effectiveWeight === 1 &&
+              runtime.preparationGeneration === generation &&
+              back.depthPasses === away.depthPasses + 1 &&
+              back.cloudUpdates === away.cloudUpdates + 1 &&
+              back.shadowUpdates === away.shadowUpdates + 1 &&
+              back.nearRenders === away.nearRenders + 1,
+            'first returned frame draws fresh clouds and shadows at full weight from the same preparation'
+          )
+          cases.push('brief-visibility-return')
+        }
         if ([150, 110, 70].includes(altitude)) await sample(`earth-${altitude}km-performance`, earth)
       }
       // Same ready resource intent, exact reference camera; no outside-cutoff detour is
@@ -1023,6 +1054,7 @@ export async function run(): Promise<SceneCloudProbeReport> {
             const d = runtime.diagnostics
             return (
               d.actorId === actorId &&
+              runtime.activeQuality === quality &&
               d.state === 'active' &&
               d.effectiveWeight === 1 &&
               app.resourceObserver.inFlight.size === 0

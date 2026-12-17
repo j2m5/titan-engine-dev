@@ -5,16 +5,6 @@ import { addGlint, blendedColor, depthLayer, dirFromLatLon, foundationColor, gli
 
 const frag: string = WaterShaderTemplate.fragmentShader
 
-/** Ветка `#ifdef USE_WATER_DEPTH` в main(): [тело до #else, тело #else]. */
-function depthBranch(): { depth: string; constant: string } {
-  const main = frag.indexOf('void main()')
-  const open = frag.indexOf('#ifdef USE_WATER_DEPTH', main)
-  const elseAt = frag.indexOf('#else', open)
-  const endAt = frag.indexOf('#endif', elseAt)
-
-  return { depth: frag.slice(open, elseAt), constant: frag.slice(elseAt, endAt) }
-}
-
 /**
  * Мини-препроцессор: #ifdef/#ifndef/#if/#elif/#else/#endif по набору define.
  * Условие #if — только `defined(X)` с && || ! и скобками; прочее считается ложью.
@@ -67,7 +57,7 @@ function count(source: string, needle: string): number {
 
 describe('WaterShaderTemplate: поглощение по глубине (Бер–Ламберт по каналам)', () => {
   it('ветка USE_WATER_DEPTH — строки ровно из брифа, в порядке зависимостей', () => {
-    const { depth } = depthBranch()
+    const depth = preprocess(frag, new Set(['USE_WATER_DEPTH']))
     const lines = [
       'float depthA = texture2D(uSlopeMap, uv).a;',
       'float depthMeters = depthA * uWaterDepthRangeMeters;',
@@ -96,15 +86,21 @@ describe('WaterShaderTemplate: поглощение по глубине (Бер�
     expect(muV).toBeLessThan(frag.indexOf('vec3 waveNormal'))
   })
 
+  it('сглаживает маску мокрого края после пены и перед записью глубины облаков', () => {
+    const source = preprocess(frag, new Set(['USE_WATER_DEPTH', 'USE_WATER_HEIGHT', 'USE_WATER_WAVES', 'SCENE_CLOUD_WATER_DEPTH']))
+    const edge = source.indexOf('alpha *= coverage;')
+    expect(edge).toBeGreaterThan(source.indexOf('alpha = max(alpha, foam);'))
+    expect(source.indexOf('if (alpha <= 0.0) discard;')).toBeGreaterThan(edge)
+    expect(source).toContain('waterCoastCoverage(column.x, fwidth(column.x))')
+  })
+
   it('константный режим (#else) байт-в-байт прежний', () => {
-    expect(depthBranch().constant).toBe(
+    expect(preprocess(frag, new Set())).toContain(
       [
-        '#else',
         '        // Без запечённой глубины (карты нет / тело не готово Task 6) —',
         '        // константный режим: единая непрозрачность, единый глубокий цвет.',
         '        vec3 baseColor = uWaterColor;',
-        '        float depthAlpha = uWaterAlphaDeep;',
-        '      '
+        '        float depthAlpha = uWaterAlphaDeep;'
       ].join('\n')
     )
   })
@@ -117,7 +113,9 @@ describe('WaterShaderTemplate: поглощение по глубине (Бер�
     ['ничего', []],
     ['только глубина', ['USE_WATER_DEPTH']],
     ['только волны', ['USE_WATER_WAVES']],
-    ['глубина + волны', ['USE_WATER_DEPTH', 'USE_WATER_WAVES']]
+    ['глубина + волны', ['USE_WATER_DEPTH', 'USE_WATER_WAVES']],
+    ['родные высоты', ['USE_WATER_DEPTH', 'USE_WATER_HEIGHT']],
+    ['родные высоты + волны', ['USE_WATER_DEPTH', 'USE_WATER_HEIGHT', 'USE_WATER_WAVES']]
   ]
 
   it.each(combos)('объявления юниформ поглощения: %s — ровно одно при глубине, не больше одного без', (_name, defs) => {

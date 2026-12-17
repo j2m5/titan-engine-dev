@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Group, PerspectiveCamera, Scene } from 'three'
+import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { Actor } from '@/core/models/Actor'
 import { Orbit } from '@/core/models/Orbit'
 import { DynamicNode } from '@/core/renderables/utils/DynamicNode'
@@ -50,6 +51,25 @@ afterEach(() => {
 })
 
 describe('SceneManager orbit lifecycle', () => {
+  it('fades only the nearby orbit in close-up scenarios and restores it at a distance', () => {
+    const { manager, node, camera } = fixture(true)
+    const radius = toThreeJSUnits(60000)
+    Object.defineProperty(node.model, 'physicalObject', { value: { getAttribute: () => 60000 } })
+    scenarioContext.set({ ...Scenarios[0], orbitFadeRadii: 8 })
+    camera.position.z = 3 * radius
+    expect(manager.prepareOrbitLines(camera, 1080)).toBe(false)
+    camera.position.z = 12 * radius
+    expect(manager.prepareOrbitLines(camera, 1080)).toBe(true)
+    expect(node.allocatedOrbit?.material.opacity).toBeCloseTo(0.5)
+    camera.position.z = 25 * radius
+    expect(manager.prepareOrbitLines(camera, 1080)).toBe(true)
+    expect(node.allocatedOrbit?.material.opacity).toBe(1)
+    camera.position.z = 3 * radius
+    expect(manager.prepareOrbitLines(camera, 1080)).toBe(false)
+    expect(node.allocatedOrbit?.visible).toBe(false)
+    manager.dispose()
+  })
+
   it('does not read or allocate paths under a hidden owner until that owner is shown', () => {
     const f = fixture(true)
     const readOrbit = vi.spyOn(f.node.model, 'orbit', 'get')

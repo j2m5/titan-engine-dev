@@ -1,14 +1,9 @@
 import { ShaderMaterial, UniformsUtils } from 'three'
+import { brownDwarfStorms } from './BrownDwarfWeather'
 import { AbstractShader } from '@/core/materials/shaders/AbstractShader'
 import { BrownDwarfShaderTemplate } from '@/core/renderables/BrownDwarf/BrownDwarfShaderTemplate'
-import {
-  BrownDwarfParameters,
-  BROWN_DWARF_CLOUD_DIM,
-  BROWN_DWARF_DECK_PLUM,
-  BROWN_DWARF_PALETTE_SPREAD_K
-} from '@/core/renderables/BrownDwarf/BrownDwarfParameters'
-import { buildStarPalette, mixColor, StarPalette } from '@/core/materials/shaders/lib/helpers'
-import { Colorable } from '@/core/models/types'
+import type { BrownDwarfParameters } from './BrownDwarfParameters'
+import { brownDwarfAppearance } from './BrownDwarfPhotometry'
 
 /**
  * Материал тела карлика.
@@ -26,32 +21,15 @@ class BrownDwarfMaterial extends ShaderMaterial {
       uniforms: UniformsUtils.clone(BrownDwarfShaderTemplate.uniforms)
     })
 
-    const palette: StarPalette = buildStarPalette(params.temperature, BROWN_DWARF_PALETTE_SPREAD_K)
-    // Ядро глубокой прогалины вдвое дальше по шкале, чем обычный hot —
-    // отсюда градиент к центру открытого разрыва палубы
-    const paletteDeep: StarPalette = buildStarPalette(params.temperature, BROWN_DWARF_PALETTE_SPREAD_K * 2)
-
-    this.uniforms.uColorHot.value.setRGB(palette.hot.r, palette.hot.g, palette.hot.b)
-    this.uniforms.uColorHotDeep.value.setRGB(paletteDeep.hot.r, paletteDeep.hot.g, paletteDeep.hot.b)
-
-    // Тонировка ложится на хроматичность ДО затемнения, поэтому обе записи
-    // палубы получают один цвет при разной яркости. Только палуба: прогалины
-    // остаются планковскими, и тон разводит их с палубой сильнее, чем
-    // разводила одна светлота
-    const deck: Colorable = mixColor(palette.cool, BROWN_DWARF_DECK_PLUM, params.deckTint)
-
-    this.uniforms.uColorCloud.value.setRGB(
-      deck.r * BROWN_DWARF_CLOUD_DIM,
-      deck.g * BROWN_DWARF_CLOUD_DIM,
-      deck.b * BROWN_DWARF_CLOUD_DIM
-    )
-    // Верхушки холоднее и темнее нижней палубы: тот же цвет, затемнён вдвое сильнее
-    this.uniforms.uColorCloudHigh.value.setRGB(
-      deck.r * BROWN_DWARF_CLOUD_DIM * 0.45,
-      deck.g * BROWN_DWARF_CLOUD_DIM * 0.45,
-      deck.b * BROWN_DWARF_CLOUD_DIM * 0.45
-    )
-    this.uniforms.uOpticalDepth.value = params.opticalDepth
+    const light = brownDwarfAppearance(params)
+    this.uniforms.uColorHot.value.copy(light.hot)
+    this.uniforms.uColorHotDeep.value.copy(light.deep)
+    this.uniforms.uColorCloud.value.copy(light.cloud)
+    this.uniforms.uColorCloudHigh.value.copy(light.high)
+    this.uniforms.uCloudAlbedo.value.copy(light.cloudAlbedo)
+    this.uniforms.uGapAlbedo.value.copy(light.gapAlbedo)
+    this.uniforms.uHazeAlbedo.value.copy(light.hazeAlbedo)
+    this.uniforms.uOpticalDepth.value = light.opticalDepth
     this.uniforms.uGapGlow.value = params.gapGlow
     this.uniforms.uLimbDarkening.value = params.limbDarkening
     this.uniforms.uGapThreshold.value = params.gapThreshold
@@ -67,6 +45,10 @@ class BrownDwarfMaterial extends ShaderMaterial {
     this.uniforms.uPolarChaos.value = params.polarChaos
     this.uniforms.uVortexStrength.value = params.vortexStrength
     this.uniforms.uStormDepth.value = params.stormDepth
+    this.uniforms.uStormCount.value = params.stormCount
+    this.uniforms.uStorms.value = brownDwarfStorms(params)
+    this.uniforms.uBreakup.value = params.breakup
+    this.uniforms.uHaze.value = params.haze
   }
 }
 

@@ -20,6 +20,12 @@ export type HeightMapData = {
   aux?: TerrainAuxPayload
 }
 
+export function rowMeanRaw(map: HeightMapData, row: number): number {
+  let sum = 0
+  for (let x = 0; x < map.width; x++) sum += map.data[row * map.width + x]
+  return sum / map.width
+}
+
 /**
  * Бинарный формат карты высот (little-endian): magic 'TEHM', версия, размеры,
  * диапазон высот в метрах, тело Uint16 (строка 0 — север, min→0, max→65535).

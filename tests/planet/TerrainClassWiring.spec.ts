@@ -5,7 +5,7 @@ import { TerrainMaterial } from '@/core/materials/TerrainMaterial'
 import { midbandCacheKey, midbandParamsOf, resolveMidbandParams } from '@/core/terrain/midbandParams'
 import { readRenderingData } from '@/core/helpers/renderingData'
 import { resourceStorage } from '@/core/services/ResourceStorage'
-import { STEEP_DETAIL_PATHS } from '@/core/terrain/steepDetailPaths'
+import { seedCliffTextures } from '../helpers/planetSeeds'
 
 function seedTexture(name: string, width: number = 4, height: number = 2): void {
   const texture = new Texture()
@@ -18,7 +18,7 @@ function seedTexture(name: string, width: number = 4, height: number = 2): void 
 function seedFor(actor: Actor): void {
   for (const name of ['', 'default.png', 'night.jpg']) seedTexture(name)
   for (const resource of actor.resources.all()) seedTexture(resource.getAttribute('path') as string)
-  for (const path of Object.values(STEEP_DETAIL_PATHS)) seedTexture(path)
+  seedCliffTextures(actor)
 }
 
 /** Стаб тела: ручки в renderingObject.data, без ресурсов/атмосферы/колец. */

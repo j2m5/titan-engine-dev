@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import '@/core/framework/TitanThree'
-import { Clock, Color, Group, PerspectiveCamera, Scene, Vector2, Vector3, WebGLRenderer } from 'three'
+import { Clock, Color, Group, Mesh, PerspectiveCamera, Scene, Texture, Vector2, Vector3, WebGLRenderer } from 'three'
 import type { CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer'
 import { Engine } from '@/core/Engine'
 import { SceneManager } from '@/core/services/SceneManager'
@@ -13,10 +13,14 @@ import type { CameraCollision } from '@/core/services/CameraCollision'
 import type { MarkerManager } from '@/core/services/MarkerManager'
 import type { Settings } from '@/core/ports/Settings'
 import type { RenderableFactory } from '@/core/renderables/RenderableFactory'
-import type { Actor } from '@/core/models/Actor'
+import { Actor } from '@/core/models/Actor'
 import { StarLod } from '@/core/renderables/utils/StarLod'
 import { Star } from '@/core/renderables/Star'
 import { FakeStar } from '@/core/renderables/utils/FakeStar'
+import { OrbitLine } from '@/core/renderables/utils/OrbitLine'
+import { Ring } from '@/core/renderables/Ring'
+import { SkyboxBackground } from '@/core/renderables/SkyboxBackground'
+import { resourceStorage } from '@/core/services/ResourceStorage'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { DAY } from '@/core/constants'
 import { Nebula } from '@/core/renderables/Nebula'
@@ -66,6 +70,7 @@ function makeEngine(scene = new Scene(), manager?: SceneManager, queue?: NebulaB
       order.push('follow')
       return null as CameraFollowUpdate | null
     }),
+    setFollowTarget: vi.fn(),
     stopFollowing: vi.fn()
   }
   const surface = { center: new Vector3(), altitude: 1, surfaceRadius: 2 }
@@ -129,6 +134,50 @@ function makeEngine(scene = new Scene(), manager?: SceneManager, queue?: NebulaB
     order
   }
 }
+
+it('releases retained scene geometry on every loss, including hidden LODs and shared ring passes', () => {
+  const scene = new Scene()
+  const { engine, renderer, labelRenderer } = makeEngine(scene)
+  const ringActor = Actor.find(40)!
+  const texture = new Texture()
+  texture.name = ringActor.resources.first()!.getAttribute('path')!
+  resourceStorage.addTexture(texture)
+  const ring = new Ring(ringActor)
+  const orbit = new OrbitLine(Actor.find(7)!)
+  const star = new FakeStar(Actor.find(4)!, renderer)
+  const sky = new SkyboxBackground(null)
+  const hidden = new Group().add(orbit, star)
+  hidden.visible = false
+  const managedMesh = new Mesh()
+  scene.add(sky, ring, hidden, managedMesh)
+  expect((ring.children[0] as Mesh).geometry).toBe(ring.geometry)
+  const owners = [sky, ring, orbit, star]
+  const positions = owners.map(owner => owner.geometry.getAttribute('position').array)
+  const releases = owners.map(owner => vi.spyOn(owner.geometry, 'dispose'))
+  const managedRelease = vi.spyOn(managedMesh.geometry, 'dispose')
+  try {
+    for (let cycle = 1; cycle <= 2; cycle++) {
+      engine.initialize()
+      renderer.domElement.dispatchEvent(new Event('webglcontextlost'))
+      renderer.domElement.dispatchEvent(new Event('webglcontextrestored'))
+      for (const [i, owner] of owners.entries()) {
+        expect(releases[i], owner.constructor.name).toHaveBeenCalledTimes(cycle)
+        expect(owner.geometry.getAttribute('position').array).toBe(positions[i])
+      }
+      engine.dispose()
+      renderer.domElement.dispatchEvent(new Event('webglcontextlost'))
+      renderer.domElement.dispatchEvent(new Event('webglcontextrestored'))
+      for (const release of releases) expect(release).toHaveBeenCalledTimes(cycle)
+    }
+    expect(managedRelease).not.toHaveBeenCalled()
+  } finally {
+    engine.dispose()
+    engine.releaseRendererContextBinding()
+    renderer.domElement.remove()
+    labelRenderer.domElement.remove()
+    resourceStorage.deleteTexture(texture.name)
+  }
+})
 
 describe('Engine: время кадра', () => {
   it('freezes simulation and active elapsed across a stopped interval', () => {
@@ -233,6 +282,32 @@ describe('Engine: подключение периодического перес
     engine.start()
 
     expect(sceneObserver.tick).toHaveBeenCalledTimes(1)
+  })
+
+  it('привязывает стартовый ракурс к актуальной орбите и больше не переставляет камеру', () => {
+    const { engine, sceneManager, renderCamera, cameraController, cameraCollision } = makeEngine()
+    const target = new Group()
+    const light = new Group()
+    vi.mocked(sceneManager.initialize).mockReturnValue({ target, light, offset: [4, 0, 3] })
+    vi.mocked(sceneManager.update).mockImplementation(() => {
+      target.position.set(1e8, -8e7, 5e7)
+      light.position.copy(target.position).addScalar(100)
+    })
+    engine.start()
+    try {
+      const offset = renderCamera.position.clone().sub(target.position)
+      expect(offset.length()).toBeCloseTo(5)
+      expect(offset.dot(new Vector3(1, 1, 1).normalize())).toBeCloseTo(3)
+      expect(renderCamera.getWorldDirection(new Vector3()).dot(offset)).toBeCloseTo(-5)
+      expect(cameraController.setFollowTarget).toHaveBeenCalledWith(target)
+      expect(cameraCollision.reset).toHaveBeenCalledOnce()
+      renderCamera.position.set(5, 6, 7)
+      engine.update()
+      expect(renderCamera.position.toArray()).toEqual([5, 6, 7])
+      expect(cameraController.setFollowTarget).toHaveBeenCalledOnce()
+    } finally {
+      engine.dispose()
+    }
   })
 
   it('после обновления тел применяет follow-дельту, рендерит CSS2D и затем фильтрует маркеры', () => {

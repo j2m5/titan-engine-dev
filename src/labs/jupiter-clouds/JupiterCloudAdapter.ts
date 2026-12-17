@@ -9,7 +9,8 @@ import { createCloudTextureView } from '@/core/clouds/appearance/cloudImagePixel
 import { setCloudQuality } from '@/core/clouds/takram/cloudQuality'
 import { createJupiterCloudProfile } from '@/core/clouds/profiles/jupiterCloudProfile'
 
-const defaultLayer = createJupiterCloudProfile().layers[0]
+const defaultProfile = createJupiterCloudProfile()
+const defaultLayer = defaultProfile.layers[0]
 export const CLOUD_BASE_METRES = defaultLayer.baseAltitudeMeters
 export const CLOUD_HEIGHT_METRES = defaultLayer.thicknessMeters
 
@@ -37,7 +38,7 @@ export function createJupiterAtmosphere(): { config: AtmosphereConfig; atmospher
 
 export function setJupiterCloudQuality(clouds: CloudsEffect, quality: CloudsQualityPreset): void {
   if (quality === 'ultra') throw new RangeError('Unsupported Jupiter cloud quality: ultra')
-  setCloudQuality(clouds, 'giant', quality)
+  setCloudQuality(clouds, 'giant', quality, defaultProfile.powderScale)
 }
 
 export function createJupiterClouds(camera: PerspectiveCamera, atmosphere: AtmosphereParameters): CloudsEffect {

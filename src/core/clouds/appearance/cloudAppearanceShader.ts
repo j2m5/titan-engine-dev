@@ -52,7 +52,7 @@ uniform float cloudColorStrength;
 uniform float cloudColorMipBias;
 `
 
-export function adaptCloudAppearanceShader(source: string, pass: 'cloud' | 'shadow'): string {
+export function adaptCloudAppearanceShader(source: string, pass: 'cloud' | 'shadow', adaptiveRayStep = false): string {
   let shader = replaceExactlyOnce(source, /vec2 getGlobeUv\([^]*?\}/g, geographyShader, pass, 'getGlobeUv')
   shader = replaceExactlyOnce(shader, /float getMipLevel\([^]*?\}/g, mipShader, pass, 'getMipLevel')
   shader = replaceExactlyOnce(shader, /WeatherSample sampleWeather\([^]*?\}/g, weatherShader, pass, 'sampleWeather')
@@ -71,6 +71,18 @@ export function adaptCloudAppearanceShader(source: string, pass: 'cloud' | 'shad
     'erosion position'
   )
   if (pass === 'cloud') {
+    if (adaptiveRayStep) {
+      // Grazing rays can exhaust the iteration budget before reaching clouds.
+      // Cap the stretch to preserve detail in thin cloud banks.
+      const firstStep = 'float stepSize = minStepSize + (perspectiveStepScale - 1.0) * rayNearFar.x;'
+      shader = replaceExactlyOnce(
+        shader,
+        firstStep,
+        firstStep + '\n  stepSize = max(stepSize, min(3.0 * stepSize, maxRayDistance / float(maxIterationCount)));',
+        pass,
+        'primary march step'
+      )
+    }
     shader = replaceExactlyOnce(
       shader,
       'uniform mat3 cloudECEFToPlanet;',
