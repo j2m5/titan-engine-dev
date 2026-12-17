@@ -1,3 +1,4 @@
+import { sceneCloudPresets } from '@/config/clouds'
 import { Vector3, type PerspectiveCamera } from 'three'
 import { SpaceScale } from '@/core/constants'
 import { giantDescent, type GiantDescent } from '@/config/giantDescent'
@@ -21,7 +22,7 @@ export function captureGiantView(bodies: readonly CloudBodyEntry[], camera: Pers
     if (!profile || !body.object.visible) continue
     const centerKm = body.object.getWorldPosition(new Vector3()).sub(eye).divideScalar(SpaceScale)
     const depthKm = body.datumRadiusMeters * 0.001 - centerKm.length()
-    const volume = body.descriptor.volume
+    const volume = body.descriptor.volume ?? sceneCloudPresets.get(body.actorId)?.volume
     const topMeters = volume ? Math.max(...volume.layers.map((l) => l.baseAltitudeMeters + l.thicknessMeters)) : 30000
     const nearWeight = cloudVolumeOpacity(
       Math.max(0, -depthKm * 1000 - topMeters),

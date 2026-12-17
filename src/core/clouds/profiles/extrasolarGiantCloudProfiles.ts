@@ -1,3 +1,4 @@
+import { giantCloudLayers } from './giantCloudLayers'
 import type { CloudLayerConfig, EnabledCloudConfig } from '@/core/clouds/CloudConfig'
 import type { SceneCloudPreset } from '@/core/clouds/SceneCloudConfig'
 
@@ -173,29 +174,27 @@ export function createExtrasolarGiantCloudPresets(): ReadonlyMap<number, SceneCl
           farAppearance: 'base-texture',
           mapping: { frame: 'planet-fixed', projection: 'equirectangular', longitudeOffsetRadians: 0 },
           lod: { ...profile.lod },
-          layers: [
-            {
-              id: profile.id,
-              baseAltitudeMeters: profile.baseAltitudeMeters,
-              thicknessMeters: profile.thicknessMeters,
-              extinctionPerMeter: profile.extinctionPerMeter,
-              pattern: {
-                kind: 'appearance',
-                map: { resourceId: profile.resourceId },
-                decode: {
-                  channel: 'luminance',
-                  inputRange: [0, 1],
-                  exponent: 1,
-                  invert: false,
-                  sampleSpace: 'encoded'
-                },
-                coverageRange: [...profile.coverageRange]
+          layers: giantCloudLayers(profile.actorId, {
+            id: profile.id,
+            baseAltitudeMeters: profile.baseAltitudeMeters,
+            thicknessMeters: profile.thicknessMeters,
+            extinctionPerMeter: profile.extinctionPerMeter,
+            pattern: {
+              kind: 'appearance',
+              map: { resourceId: profile.resourceId },
+              decode: {
+                channel: 'luminance',
+                inputRange: [0, 1],
+                exponent: 1,
+                invert: false,
+                sampleSpace: 'encoded'
               },
-              color: { kind: 'map', map: { resourceId: profile.resourceId }, strength: profile.colorStrength },
-              detail: { ...profile.detail },
-              castsShadow: true
-            }
-          ]
+              coverageRange: [...profile.coverageRange]
+            },
+            color: { kind: 'map', map: { resourceId: profile.resourceId }, strength: profile.colorStrength },
+            detail: { ...profile.detail },
+            castsShadow: true
+          })
         }
       }
     ])

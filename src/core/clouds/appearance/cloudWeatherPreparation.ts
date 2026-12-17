@@ -87,6 +87,7 @@ export function* createWeatherSteps(
     height = 0
   for (const [index, layer] of layers.entries()) {
     const p = layer.pattern
+    if (p.kind === 'uniform') continue
     if (p.kind !== 'mask' && p.kind !== 'appearance') throw Error('Unsupported cloud pattern')
     const key = JSON.stringify(p)
     const group = groups.get(key) ?? { pattern: p, channels: [] as number[] }
@@ -178,6 +179,17 @@ export function* createWeatherSteps(
         splitCoverage(c / 255, weights, values)
         for (let k = 0; k < channels.length; k++) data[offset + channels[k]] = Math.round(255 * values[k])
       }
+      yield
+      check()
+    }
+  }
+  // Constant secondary layers share the same texture and lifetime as the
+  // primary map, and remain independent of its transparent regions.
+  for (const [channel, layer] of layers.entries()) {
+    if (layer.pattern.kind !== 'uniform') continue
+    const code = Math.round(layer.pattern.coverage * 255)
+    for (let j = 0; j < height; j++) {
+      for (let i = 0; i < width; i++) data![(j * width + i) * 4 + channel] = code
       yield
       check()
     }

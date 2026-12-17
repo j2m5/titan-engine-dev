@@ -1,3 +1,4 @@
+import { giantDescent } from '@/config/giantDescent'
 /** Actual Application/Engine acceptance path. The node runner boots the normal UI first.
  * Reflection is confined to this test module; no production debug surface is installed. */
 import {
@@ -1010,6 +1011,47 @@ export async function run(): Promise<SceneCloudProbeReport> {
       await checkpoint(`jupiter-${altitude}km`, jupiter, { budget: await assertBudget() })
       if ([1100, 500, 100].includes(altitude)) await sample(`jupiter-${altitude}km-performance`, jupiter)
     }
+    const inspectDescent = async (body: CloudBodyEntry) => {
+      const profile = giantDescent(body.actorId)
+      if (!profile) return
+      for (const depth of [0, profile.deckKm, profile.darkKm, profile.limitKm]) {
+        move(body, -depth)
+        const center = body.object.getWorldPosition(new Vector3())
+        const outward = e.renderCamera.position.clone().sub(center).normalize()
+        const tangent = new Vector3(0, 1, 0).cross(outward)
+        if (tangent.lengthSq() < 0.001) tangent.set(1, 0, 0).cross(outward)
+        const before = runtime.diagnostics
+        for (const [name, dir] of [
+          ['in', outward.clone().negate()],
+          ['side', tangent.normalize()],
+          ['sun', center.negate().normalize()]
+        ] as const) {
+          e.renderCamera.lookAt(e.renderCamera.position.clone().add(dir))
+          e.renderCamera.updateMatrixWorld()
+          await frame()
+          await frame()
+          const view = runtime.giantView(e.renderCamera)
+          assert(
+            view?.nearWeight === 1 && view.black === depth >= profile.darkKm,
+            'giant depth ' + body.actorId + '/' + depth
+          )
+          if (view?.black)
+            assert(
+              before.cloudUpdates === runtime.diagnostics.cloudUpdates &&
+                before.shadowUpdates === runtime.diagnostics.shadowUpdates,
+              'no work in the dark'
+            )
+          await checkpoint(`giant-${body.actorId}-${depth}-${name}`, body)
+        }
+      }
+      move(body, 60)
+      await frame()
+      await frame()
+      assert(!runtime.giantView(e.renderCamera)?.black, 'restored after giant ascent')
+      await checkpoint('giant-' + body.actorId + '-exit', body)
+    }
+    await inspectDescent(jupiter)
+    cases.push('giant-depth-path')
     const io = e.scene.getObjectByName('Io')
     assert(!!io, 'original foreground moon Io is present')
     const jupiterCenter = jupiter.object.getWorldPosition(new Vector3()),
@@ -1090,6 +1132,7 @@ export async function run(): Promise<SceneCloudProbeReport> {
           })
         }
       }
+      await inspectDescent(body)
       move(body, (top + config.lod.cutoffDistanceMeters + 100000) / 1000)
       await wait(
         `planet-${actorId}-outside-cutoff`,
@@ -1226,9 +1269,10 @@ export async function run(): Promise<SceneCloudProbeReport> {
     )
     assert(
       !privateField(runtime, 'backend') && runtime.diagnostics.effectiveWeight === 0,
-      'active gravitational lens preserves the existing far-only compatibility fallback'
+      'active gravitational lens keeps the analytic giant deck without volume'
     )
     await checkpoint('sgr-a-cloud-lens-fallback', sgrPlanet)
+    await inspectDescent(sgrPlanet)
     cases.push('sgr-a-cloud-lens-fallback')
     e.renderCamera.position
       .copy(lens.object.getWorldPosition(new Vector3()))

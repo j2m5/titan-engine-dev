@@ -34,6 +34,7 @@ export const sceneCloudProbeRegistry: Partial<
       'earth-altitude-path',
       'jupiter-altitude-path',
       'giant-manual-speed',
+      'giant-depth-path',
       'planet-profile-6',
       'planet-profile-11',
       'planet-profile-12',

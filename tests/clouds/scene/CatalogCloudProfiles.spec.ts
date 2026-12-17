@@ -7,6 +7,7 @@ import { prepareCloudSourceAsync } from '@/core/clouds/appearance/prepareCloudSo
 
 it.each([
   [6, 22, 'terrestrial'],
+  [10, 32, 'giant'],
   [11, 33, 'giant'],
   [12, 35, 'giant'],
   [13, 37, 'giant'],
@@ -26,6 +27,11 @@ it.each([
   expect(descriptor).toMatchObject({ state: 'configured', qualityProfile, issues: [] })
   expect(descriptor.volume).not.toBeNull()
   const config = descriptor.volume!
+  if (qualityProfile === 'giant') {
+    expect(config.layers.some((layer) => layer.baseAltitudeMeters < 0)).toBe(true)
+    expect(new Set(config.layers.map((l) => l.id)).size).toBe(config.layers.length)
+    expect(config.layers[0].pattern).toMatchObject({ map: { resourceId } })
+  }
   const source = new DataTexture(new Uint8Array([0, 0, 0, 255, 255, 255, 255, 255]), 2, 1)
   source.colorSpace = SRGBColorSpace
   const resolve = (id: number) => (id === resourceId ? source : undefined)
@@ -36,6 +42,10 @@ it.each([
     const weather = prepared.textures.weather.image.data
     if (!weather) throw new Error('Prepared cloud coverage is missing')
     expect(weather[4]).toBeGreaterThan(weather[0])
+    if (actorId === 13) {
+      expect(weather[1]).toBeGreaterThan(0)
+      expect(weather[1]).toBe(weather[5])
+    }
     if (actorId === 13 || actorId === 88) {
       // Authored mask backgrounds stay empty; bright systems become volume.
       expect(weather[0]).toBe(0)
@@ -73,4 +83,10 @@ it.each([
     asyncPrepared.dispose()
     source.dispose()
   }
+})
+it('shares images without sharing weather', () => {
+  const a = resolveSceneClouds(44, undefined, new Set([92])).volume!
+  const b = resolveSceneClouds(57, undefined, new Set([92])).volume!
+  expect(a.layers.map((l) => l.detail.seed)).not.toEqual(b.layers.map((l) => l.detail.seed))
+  expect(resolveSceneClouds(13, undefined, new Set([37])).far?.pattern.map.resourceId).toBe(37)
 })

@@ -13,7 +13,11 @@ export function assertCloudSourceSupport(config: EnabledCloudConfig): void {
     !layers.length ||
     layers.length > 4 ||
     colors.size > 1 ||
-    layers.some((l) => l.pattern.kind !== (farAppearance === 'base-texture' ? 'appearance' : 'mask'))
+    layers.some(
+      (l, i) =>
+        !(i > 0 && l.pattern.kind === 'uniform') &&
+        l.pattern.kind !== (farAppearance === 'base-texture' ? 'appearance' : 'mask')
+    )
   )
     throw new Error('Unsupported cloud appearance: expected one to four mapped layers with a shared color map')
 }
