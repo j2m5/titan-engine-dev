@@ -1,5 +1,5 @@
 import type { CloudsEffect } from '@takram/three-clouds'
-import { Matrix3, Matrix4, Quaternion, Vector3 } from 'three'
+import { Color, SRGBColorSpace, Matrix3, Matrix4, Quaternion, Vector3, Vector4 } from 'three'
 import type { EnabledCloudConfig } from '@/core/clouds/CloudConfig'
 import { applyPlanetCloudLayer } from '@/core/clouds/takram/planetCloudAdapter'
 import type { CloudAppearanceTextures } from './cloudAppearanceTextures'
@@ -17,16 +17,7 @@ export function assertCloudSourceSupport(config: EnabledCloudConfig): void {
     throw new Error('Unsupported cloud appearance: expected one to four mapped layers with a shared color map')
 }
 
-export function assertCloudAppearanceSupport(config: EnabledCloudConfig): void {
-  if (
-    config.layers.length !== 1 ||
-    !(
-      (config.farAppearance === 'base-texture' && config.layers[0].pattern.kind === 'appearance') ||
-      (config.farAppearance === 'surface-map' && config.layers[0].pattern.kind === 'mask')
-    )
-  )
-    throw new Error('Unsupported cloud appearance: requires one base-texture/appearance or surface-map/mask layer')
-}
+export const assertCloudAppearanceSupport = assertCloudSourceSupport
 
 export type CloudAppearanceBinding = { setPlanetRotation(rotation: Quaternion): void; dispose(): void }
 
@@ -43,11 +34,20 @@ export function bindCloudAppearance(
   }))
   // Validate both passes before changing either pass or any effect parameter.
   const shaders = originals.map((original, index) =>
-    adaptCloudAppearanceShader(original.shader, index === 0 ? 'cloud' : 'shadow')
+    adaptCloudAppearanceShader(original.shader, index === 0 ? 'cloud' : 'shadow', config.layers.length)
   )
   const layer = config.layers[0]
   const ecefToPlanet = new Matrix3()
+  const channels = Array.from({ length: 4 }, (_, i) => config.layers[i])
   const shared = {
+    cloudLayerTint: {
+      value: channels.map((l) =>
+        l?.color.kind === 'constant' ? new Color().setRGB(...l.color.srgb, SRGBColorSpace) : new Color(1, 1, 1)
+      )
+    },
+    cloudLayerStrength: {
+      value: new Vector4(...channels.map((l) => (l?.color.kind === 'map' ? l.color.strength : 0)))
+    },
     cloudECEFToPlanet: { value: ecefToPlanet },
     cloudLongitudeOffset: { value: config.mapping.longitudeOffsetRadians },
     cloudUseColorMap: { value: textures.color !== null },

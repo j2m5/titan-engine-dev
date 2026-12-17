@@ -37,7 +37,7 @@ const mipShader = `float getMipLevel(const vec2 uv) {
 const weatherShader = `WeatherSample sampleWeather(const vec2 uv, const float height, const float mipLevel) {
   WeatherSample weather;
   weather.heightFraction = remapClamped(vec4(height), minLayerHeights, maxLayerHeights);
-  vec4 localWeather = vec4(textureLod(localWeatherTexture, uv, mipLevel).r, 0.0, 0.0, 0.0);
+  vec4 localWeather = textureLod(localWeatherTexture, uv, mipLevel) * cloudActiveLayers;
   #ifdef SHADOW
   localWeather *= shadowLayerMask;
   #endif
@@ -50,12 +50,23 @@ uniform sampler2D cloudColorTexture;
 uniform vec3 cloudConstantColor;
 uniform float cloudColorStrength;
 uniform float cloudColorMipBias;
+uniform vec3 cloudLayerTint[4];
+uniform vec4 cloudLayerStrength;
 `
 
-export function adaptCloudAppearanceShader(source: string, pass: 'cloud' | 'shadow'): string {
+export function adaptCloudAppearanceShader(source: string, pass: 'cloud' | 'shadow', count = 1): string {
   let shader = replaceExactlyOnce(source, /vec2 getGlobeUv\([^]*?\}/g, geographyShader, pass, 'getGlobeUv')
   shader = replaceExactlyOnce(shader, /float getMipLevel\([^]*?\}/g, mipShader, pass, 'getMipLevel')
-  shader = replaceExactlyOnce(shader, /WeatherSample sampleWeather\([^]*?\}/g, weatherShader, pass, 'sampleWeather')
+  shader = replaceExactlyOnce(
+    shader,
+    /WeatherSample sampleWeather\([^]*?\}/g,
+    weatherShader.replace(
+      'cloudActiveLayers',
+      'vec4(' + [0, 1, 2, 3].map((i) => (i < count ? '1.0' : '0.0')).join(',') + ')'
+    ),
+    pass,
+    'sampleWeather'
+  )
   shader = replaceExactlyOnce(
     shader,
     '(position + evolution + turbulence) * shapeRepeat',
@@ -69,6 +80,13 @@ export function adaptCloudAppearanceShader(source: string, pass: 'cloud' | 'shad
     '(cloudECEFToPlanet * position + turbulence) * shapeDetailRepeat',
     pass,
     'erosion position'
+  )
+  shader = replaceExactlyOnce(
+    shader,
+    'media.weight = density / densitySum;',
+    'media.weight = density / max(densitySum, 1e-12);',
+    pass,
+    'zero density'
   )
   if (pass === 'cloud') {
     shader = replaceExactlyOnce(
@@ -84,7 +102,14 @@ export function adaptCloudAppearanceShader(source: string, pass: 'cloud' | 'shad
       `vec3 cloudColor = cloudUseColorMap
         ? textureLod(cloudColorTexture, uv, max(0.0, mipLevel + cloudColorMipBias)).rgb
         : cloudConstantColor;
-      vec3 cloudAlbedo = mix(vec3(1.0), clamp(cloudColor, 0.0, 1.0), cloudColorStrength);
+      ${
+        count === 1
+          ? 'vec3 cloudAlbedo = mix(vec3(1.0), clamp(cloudColor, 0.0, 1.0), cloudColorStrength);'
+          : `vec3 cloudAlbedo = vec3(0.0);
+      for (int i=0; i<4; ++i) {
+        cloudAlbedo += media.weight[i] * mix(cloudLayerTint[i],clamp(cloudColor,0.0,1.0),cloudLayerStrength[i]);
+      }`
+      }
       radiance *= media.scattering * cloudAlbedo;`,
       pass,
       'scattering color'

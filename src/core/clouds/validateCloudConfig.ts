@@ -150,7 +150,15 @@ class CloudReader {
       id,
       ...(data.form === undefined
         ? {}
-        : { form: this.choice(data.form, path + '.form', ['cumulus', 'stratocumulus', 'cirrus', 'deck', 'band']) }),
+        : {
+            form: this.choice(data.form, path + '.form', [
+              'cumulus',
+              'stratocumulus',
+              'cirrus',
+              'deck',
+              'band'
+            ] as const)
+          }),
       baseAltitudeMeters,
       thicknessMeters,
       extinctionPerMeter: this.number(data.extinctionPerMeter, path + '.extinctionPerMeter', 0, Infinity, true),

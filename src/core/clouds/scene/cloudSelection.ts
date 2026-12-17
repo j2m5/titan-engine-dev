@@ -18,11 +18,12 @@ export function cloudBodyCandidate(body: CloudBodyEntry, camera: PerspectiveCame
   const center = body.object.getWorldPosition(new Vector3())
   const altitude =
     (camera.getWorldPosition(new Vector3()).sub(center).length() * 1000) / SpaceScale - body.datumRadiusMeters
-  const distance = cloudShellDistance(altitude, config.layers)
+  const top = Math.max(...config.layers.map((l) => l.baseAltitudeMeters + l.thicknessMeters))
+  const base = Math.min(...config.layers.map((l) => l.baseAltitudeMeters))
+  const distance = altitude >= base && altitude <= top ? 0 : cloudShellDistance(altitude, config.layers)
   // Use the shared LOD boundary, including exactly zero opacity at cutoff.
   if (cloudVolumeOpacity(distance, config.lod) <= 0) return null
-  const radius =
-    body.datumRadiusMeters + Math.max(...config.layers.map((l) => l.baseAltitudeMeters + l.thicknessMeters))
+  const radius = body.datumRadiusMeters + top
   const frustum = new Frustum().setFromProjectionMatrix(
     new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
   )

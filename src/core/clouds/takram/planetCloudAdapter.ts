@@ -1,3 +1,4 @@
+import { cloudLayerAltitude } from '../scene/CloudFrame'
 import { AtmosphereParameters, DensityProfileLayer } from '@takram/three-atmosphere'
 import { CloudsEffect } from '@takram/three-clouds'
 import { Ellipsoid } from '@takram/three-geospatial'
@@ -33,21 +34,32 @@ export function toTakramAtmosphere(config: AtmosphereConfig): AtmosphereParamete
   })
 }
 
+export function cloudLayersAtBottom(
+  config: EnabledCloudConfig,
+  datumMeters: number,
+  bottomMeters: number
+): EnabledCloudConfig {
+  const result = structuredClone(config)
+  for (const layer of result.layers)
+    layer.baseAltitudeMeters = cloudLayerAltitude(datumMeters, bottomMeters, layer.baseAltitudeMeters)
+  return result
+}
 export function applyPlanetCloudLayer(clouds: CloudsEffect, config: EnabledCloudConfig): void {
-  const layer = config.layers[0]
-  clouds.cloudLayers.reset().set([
-    {
-      channel: 'r',
+  const max = Math.max(...config.layers.map((l) => l.extinctionPerMeter))
+  const channels = ['r', 'g', 'b', 'a'] as const
+  clouds.cloudLayers.reset().set(
+    config.layers.map((layer, i) => ({
+      channel: channels[i],
       altitude: layer.baseAltitudeMeters,
       height: layer.thicknessMeters,
-      densityScale: 1,
+      densityScale: layer.extinctionPerMeter / max,
       shapeAmount: 1,
       shapeDetailAmount: layer.detail.erosionStrength,
       shapeAlteringBias: layer.detail.verticalProfileBias ?? 0.35,
       shadow: layer.castsShadow
-    }
-  ])
-  clouds.scatteringCoefficient = layer.extinctionPerMeter
+    }))
+  )
+  clouds.scatteringCoefficient = max
   clouds.absorptionCoefficient = 0
 }
 

@@ -10,6 +10,7 @@ import { captureCloudFrame, type CloudFrame, type CloudSampling } from './scene/
 import { cloudBodyCandidate, selectCloudBody } from './scene/cloudSelection'
 import { cloudVolumeOpacity } from './cloudLod'
 import { CloudSources } from './CloudSources'
+import { cloudResourceIds } from './appearance/cloudWeatherPreparation'
 import type { prepareCloudSource } from './appearance/prepareCloudSource'
 import { prepareCloudSourceAsync } from './appearance/prepareCloudSourceAsync'
 import { assertCloudAppearanceSupport } from './appearance/cloudAppearance'
@@ -389,11 +390,8 @@ export class SceneCloudRuntime {
       }
       const sources = this.sources.get(body.actorId)!.sources
       const resolve = (resourceId: number) => sources.read(resourceId)?.texture
-      const layer = config.layers[0]
-      if (
-        (layer.pattern.kind === 'mask' || layer.pattern.kind === 'appearance') &&
-        (!resolve(layer.pattern.map.resourceId) || (layer.color.kind === 'map' && !resolve(layer.color.map.resourceId)))
-      ) {
+      const dependencies = cloudResourceIds(config).map(resolve)
+      if (dependencies.some((texture) => !texture)) {
         this.key = ''
         this.stats.state = 'waiting'
         return this.fallback('resources')
