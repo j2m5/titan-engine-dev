@@ -148,6 +148,9 @@ class CloudReader {
     }
     return {
       id,
+      ...(data.form === undefined
+        ? {}
+        : { form: this.choice(data.form, path + '.form', ['cumulus', 'stratocumulus', 'cirrus', 'deck', 'band']) }),
       baseAltitudeMeters,
       thicknessMeters,
       extinctionPerMeter: this.number(data.extinctionPerMeter, path + '.extinctionPerMeter', 0, Infinity, true),
@@ -155,6 +158,10 @@ class CloudReader {
       color: this.color(data.color, path + '.color'),
       detail: {
         seed,
+        ...(detail.stretch === undefined ? {} : { stretch: this.number(detail.stretch, path + '.detail.stretch', 1) }),
+        ...(detail.bearingRadians === undefined
+          ? {}
+          : { bearingRadians: this.number(detail.bearingRadians, path + '.detail.bearingRadians') }),
         shapeScaleMeters: this.number(detail.shapeScaleMeters, path + '.detail.shapeScaleMeters', 0, Infinity, true),
         erosionScaleMeters: this.number(
           detail.erosionScaleMeters,
@@ -201,6 +208,7 @@ export function resolveCloudConfig(value: unknown, availableResourceIds: Readonl
   if (!Array.isArray(data.layers) || data.layers.length === 0) {
     reader.issue('layers', 'Expected at least one layer')
   } else {
+    if (data.layers.length > 4) reader.issue('layers', 'At most four weather channels are supported')
     const ids = new Set<string>()
     for (let i = 0; i < data.layers.length; i++) {
       const layer = reader.layer(data.layers[i], 'layers[' + i + ']')
@@ -209,9 +217,19 @@ export function resolveCloudConfig(value: unknown, availableResourceIds: Readonl
       layers.push(layer)
     }
   }
+  const farAppearance = reader.choice(data.farAppearance, 'farAppearance', ['base-texture', 'surface-map'])
+  let farMap: SurfaceCloudMap | null = null
+  if (data.farMap !== undefined) {
+    const checked = resolveSurfaceCloudMap(data.farMap, availableResourceIds)
+    for (const issue of checked.issues) reader.issue('farMap.' + issue.path, issue.message)
+    farMap = checked.far
+    if (farAppearance !== 'surface-map' || farMap?.mapping.longitudeOffsetRadians !== mapping.longitudeOffsetRadians)
+      reader.issue('farMap', 'Expected matching surface map coordinates')
+  }
   const config = {
     enabled: true as const,
-    farAppearance: reader.choice(data.farAppearance, 'farAppearance', ['base-texture', 'surface-map']),
+    farAppearance,
+    ...(farMap ? { farMap } : {}),
     mapping,
     lod: { fullDistanceMeters, cutoffDistanceMeters },
     layers
@@ -220,16 +238,17 @@ export function resolveCloudConfig(value: unknown, availableResourceIds: Readonl
 }
 
 export function resolveSurfaceCloudMap(
-  value: SurfaceCloudMap,
+  value: unknown,
   availableResourceIds: ReadonlySet<number>
 ): {
   far: SurfaceCloudMap | null
   issues: CloudConfigIssue[]
 } {
   const reader = new CloudReader(availableResourceIds)
-  const pattern = reader.pattern(value.pattern, 'pattern')
-  const mapping = reader.mapping(value.mapping)
-  const color = reader.color(value.color, 'color')
+  const data = reader.object(value, 'map')
+  const pattern = reader.pattern(data.pattern, 'pattern')
+  const mapping = reader.mapping(data.mapping)
+  const color = reader.color(data.color, 'color')
   if (pattern.kind !== 'mask') reader.issue('pattern.kind', 'Surface clouds require a mask')
   return {
     far: reader.issues.length === 0 && pattern.kind === 'mask' ? { pattern, mapping, color } : null,
