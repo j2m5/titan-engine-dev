@@ -111,6 +111,18 @@ void main() {
         cloudDomain: { value: [1, 2, 9, 3.8].map((k) => new Vector4(1 / 8000, 1 / 700, 1 / k, 0.25)) }
       })
     const point = new Vector3(-6371000, 0, 0)
+    // Instrument the noise calls on the GPU. Thin clouds have a bounded
+    // vertical envelope even when the map and layer taper are nonzero.
+    for (const kernel of [cloud, shadow]) {
+      const instrument = (mip: number) =>
+        kernel
+          .replace('float cloudMass(vec3 p) {', 'float reads=0.; float cloudMass(vec3 p) { reads+=1.;')
+          .replace('testCover,0.0);', `testCover,${mip.toFixed(1)}); gl_FragColor.a=reads;`)
+      const near = sample(point, 0.02, 0.85, instrument(0))
+      check(near[1] === 0 && near[2] === 0 && near[3] <= 4, 'Empty banks and cirrus sampled 3D noise: ' + near[3])
+      const distant = sample(point, 0.02, 0.85, instrument(2))
+      check(distant[1] > 0 && distant[2] > 0, 'Distant projected coverage survives envelope culling')
+    }
     const c = sample(point, 0.44)
     const delta = (a: number[], b: number[]) => Math.max(...a.map((v, i) => Math.abs(v - b[i])))
     check(delta(c, sample(point, 0.44, 0.85, shadow)) < 1e-5, 'shadow uses the same density')

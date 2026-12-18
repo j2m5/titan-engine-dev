@@ -42,7 +42,12 @@ float cloudMass(vec3 p) {
 float sampleCloudLayer(int i, int form, vec3 planetMeters, vec3 radial, float h, float c, float mipLevel){
     if(c<=0.0 || h<=0.0 || h>=1.0) return 0.;
     if(mipLevel>=4.) return c;
-    if(mipLevel<=1. && ((form==1 && c<=.035) || (form==2 && c<=.025))) return 0.;
+    // Outside the envelope only the far mask can contribute. A bank's
+    // centre is .31..63 with half-width .27, a cirrus spine .49±.0525
+    // with half-width .175. Round the bounds outwards.
+    float projected=smoothstep(1.,4.,mipLevel);
+    if((form==1 && c<=.035) || (form==2 && (c<=.025 || h<.039 || h>.901)) ||
+       (form==3 && (h<.262 || h>.718))) return c*projected;
     float fine = 1.0 - smoothstep(0.25, 2.0, mipLevel);
     vec4 f=cloudForm[i], d=cloudDomain[i];
     vec3 offset=vec3(f.y,f.z,fract(f.y*17.0+f.z*37.0));
@@ -61,6 +66,11 @@ float sampleCloudLayer(int i, int form, vec3 planetMeters, vec3 radial, float h,
     }
     float group=cloudMass(p*.31+offset);
     float warp=group-0.5;
+    // After one lookup the spine and bank heights are known exactly.
+    // Even the largest possible cell cannot add mass above the crown.
+    if((form==3 && abs(h-.49-.105*warp)>.1751) ||
+       (form==2 && abs(h-(.44+group*.32)+.13)>.2701) ||
+       (form==1 && h>.291+group*.82)) return c*projected;
     // Retain the shell footprint but let the finer lobes change with height.
     // Only stretch the large circulation. Embedded cells stay round.
     vec3 lobes=form==5?local*1.25:p*.78;
@@ -97,7 +107,7 @@ float sampleCloudLayer(int i, int form, vec3 planetMeters, vec3 radial, float h,
     }
     #endif
     // Restore the projected mask before the groups become subpixel.
-    return c*mix(edge,1.,smoothstep(1.0,4.0,mipLevel));
+    return c*mix(edge,1.,projected);
 }
 vec4 cloudFormDensity(vec3 planetMeters, vec4 heights, vec4 coverage, float mipLevel) {
   if (!any(greaterThan(coverage,vec4(0.)))) return vec4(0.);

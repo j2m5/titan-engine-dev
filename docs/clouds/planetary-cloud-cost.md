@@ -110,7 +110,7 @@ The original renderer did not cover these routes.
 At and below the dark boundary the detail passes stop. The warmed targets
 remain available for the return trip. Peak MiB covers the owned payload
 during each interval. Raw timings, per-frame counters and the exit states
-are in the local `tmpscreenshots/scene-clouds/flight-evidence.json`.
+are in the local `tmpscreenshots/scene-clouds-initial/flight-evidence.json`.
 
 ## Per-stage comparison, December 18
 
@@ -176,8 +176,57 @@ interval. The full frame includes other work and the rows cannot be added.
   **9.6%**, exceeding the Low target. The original view was almost
   opaque. The new view looks between layers. The median raymarch grew
   by 20.16 ms, while shadows, resolve and depth each changed by under
-  0.5 ms. An Earth comparison with matched visible area remains open.
-  A single repeat cannot establish a stable speedup or a budget pass.
+  0.5 ms. The repeated measurements below include a separate area comparison.
+
+## Repeat after the final noise lookup change, December 18
+
+The shader now rejects heights outside the possible bank and cirrus
+envelopes before sampling the 3D noise. Once the group height is known,
+it can also skip fine cells outside that bank, spine or cumulus crown.
+Both rendering and shadow rays retain the distant mask. At the same height
+on the GPU test fixture the four-channel sample originally issued nine
+shape reads. It now issues at most four. The layers, ray resolution, step
+size, lighting and noise textures are unchanged.
+
+The repeated Earth comparison used Low at 1920 × 1080 with two repeats
+of 64 samples for each timed stage after warmup. The `final-earth` pair
+uses the same checked camera, source and buffer settings as the previous
+stage table. It timed only `cloud-current` and `frame` in separate intervals.
+Both runs allocated 102.4 MiB at peak. Timings are GPU milliseconds.
+Percentage changes refer only to the same fixed pose in the same repeat.
+
+| View | Run | Visible % | Mean alpha % | Volume p50 / p95 | Frame p50 / p95 | Δ frame p50 / p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original 12 km | 1 | 59.6 | 44.4 | 21.38 / 21.56 | 189.29 / 192.47 | — |
+| Original 12 km | 2 | 59.6 | 44.4 | 21.35 / 21.60 | 189.09 / 191.62 | — |
+| New 12 km | 1 | 29.4 | 10.7 | 17.63 / 17.86 | 185.13 / 186.43 | -2.2% / -3.1% |
+| New 12 km | 2 | 29.4 | 10.7 | 17.60 / 17.95 | 185.11 / 185.56 | -2.1% / -3.2% |
+| Similar area 12 km | 1 | 61.7 | 22.9 | 20.69 / 20.96 | 278.56 / 279.56 | — |
+| Similar area 12 km | 2 | 61.7 | 22.9 | 20.70 / 20.95 | 278.64 / 279.54 | — |
+| Original 6 km | 1 | 100.0 | 98.2 | 5.46 / 5.50 | 196.54 / 198.47 | — |
+| Original 6 km | 2 | 100.0 | 98.2 | 5.47 / 5.50 | 196.47 / 197.12 | — |
+| New 6 km | 1 | 42.5 | 22.8 | 24.07 / 24.43 | 216.02 / 216.88 | +9.9% / +9.3% |
+| New 6 km | 2 | 42.5 | 22.8 | 24.11 / 24.42 | 216.23 / 218.24 | +10.1% / +10.7% |
+| Similar area 6 km | 1 | 99.9 | 88.4 | 15.76 / 16.07 | 169.15 / 169.82 | — |
+| Similar area 6 km | 2 | 99.9 | 88.4 | 15.79 / 16.15 | 169.15 / 169.71 | — |
+
+The supplemental views were selected by area, without using their timing.
+At 12 km the pitch changed from 8° to 30° down at the same surface point.
+At 6 km the camera looks 28° down over the dense daylight region from
+the application flight, UV (0.6103515625, 0.150390625). This matches
+visible fraction to within 2.2 percentage points. Mean opacity still
+differs and the new frustum changes terrain cost. These rows illustrate
+workloads at comparable coverage and do not determine the budget.
+See `final-earth/after/area.json` for the tested poses and samples.
+
+The 6 km volume median fell from 25.62 ms in the previous stage run to
+24.07–24.11 ms with early rejection. At 12 km it fell from 18.10 ms to
+17.60–17.63 ms. At 6 km the fixed-pose **full frame still misses the
+5% goal**, by roughly five percentage points. The denser area reaches
+high opacity sooner, which can end the march earlier. A follow-up should
+profile rays in the breaks between clouds, including light rays and the
+high layer. The earlier Medium and High matrices have not been repeated
+with this last optimization.
 
 ## Full-frame matrix
 
