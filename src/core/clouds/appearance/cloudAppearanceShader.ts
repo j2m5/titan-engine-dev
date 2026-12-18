@@ -112,6 +112,23 @@ export function adaptCloudAppearanceShader(
     )
   }
   if (pass === 'cloud') {
+    // At a boundary Float32 can put the entry just behind the eye while
+    // cameraHeight still selects the exterior branch. Keep the forward
+    // part of the ray. A negative exit still rejects a missed shell.
+    shader = replaceExactlyOnce(
+      shader,
+      'nearFar = vec2(intersections.first.z, intersections.second.z);',
+      'nearFar = vec2(max(0., intersections.first.z), intersections.second.z);',
+      pass,
+      'upper shell entry'
+    )
+    shader = replaceExactlyOnce(
+      shader,
+      'nearFar = vec2(intersections.second.y, intersections.second.z);',
+      'nearFar = vec2(max(0., intersections.second.y), intersections.second.z);',
+      pass,
+      'lower shell entry'
+    )
     if (count > 1)
       shader = replaceExactlyOnce(
         shader,

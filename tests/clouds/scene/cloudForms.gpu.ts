@@ -50,6 +50,34 @@ void main(){
       )
       check(Math.abs(distance - expected) < 1, `Gap at ${height} m, cosine ${cosine}: ${distance} != ${expected}`)
     }
+    // The camera height uniform and the ray/sphere roots round separately
+    // in FP32. At a shell boundary the entry can be just behind the camera.
+    const nearFar = shader.match(/vec2 getRayNearFar\([^]*?\n\}/)?.[0]
+    if (!nearFar) throw Error('Missing cloud interval')
+    const bounds = (height: number, entry: number, exit: number, ground: boolean) =>
+      draw(
+        `struct IntersectionResult { bool ground; vec4 first; vec4 second; };
+uniform float cameraHeight, entry, rayExit;
+uniform bool hitsGround;
+const float minHeight=1000., maxHeight=12000., cameraNear=.5, maxRayDistance=2e6;
+${nearFar}
+void main() {
+  IntersectionResult hit = IntersectionResult(hitsGround, vec4(0.,16000.,entry,0.), vec4(0.,entry,rayExit,0.));
+  gl_FragColor=vec4(getRayNearFar(hit),0.,1.);
+}`,
+        {
+          cameraHeight: { value: height },
+          entry: { value: entry },
+          rayExit: { value: exit },
+          hitsGround: { value: ground }
+        }
+      )
+    const above = bounds(12000, -0.5, 800000, true)
+    check(above[0] >= 0 && above[0] < 1 && above[1] === 16000, 'Inward ray lost at upper cloud boundary')
+    const below = bounds(999.99, -0.25, 11000, false)
+    check(below[0] >= 0 && below[0] < 1 && below[1] === 11000, 'Upward ray lost at lower cloud boundary')
+    check(bounds(12000, -1, -1, false)[1] < 0, 'Missed shell stays empty')
+    check(bounds(14500, 2500, 900000, true)[0] === 2500, 'Exterior ray starts on shell')
     const source = (pass: 'cloud' | 'shadow') => {
       const mat = pass === 'cloud' ? effect.cloudsPass.currentMaterial : effect.shadowPass.currentMaterial
       const code = adaptCloudAppearanceShader(mat.fragmentShader, pass, 4, [
