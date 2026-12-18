@@ -112,6 +112,32 @@ export function adaptCloudAppearanceShader(
     )
   }
   if (pass === 'cloud') {
+    if (count > 1)
+      shader = replaceExactlyOnce(
+        shader,
+        /if \(insideLayerIntervals\(height\)\) \{[^]*?continue;/g,
+        `if (insideLayerIntervals(height)) {
+      // Travel on the existing sampling grid to the first nonempty shell.
+      // An arbitrary long step here misses a different amount of the next
+      // deck in adjacent rays, visible as concentric arcs.
+      int k = height > minIntervalHeights.x && height < maxIntervalHeights.x ? 0
+            : height > minIntervalHeights.y && height < maxIntervalHeights.y ? 1 : 2;
+      float r = length(position);
+      float b = dot(position, rayDirection);
+      // Factored squares and rationalised roots keep shallow gaps accurate.
+      float lo = height - minIntervalHeights[k];
+      float hi = maxIntervalHeights[k] - height;
+      float inner = lo * (2. * r - lo);
+      float outer = hi * (2. * r + hi);
+      float outerRoot = sqrt(b * b + outer);
+      float travel = b < 0. && b * b >= inner
+        ? inner / (-b + sqrt(max(0., b * b - inner)))
+        : (b > 0. ? outer / (outerRoot + b) : outerRoot - b);
+      rayDistance += (floor(travel / stepSize) + 1.) * stepSize;
+      continue;`,
+        pass,
+        'inter-layer gap'
+      )
     shader = replaceExactlyOnce(
       shader,
       'uniform mat3 cloudECEFToPlanet;',

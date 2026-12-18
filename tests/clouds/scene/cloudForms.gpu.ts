@@ -19,6 +19,37 @@ export function checkCloudForms(
   noise.minFilter = noise.magFilter = LinearFilter
   noise.needsUpdate = true
   try {
+    // Exercise the actual primary-ray branch. Long empty steps used to
+    // overshoot the next deck by up to 4 km, leaving rings in the gaps.
+    const shader = adaptCloudAppearanceShader(effect.cloudsPass.currentMaterial.fragmentShader, 'cloud', 3, [
+      'band',
+      'cumulus',
+      'deck'
+    ])
+    const step = shader.match(/if \(insideLayerIntervals\(height\)\) \{([^]*?)continue;/)?.[1]
+    if (!step) throw Error('Missing inter-layer march')
+    for (const [height, cosine, expected] of [
+      [16300, -1, 7600],
+      [16300, 1, 4000],
+      [16300, 0, Math.ceil(Math.sqrt(3700 * (2 * 70016300 + 3700)) / 400) * 400],
+      [500, -1, 800],
+      [32950, 1, 400]
+    ]) {
+      const [distance] = draw(
+        `uniform float height;
+uniform vec3 rayDirection;
+void main(){
+  vec3 minIntervalHeights=vec3(100.,9000.,24000.);
+  vec3 maxIntervalHeights=vec3(1200.,20000.,33000.);
+  vec3 position=vec3(70000000.+height,0.,0.);
+  float rayDistance=0., stepSize=400., perspectiveStepScale=1.000001, maxStepSize=4000., mipLevel=1.;
+  ${step}
+  gl_FragColor=vec4(rayDistance);
+}`,
+        { height: { value: height }, rayDirection: { value: new Vector3(cosine, Math.sqrt(1 - cosine ** 2), 0) } }
+      )
+      check(Math.abs(distance - expected) < 1, `Gap at ${height} m, cosine ${cosine}: ${distance} != ${expected}`)
+    }
     const source = (pass: 'cloud' | 'shadow') => {
       const mat = pass === 'cloud' ? effect.cloudsPass.currentMaterial : effect.shadowPass.currentMaterial
       const code = adaptCloudAppearanceShader(mat.fragmentShader, pass, 4, [
