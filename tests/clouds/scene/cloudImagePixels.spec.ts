@@ -12,6 +12,7 @@ describe('canonical cloud image pixels', () => {
     const color = new DataTexture(new Uint8Array([255, 0, 0, 255]), 1, 1)
     color.colorSpace = SRGBColorSpace
     const config = createEarthCloudProfile()
+    config.layers = config.layers.slice(0, 1)
     config.layers[0].color = { kind: 'map', map: { resourceId: id }, strength: 0.7 }
     const selected = id === 26 ? density : color
     const before = [selected.version, selected.source.version]
@@ -32,9 +33,10 @@ describe('canonical cloud image pixels', () => {
     density.dispose()
     color.dispose()
   })
-  it('releases already prepared weather if an authored RGB color source is unavailable', () => {
+  it('checks every RGB color resource before allocating weather or touching source data', () => {
     const source = new DataTexture(new Uint8Array([64, 64, 64, 255]), 1, 1)
     const config = createEarthCloudProfile()
+    config.layers = config.layers.slice(0, 1)
     config.layers[0].color = { kind: 'map', map: { resourceId: 37 }, strength: 1 }
     const disposed: unknown[] = []
     const originalDispose = DataTexture.prototype.dispose
@@ -44,7 +46,7 @@ describe('canonical cloud image pixels', () => {
     })
     try {
       expect(() => prepareCloudSource(config, (id) => (id === 26 ? source : undefined))).toThrow(/37/)
-      expect(disposed).toHaveLength(1)
+      expect(disposed).toHaveLength(0)
       expect(disposed).not.toContain(source)
     } finally {
       spy.mockRestore()
@@ -89,6 +91,7 @@ describe('canonical cloud image pixels', () => {
   it('normalizes RGB separately from immutable scalar descriptors and white scattering', () => {
     const source = new DataTexture(new Uint8Array([64, 64, 64, 255]), 1, 1)
     const config = createEarthCloudProfile()
+    config.layers = config.layers.slice(0, 1)
     const before = structuredClone(config)
     const prepared = prepareCloudSource(config, () => source)
     expect(config).toEqual(before)

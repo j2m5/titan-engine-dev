@@ -11,6 +11,7 @@ import {
   planetSurfaceFragmentOutput,
   planetSurfaceFragmentPars,
   planetSurfaceFragmentPrologue,
+  planetSurfaceDiffuse,
   planetSurfaceLightBegin,
   planetSurfaceRingShadowPars,
   planetSurfaceVaryings,
@@ -91,7 +92,7 @@ export const SphereSurfaceShaderTemplate: ShaderProps = {
 
       vec2 uv = vUv;
 
-      vec3 diffuseSample = texture2D(diffuseMap, uv).rgb;
+      ${planetSurfaceDiffuse}
 
       #ifdef USE_GIANT_DETAIL
         // Деталь облаков гиганта под текселем — множитель альбедо

@@ -15,7 +15,14 @@ export type CloudPattern =
 export type CloudColor =
   | { kind: 'constant'; srgb: [number, number, number] }
   | { kind: 'map'; map: CloudMapRef; strength: number }
+export type CloudForm = 'cumulus' | 'stratocumulus' | 'cirrus' | 'deck' | 'band'
+export type SurfaceCloudMap = {
+  pattern: Extract<CloudPattern, { kind: 'mask' }>
+  mapping: EnabledCloudConfig['mapping']
+  color: CloudColor
+}
 export type CloudLayerConfig = {
+  form?: CloudForm
   id: string
   baseAltitudeMeters: number
   thicknessMeters: number
@@ -23,6 +30,8 @@ export type CloudLayerConfig = {
   pattern: CloudPattern
   color: CloudColor
   detail: {
+    stretch?: number
+    bearingRadians?: number
     seed: number
     shapeScaleMeters: number
     erosionScaleMeters: number
@@ -36,6 +45,7 @@ export type CloudConfig =
   | { enabled: false }
   | {
       enabled: true
+      farMap?: SurfaceCloudMap
       farAppearance: 'base-texture' | 'surface-map'
       /** Stretch the primary march step on long sightlines through this shell. */
       adaptiveRayStep?: boolean

@@ -17,7 +17,7 @@ import {
   WebGLRenderTarget
 } from 'three'
 import type { CloudFrame } from '@/core/clouds/scene/CloudFrame'
-import { cloudLayerAltitude } from '@/core/clouds/scene/CloudFrame'
+import { cloudLayersAtBottom } from './planetCloudAdapter'
 import type { prepareCloudSource } from '@/core/clouds/appearance/prepareCloudSource'
 import { bindCloudAppearance, type CloudAppearanceBinding } from '@/core/clouds/appearance/cloudAppearance'
 import type { CloudQualityProfile, CloudQuality } from '@/core/clouds/SceneCloudConfig'
@@ -139,12 +139,18 @@ export class SceneCloudBackend {
     ])
       appendProgramCacheKey(material, this.programCacheSuffix())
     try {
-      const config = structuredClone(this.prepared.config)
-      config.layers[0].baseAltitudeMeters = cloudLayerAltitude(
+      const config = cloudLayersAtBottom(
+        this.prepared.config,
         this.frame.datumRadiusMeters,
-        this.atmosphere.config.bottomRadius * 1000,
-        config.layers[0].baseAltitudeMeters
+        this.atmosphere.config.bottomRadius * 1000
       )
+      const extent = (this.atmosphere.config.topRadius - this.atmosphere.config.bottomRadius) * 1000
+      if (
+        config.layers.some(
+          (layer) => !(layer.baseAltitudeMeters >= 0 && layer.baseAltitudeMeters + layer.thicknessMeters <= extent)
+        )
+      )
+        throw new RangeError('Cloud layer exceeds the atmosphere LUT extent')
       this.appearance = bindCloudAppearance(effect, config, this.prepared.textures)
       this.patches = installSceneCloudPatches(
         effect,
@@ -303,7 +309,7 @@ export class SceneCloudBackend {
         atmosphereBottomRadiusMeters: atmosphere.config.bottomRadius * 1000,
         historyGeneration: this.historyGeneration,
         overlay,
-        shadow: this.prepared.config.layers[0].castsShadow ? effect.atmosphereShadow : null,
+        shadow: this.prepared.config.layers.some((layer) => layer.castsShadow) ? effect.atmosphereShadow : null,
         stbn: this.noise.noise
       }
     } catch (error) {

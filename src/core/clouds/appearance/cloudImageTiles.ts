@@ -15,6 +15,17 @@ export interface CloudImageTile {
   rowStride: number
 }
 
+export function cloudImageSize(texture: Texture) {
+  const image = texture.image as ImageBitmap | HTMLImageElement | DataTexture['image']
+  const bitmap = typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap
+  const html = typeof HTMLImageElement !== 'undefined' && image instanceof HTMLImageElement
+  const width = html ? image.naturalWidth : image?.width,
+    height = html ? image.naturalHeight : image?.height
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0)
+    throw new Error('Unsupported, closed or unloaded cloud resource image')
+  return { image, bitmap, loaded: bitmap || (html && image.complete), width, height }
+}
+
 /** Reads canonical bottom-origin regions without ever staging the whole image.
  * DataTexture regions borrow the original bytes; Canvas regions own one native tile.
  */
@@ -30,13 +41,7 @@ export function createCloudImageTileReader(
         ? 'linear'
         : undefined
   if (!space) throw new Error(`Unsupported cloud texture colorSpace: ${texture.colorSpace}`)
-  const image = texture.image as ImageBitmap | HTMLImageElement | DataTexture['image']
-  const bitmap = typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap
-  const html = typeof HTMLImageElement !== 'undefined' && image instanceof HTMLImageElement
-  const width = html ? image.naturalWidth : image?.width,
-    height = html ? image.naturalHeight : image?.height
-  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0)
-    throw new Error('Unsupported, closed or unloaded cloud resource image')
+  const { image, bitmap, loaded, width, height } = cloudImageSize(texture)
   const data = texture instanceof DataTexture
   const sourceBytes = data ? (image as DataTexture['image']).data : undefined
   if (data) {
@@ -47,7 +52,7 @@ export function createCloudImageTileReader(
       sourceBytes.length !== width * height * 4
     )
       throw new Error('Unsupported cloud DataTexture image; expected unsigned byte RGBA')
-  } else if (!bitmap && !(html && image.complete)) throw new Error('Unsupported or unloaded cloud resource image')
+  } else if (!loaded) throw new Error('Unsupported or unloaded cloud resource image')
   const flip = bitmap ? false : texture.flipY
   const allocationStart = performance.now()
   const canvas = data ? undefined : document.createElement('canvas')

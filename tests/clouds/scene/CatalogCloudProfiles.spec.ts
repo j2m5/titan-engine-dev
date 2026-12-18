@@ -7,6 +7,7 @@ import { prepareCloudSourceAsync } from '@/core/clouds/appearance/prepareCloudSo
 
 it.each([
   [6, 22, 'terrestrial'],
+  [10, 32, 'giant'],
   [11, 33, 'giant'],
   [12, 35, 'giant'],
   [13, 37, 'giant'],
@@ -26,6 +27,17 @@ it.each([
   expect(descriptor).toMatchObject({ state: 'configured', qualityProfile, issues: [] })
   expect(descriptor.volume).not.toBeNull()
   const config = descriptor.volume!
+  if (actorId === 6)
+    expect(config.layers[0]).toMatchObject({ form: 'deck', baseAltitudeMeters: 50000, thicknessMeters: 20000 })
+  if (actorId === 88) {
+    expect(config.layers).toHaveLength(1)
+    expect(config.layers[0]).toMatchObject({ baseAltitudeMeters: 26000, thicknessMeters: 5000 })
+  }
+  if (qualityProfile === 'giant') {
+    expect(config.layers.some((layer) => layer.baseAltitudeMeters < 0)).toBe(true)
+    expect(new Set(config.layers.map((l) => l.id)).size).toBe(config.layers.length)
+    expect(config.layers[0].pattern).toMatchObject({ map: { resourceId } })
+  }
   const source = new DataTexture(new Uint8Array([0, 0, 0, 255, 255, 255, 255, 255]), 2, 1)
   source.colorSpace = SRGBColorSpace
   const resolve = (id: number) => (id === resourceId ? source : undefined)
@@ -35,12 +47,17 @@ it.each([
     expect(asyncPrepared.textures.weather.image.data).toEqual(prepared.textures.weather.image.data)
     const weather = prepared.textures.weather.image.data
     if (!weather) throw new Error('Prepared cloud coverage is missing')
-    expect(weather).toHaveLength(2)
-    expect(weather[1]).toBeGreaterThan(weather[0])
+    const stride = config.layers.length === 1 ? 1 : 4
+    expect(weather).toHaveLength(2 * stride)
+    expect(weather[stride]).toBeGreaterThan(weather[0])
+    if (actorId === 13) {
+      expect(weather[1]).toBeGreaterThan(0)
+      expect(weather[1]).toBe(weather[5])
+    }
     if (actorId === 13 || actorId === 88) {
       // Authored mask backgrounds stay empty; bright systems become volume.
       expect(weather[0]).toBe(0)
-      expect(weather[1]).toBe(255)
+      expect(weather[stride]).toBe(255)
       expect(descriptor.far).toEqual({
         pattern: config.layers[0].pattern,
         mapping: config.mapping,
@@ -49,7 +66,7 @@ it.each([
     } else {
       // A dark atmospheric band is still a cloud deck, not a hole down to the surface.
       expect(weather[0]).toBeGreaterThan(0)
-      expect(weather[1]).toBeLessThan(255)
+      expect(weather[stride]).toBeLessThan(255)
       const color = prepared.textures.color
       expect(color instanceof DataTexture ? color.image.data : null).toBe(source.image.data)
       expect(color?.wrapS).toBe(RepeatWrapping)
@@ -74,4 +91,10 @@ it.each([
     asyncPrepared.dispose()
     source.dispose()
   }
+})
+it('shares images without sharing weather', () => {
+  const a = resolveSceneClouds(44, undefined, new Set([92])).volume!
+  const b = resolveSceneClouds(57, undefined, new Set([92])).volume!
+  expect(a.layers.map((l) => l.detail.seed)).not.toEqual(b.layers.map((l) => l.detail.seed))
+  expect(resolveSceneClouds(13, undefined, new Set([37])).far?.pattern.map.resourceId).toBe(37)
 })

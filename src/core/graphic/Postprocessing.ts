@@ -1,3 +1,4 @@
+import { withoutGiantSurface } from './clouds/giantView'
 import { HalfFloatType, Mesh, PerspectiveCamera, Scene, Vector2, WebGLRenderer } from 'three'
 import {
   BlendFunction,
@@ -156,10 +157,7 @@ function createColorEffects(): readonly [readonly Effect[], readonly Effect[]] {
     dithering: new DitheringEffect()
   } as const
 
-  return [
-    HDR_EFFECT_ORDER.map((key) => hdrEffects[key]),
-    LDR_EFFECT_ORDER.map((key) => ldrEffects[key])
-  ]
+  return [HDR_EFFECT_ORDER.map((key) => hdrEffects[key]), LDR_EFFECT_ORDER.map((key) => ldrEffects[key])]
 }
 
 /** `?atmoDebug=<1|2|3|4>` — дебаг-вид эффекта атмосферы в основной сцене (0 — выключен). */
@@ -249,17 +247,23 @@ class Postprocessing {
     const atmosphereDebugView = readAtmosphereDebugView()
     const atmosphere = new AtmosphereEffect(this.camera, this.atmosphereRegistry, { debugView: atmosphereDebugView })
     const [atmospherePass, hdrPass, ldrPass] = createAtmosphereEffectPasses(
-      this.camera, atmosphere, ...createColorEffects(), () => !this.cloudRuntime || !this.blend.enabled
+      this.camera,
+      atmosphere,
+      ...createColorEffects(),
+      () => !this.cloudRuntime || !this.blend.enabled
     )
-    const endpoint = createSceneEndpointPasses({
-      scene: this.scene,
-      camera: this.camera,
-      atmosphereRegistry: this.atmosphereRegistry,
-      depthVolumeRegistry: this.depthVolumeRegistry,
-      lensRegistry: this.lensRegistry,
-      atmosphereDebugView,
-      prepareOrbitLines: this.prepareOrbitLines
-    }, { effect: atmosphere, pass: atmospherePass })
+    const endpoint = createSceneEndpointPasses(
+      {
+        scene: this.scene,
+        camera: this.camera,
+        atmosphereRegistry: this.atmosphereRegistry,
+        depthVolumeRegistry: this.depthVolumeRegistry,
+        lensRegistry: this.lensRegistry,
+        atmosphereDebugView,
+        prepareOrbitLines: this.prepareOrbitLines
+      },
+      { effect: atmosphere, pass: atmospherePass }
+    )
     this.lensFront = endpoint.lensFront
     this.prefix = endpoint.passes
     this.atmosphere = endpoint.atmosphere
@@ -315,6 +319,7 @@ class Postprocessing {
     this.scene.updateMatrixWorld(true)
     this.camera.updateMatrixWorld(true)
     const snapshot = captureAtmosphereFrame(this.camera, this.atmosphereRegistry, ++this.serial)
+    const giant = this.cloudRuntime?.giantView?.(this.camera) ?? null
     const skyVisibility = skyAtmosphereUniforms.uSkyAtmosphereVisibility
     const previousVisibility = skyVisibility.value
     skyVisibility.value = atmosphereSkyVisibility(snapshot)
@@ -328,31 +333,40 @@ class Postprocessing {
         })
         return visible && entry.object.visible
       })
-      const plan = this.cloudRuntime?.beginFrame(
-        this.camera,
-        this.renderer.getDrawingBufferSize(new Vector2()),
-        this.serial,
-        delta ?? 0,
-        snapshot,
-        lensActive,
-        readAtmosphereDebugView(),
-        cloudSampling
-      )
-      const blendReady = plan ? this.blend.prepare(this.renderer, this.composer.inputBuffer) : false
+      const plan = giant?.black
+        ? null
+        : this.cloudRuntime?.beginFrame(
+            this.camera,
+            this.renderer.getDrawingBufferSize(new Vector2()),
+            this.serial,
+            delta ?? 0,
+            snapshot,
+            lensActive,
+            readAtmosphereDebugView(),
+            cloudSampling
+          )
+      const transition = giant && giant.nearWeight < 1
+      const blendReady = plan || transition ? this.blend.prepare(this.renderer, this.composer.inputBuffer) : false
       if (!plan) {
-        if (!this.cloudRuntime?.isEnabled) this.composition?.releaseVolumeResources()
-        else if (!this.cloudRuntime.hasSuspendedBackend) this.composition?.cancelPreparation()
+        // The analytic giant transition shares the near composer even when volume rendering is off.
+        if (!this.cloudRuntime?.isEnabled && !transition) this.composition?.releaseVolumeResources()
+        else if (!this.cloudRuntime?.hasSuspendedBackend) this.composition?.cancelPreparation()
       }
-      const near = plan
+      const detail = plan
         ? blendReady
-          ? this.composition?.prepare(plan, snapshot)
+          ? withoutGiantSurface(giant, () => this.composition?.prepare(plan, snapshot, giant))
           : this.cloudRuntime?.deferVolume(plan)
         : null
-      for (const pass of this.prefix) pass.enabled = !near || near.weight < 1
-      this.blend.setNear(near?.texture ?? null, near?.weight ?? 0)
-      this.composer.render(delta)
-      this.cloudRuntime?.recordPasses({ farRenders: !near || near.weight < 1 ? 1 : 0, finalRenders: 1 })
+      const near = detail ?? (transition && blendReady ? this.composition?.prepareGiant(giant, snapshot, delta ?? 0) : null)
+      const main = !giant?.black && (!near || near.weight < 1)
+      const deck = giant && !near && giant.nearWeight === 1 ? giant : null
+      for (const pass of this.prefix) pass.enabled = main
+      if (deck) this.atmosphere?.setGiantView(deck)
+      this.blend.setNear(near?.texture ?? null, near?.weight ?? 0, giant?.black)
+      withoutGiantSurface(deck, () => this.composer!.render(delta))
+      this.cloudRuntime?.recordPasses({ farRenders: main ? 1 : 0, finalRenders: 1 })
     } finally {
+      if (giant) this.atmosphere?.setGiantView(null)
       skyVisibility.value = previousVisibility
       this.blend.setNear(null, 0)
       this.atmosphere?.setFrame(null)

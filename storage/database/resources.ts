@@ -211,5 +211,6 @@ export const Resources: IResource[] = [
   { id: 252, resourceType: "detailNormal2", lifecycle: "streamable", path: "terrain/rocky_trail_nor.webp", wrapS: 1e3, wrapT: 1e3 },
   { id: 253, resourceType: "detailDiffuse", lifecycle: "streamable", path: "terrain/dark_rock_diff.webp", wrapS: 1e3, wrapT: 1e3, colorSpace: "srgb" },
   { id: 254, resourceType: "detailNormal", lifecycle: "streamable", path: "terrain/dark_rock_nor.webp", wrapS: 1e3, wrapT: 1e3 },
-  { id: 255, resourceType: "detailArm", lifecycle: "streamable", path: "terrain/dark_rock_arm.webp", wrapS: 1e3, wrapT: 1e3 }
+  { id: 255, resourceType: "detailArm", lifecycle: "streamable", path: "terrain/dark_rock_arm.webp", wrapS: 1e3, wrapT: 1e3 },
+  { id: 256, resourceType: "cloud", lifecycle: "streamable", path: "planets/StarWars/yavin/iv/yavin4_coverage.png", colorSpace: "", wrapS: 1e3 }
 ]

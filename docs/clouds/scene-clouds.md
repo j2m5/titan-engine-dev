@@ -1,7 +1,7 @@
 # Clouds in the main scene
 
 The normal application renders one selected volumetric body at a time. Venus,
-Earth, Jupiter, Saturn, Uranus, Neptune, Titan, Korriban and the catalog's extrasolar
+Earth, Jupiter, Saturn, Uranus, Neptune, Titan, Yavin IV, Korriban and the catalog's extrasolar
 gas/ice giants have explicit volume profiles. Sgr A* I retains the far fallback
 while its scene's gravitational lens is active. Korriban uses its authored cloud
 map for both near coverage and far appearance. The Earth and Jupiter lab demos remain available at
@@ -18,7 +18,7 @@ configuration and uses a far fallback.
 The presets are actor 6 / resource 22 (Venus), actor 7 / resource 26 (Earth),
 actor 10 / resource 32 (Jupiter), actor 11 / resource 33 (Saturn), actor 12 /
 resource 35 (Uranus), actor 13 / resource 37 (Neptune), actor 29 / resource 248
-(Titan), and actor 88 / resource 113 (Korriban), plus the extrasolar giant entries
+(Titan), actor 83 / resource 256 (Yavin IV) and actor 88 / resource 113 (Korriban), plus the extrasolar giant entries
 listed below. Original
 resource records and actor links remain intact. JPEG versus PNG does not choose
 the encoding. Earth, Neptune and Korriban declare `rgb-cloud-map`: encoded RGB
@@ -26,9 +26,10 @@ is decoded to linear luminance for coverage and preserves the original authored
 far color. Scalar masks declare the channel, range, exponent, inversion and
 sample space. A scalar far map may borrow a separately declared color source.
 Venus, Jupiter, Saturn and Uranus explicitly declare appearance sources from their
-original diffuse images and retain the diffuse surface under the volume. These
-are visual cloud-top patterns, not measurements of atmospheric density. The
-extrasolar giants use the same explicit appearance contract. No new
+original diffuse images. Venus uses the mean linear albedo of image 22 on its
+near terrain so that the cloud tops appear only once. The near endpoint hides
+the giant's reference mesh. These images provide art direction for the cloud tops.
+The extrasolar giants use the same explicit appearance contract. No new
 assets, resource IDs or database edits are required for these diffuse-based
 profiles. Titan adds a generated scalar resource, described below. The unused local Venus cloud
 image is not a dependency of the profile.
@@ -43,6 +44,21 @@ tiles of up to 1024 × 16 pixels. The scratch canvas and one live tile together
 use at most 128 KiB of RGBA storage. DataTexture input is read directly from its
 owner's bytes. Source preparation wall time and first shader activation are
 separate costs.
+If a render frame stalls, a timer resumes the next CPU slice after 32 ms.
+
+Single layers use an R8 weather mask. Multiple layers share one RGBA8 mask.
+Layers sharing the same map
+and decode split its optical depth among regional weights. Their combined opacity
+then tracks the original map. The seed and body rotation determine the local
+coordinates. Pausing, changing quality and returning to a body preserve the
+weather pattern. The runtime keeps a revision and layer IDs with each prepared
+mask. No weather simulation or second weather texture runs in the background.
+
+Choose `cumulus`, `stratocumulus`, `cirrus`, `deck` or `band` per layer.
+The camera and shadow shaders use the same height and erosion functions.
+Overlapping layers can have individual constant tints or share a color texture.
+An explicit multi-layer override with `farAppearance: 'surface-map'` needs a
+`farMap` in the same frame. The orbit image stays at its original resolution.
 
 ## Quality, selection and composition
 
@@ -53,10 +69,11 @@ programs are ready, they take over with fresh temporal history. The
 initial setting is medium. Only one volume and its shadows are drawn, with no
 depth, cloud or shadow work outside the cutoff.
 
-LOD uses distance to the cloud shell, rather than distance to the model datum.
-Earth's layer is 4–8 km, full volume below a shell distance of 62 km and far-only
-at 142 km. Above the layer these correspond to datum altitudes 70 and 150 km.
-Jupiter's layer is 10–30 km, with full / cutoff shell distances 100 / 1000 km
+LOD uses distance to the closest cloud layer. Earth has cumulus at 1–4 km,
+stratocumulus at 1.5–3 km and cirrus at 8–12 km. Full volume and cutoff
+distances are 58 and 138 km, giving datum altitudes of 70 and 150 km above the layers.
+Jupiter has belts at 10–30 km, convection at −20 to +18 km and a deep
+deck at −90 to −40 km. Full / cutoff distances are 100 / 1000 km
 (datum altitudes 130 / 1030 km). Selection considers containment, frustum
 intersection, distance and hysteresis. When the camera briefly looks away, the
 runtime keeps the selected body's prepared map and warmed renderer for up to
@@ -64,7 +81,7 @@ one second. The first visible frame draws using the current camera, depth and
 shadows. Crossing the distance cutoff releases the volume renderer immediately
 and gives the prepared map the same one-second grace period.
 
-Additional Solar profiles use the same one-layer renderer and quality budgets:
+Other profiles use the same renderer. The table gives heights for their upper systems.
 
 | Planet | Layer above model datum | Full / cutoff shell distance | Appearance |
 | --- | --- | --- | --- |
@@ -73,9 +90,10 @@ Additional Solar profiles use the same one-layer renderer and quality budgets:
 | Uranus | 8–20 km | 80 / 600 km | Soft blue-green deck with weak erosion; giant quality |
 | Neptune | 20–38 km | 100 / 800 km | Separate white cloud streaks from resource 37; giant quality |
 | Titan | 12–30 km | 40 / 120 km | Sparse methane cloud systems from a generated linear mask; terrestrial quality |
+| Yavin IV | 0.9–4.3, 2.7–13.3, 13.9–15.7 km | 63 / 152 km | Low banks at rising terrain, towers and high ice streaks |
 
-Neptune preserves its original RGB far map and uses it for volume coverage, so
-black areas remain empty. The other three return to their existing diffuse
+Neptune uses its original RGB far map only for the upper streaks. A separate
+blue deck covers gaps below them. Venus, Saturn and Uranus return to their diffuse
 appearance outside the cutoff. Their appearance-to-coverage mapping retains a
 positive floor even in darker bands. Shape, erosion, tint, extinction and LOD are
 artistic tuning for this scene. Giant layer altitudes are relative to the model
@@ -84,7 +102,25 @@ with the [ESA Venus Express cloud overview](https://www.esa.int/Science_Explorat
 the muted Uranus deck and separate Neptune clouds follow the qualitative
 [NASA Uranus](https://science.nasa.gov/uranus/facts/) and
 [Neptune](https://science.nasa.gov/neptune/neptune-facts/) descriptions. The renderer
-does not simulate cloud chemistry, vertical cloud strata or atmospheric winds.
+does not simulate cloud chemistry or atmospheric winds.
+
+### Flying through a giant
+
+The catalog radius R is the reference altitude. The 12 entries of
+`src/config/giantDescent.ts` have independent physical limits. Each currently
+uses the same depths. The optically thick region starts 100 km below R,
+the view reaches black at 350 km and collision stops inward travel at 500 km.
+Velocity settings are untouched. Following a moving body, a tangent motion and
+an immediate ascent use the same camera controls as the rest of the scene.
+
+The atmosphere floor sits 1 km below the stop. Density profiles keep their
+original altitude origin. The near view has an analytic absorbing region even
+when the cloud option is off, resources are loading or lensing disables the
+volume. Both the background and illuminated cloud fronts account for the
+gas along the actual ray. This prevents a second horizon from distant
+clouds seen through the interior. Full darkness skips cloud, shadow and
+scene depth work. The lab tests
+the upper layers. Use the main scene to cross R or check the deep stop.
 
 ### Extrasolar giants and Korriban
 
@@ -92,7 +128,7 @@ All giant profiles explicitly use their existing diffuse appearance as a colored
 cloud deck, with a positive coverage floor in dark bands and the unchanged base
 texture outside the cutoff. Reusing resource 92, 95 or 96 does not share mutable
 profile settings or change the source texture's sampler. Each body has its own
-seed, layer, detail scales and LOD; none are inferred from planet radius or type.
+seed, layer heights, detail scales and LOD. The table lists upper layers.
 
 | Body | Actor / resource | Layer above model datum | Full / cutoff shell distance |
 | --- | --- | --- | --- |
@@ -133,7 +169,31 @@ scene visibility, even when the hole is outside the camera view. Enabling
 simultaneous clouds and lensing requires separate composition work; these presets
 do not change that contract or claim volume acceptance for Sgr A* I.
 
+### Generating Yavin IV
+
+Place the catalog height map 152 at
+`storage/images/textures/planets/StarWars/yavin/iv/yavin4_height.raw`.
+Run `npm run build:yavin-clouds` before starting Vite or making a production
+build. The generator validates the TEHM header, clips relief at the water
+level (−667.2 m) and biases spherical noise toward rising terrain. Seed
+`0x59415634` gives the north-first, linear, single-channel 2048 × 1024
+`yavin4_coverage.png` next to the source. Two builds from the project map
+gave SHA-256 `6570119299808228b8fdea3cabb3dca7109d38a574f01349224a4daa89724904`.
+
+Vite includes the PNG when present. Otherwise the normal storage driver
+loads resource 256. Distribute that file alongside the other textures when
+deploying without the generated local file. The generator is offline and
+performs no upload. Missing coverage leaves the terrain and collision intact.
+Actor 82 (Yavin Prime) keeps its own giant profile.
+
 ### Titan's generated methane coverage
+
+Build this file before starting Vite or packaging the client. A local
+copy takes precedence for resource 248, as it does for Yavin IV. Without
+the generated file the client requests the normal storage URL. The
+project's public bucket returned HTTP 404 for this path during verification.
+The local PNG has SHA-256
+`4cc7b1043be3a17635b711d00293dfcb4254ff8059c6f07a9e3c51a7072f9330`.
 
 `npm run build:titan-clouds` reproduces
 `storage/images/textures/planets/titan/titan_methane_coverage.png`. The fixed recipe
@@ -226,6 +286,44 @@ is outside that contract. Scenario exits do not dispose that shared renderer.
 
 ## Verification and measured limits
 
+See [the December planetary cloud measurements](planetary-cloud-cost.md) for
+per-run results, hardware, route coverage and remaining limits.
+
+The local comparison page at `tmpscreenshots/planetary-clouds-compare.html`
+uses the captured Earth and Jupiter lab frames. Each lab has five standard
+viewpoints. The Earth selector also has six static views of the same weather
+field. Choose Г to see the low and high layers together. The second section
+uses the application renderer for Venus, Titan, Yavin IV and the Jupiter
+descent from 40 km above the reference radius to 500 km below it.
+
+For paired hardware runs, save two complete reports from
+`npm run benchmark:clouds -- --body=earth --width=1920 --height=1080`.
+Repeat with `--body=jupiter` and 2560 × 1440. Set `CLOUD_BEFORE` and
+`CLOUD_AFTER` to the two report paths and run
+`npm exec --no -- vitest run tests/clouds/scene/cloudBudget.spec.ts`.
+The comparison checks the renderer, Chrome version, source IDs, camera,
+buffers and sample counts before comparing each repetition separately.
+An invalid GPU timer causes one retry of the full interval. The test
+reports overages above 5% on Low and Medium or 15% on High for p50 and
+p95 independently. The warmed memory allowance is 16 MiB per active body.
+Bytes describe unique weather and render target payloads and exclude
+driver allocations. A successful comparison means the reports were
+compatible. Check the `over` column for performance regressions.
+
+The benchmark records elapsed time to a prepared mask and to stable
+readiness separately from GPU measurements. They include any wait
+for source data. The first pose includes initial preparation. Later poses
+can reuse the resident texture. At the settled pose the benchmark reads
+the resolved RGBA16F buffer once, outside GPU timing. Each case records
+the fraction of pixels with cloud alpha of at least 0.1 in
+`coverage.visibleFraction` and the mean alpha in `coverage.meanOpacity`.
+These measures are independent of background colour and terrain brightness.
+The default stage selection includes the current
+volume, resolve, shadows, depth and full frame. Independent passes
+use different measurement intervals and cannot be summed.
+The flight report also records absolute full-frame times on Yavin IV
+and below the Jupiter datum when timer queries are available.
+
 `npm run test:clouds:scene:gpu -- --probe=all` runs the registered numerical and
 actual-app flight checks. A missing report, missing case, rejected import, stale
 completion, absent RAF progression, unexpected WebGL error or nonzero browser exit
@@ -294,7 +392,7 @@ npm run benchmark:clouds -- --quality=high --width=2560 --height=1440
 npm run benchmark:clouds -- --help
 ```
 
-Supported filters are `--quality=all|low|medium|high`, `--view=all|above|inside`
+Supported filters are `--body=earth|jupiter`, `--quality=all|low|medium|high`, `--view=all|above|inside`
 and `--stage=all|cloud-current|cloud-resolve|shadows|depth|frame`. `--samples`
 must be a multiple of 64 in 64–4096; `--repeats` is 1–10. Width and height are
 positive integers up to 7680. Duplicate, unknown or malformed options fail
@@ -331,7 +429,8 @@ Compare matching hardware, browser, resolution, pose, assets and settings; save
 the diff separately for a dirty working tree. Geometry counts are not GPU bytes.
 There is no automatic speedup verdict or universal hardware budget. This command
 does not replace the numerical/flight checks or full-resolution motion parity,
-and does not measure cold startup, other lighting, other planets or transition LOD.
+and does not measure cold startup, other lighting, other bodies beyond Earth and
+Jupiter or transition LOD.
 
 First default-matrix run (2026-10-25): RTX 5070 Ti, native ANGLE/D3D11,
 Chromium 155, 1920 × 1080 at DPR 1. All 60 intervals completed with 512 samples

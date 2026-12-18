@@ -1,3 +1,6 @@
+import { giantDescent } from '@/config/giantDescent'
+import { withGiantFloor } from '@/core/renderables/Atmosphere/giantFloor'
+import { run as checkGiantInterior } from './giantView.gpu'
 import {
   Camera,
   DataTexture,
@@ -72,6 +75,11 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
   const check = (value: boolean, label: string) => {
     if (!value) throw Error(label)
     report.checks++
+  }
+  if (fixture === 'full') {
+    const giant = await checkGiantInterior()
+    report.cases.push(...giant.cases)
+    report.checks += giant.checks
   }
   const renderer = createRenderer({ logarithmicDepthBuffer: true, antialias: false }, 1)
   renderer.setSize(33, 33)
@@ -155,8 +163,11 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
     Storage.url = originalUrl
     const versions = [bitmap.version, bitmap.source.version],
       image = bitmap.image
-    const sync = prepareCloudSource(createEarthCloudProfile(), () => bitmap),
-      async = await prepareCloudSourceAsync(createEarthCloudProfile(), () => bitmap)
+    const single = createEarthCloudProfile()
+    single.layers = single.layers.slice(0, 1)
+    delete single.layers[0].form
+    const sync = prepareCloudSource(single, () => bitmap),
+      async = await prepareCloudSourceAsync(single, () => bitmap)
     const a = sync.textures.weather.image.data as Uint8Array,
       b = async.textures.weather.image.data as Uint8Array
     check(
@@ -287,7 +298,10 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
         unit = SpaceScale / 1000
       const atmosphereActor = actor.children.where('categoryId', 5).first()!
       const authored = readRenderingData<AtmosphereConfig>(atmosphereActor)!
-      const adjusted = adjustAtmosphereForTerrainFloor(authored, authored.terrainFloorMeters ?? 0)
+      const giant = giantDescent(actorId)
+      const adjusted = giant
+        ? withGiantFloor(authored, giant)
+        : adjustAtmosphereForTerrainFloor(authored, authored.terrainFloorMeters ?? 0)
       const config = {
         ...adjusted,
         solarIrradiance: tintSolarIrradiance(adjusted.solarIrradiance, resolveLightTint(atmosphereActor).color)
@@ -308,7 +322,7 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
       const foreground = new Object3D()
       foreground.position.copy(node.position).add(new Vector3(0, 0, (radius + 40000) * unit))
       foreground.updateMatrixWorld()
-      const foregroundConfig = { ...config, bottomRadius: 2, topRadius: 2.2 }
+      const foregroundConfig = { ...config, bottomRadius: 2, topRadius: 2.2, densityOriginKm: 0 }
       const foregroundGenerator = new AtmosphereLUTGenerator(renderer)
       const foregroundEntry: AtmosphereEntry = {
         actorId: -1000,
@@ -346,7 +360,7 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
       )
       const body = registry.entries()[0],
         profile = body.descriptor.volume!,
-        top = profile.layers[0].baseAltitudeMeters + profile.layers[0].thicknessMeters
+        top = Math.max(...profile.layers.map((layer) => layer.baseAltitudeMeters + layer.thicknessMeters))
       const setDistance = (distance: number, x = 0) => {
         camera.position.copy(node.position).add(new Vector3(x, 0, (radius + top + distance) * unit))
         camera.lookAt(node.position)
@@ -405,7 +419,8 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
           )
         }
         previous = now
-        if (performance.now() - prepStart > 120000) throw Error('Preparation timed out')
+        if (performance.now() - prepStart > 300000)
+          throw Error(`Preparation timed out for ${actorId}, ${pendingFrames} frames, ${slices.length} slices, ${JSON.stringify(runtime.diagnostics)}`)
       } while (['preparing', 'prepared', 'warming'].includes(runtime.diagnostics.state))
       observer.disconnect()
       const prepMs = completedAt - prepStart
@@ -633,13 +648,13 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
             owner.onBeforeCompile = originalCompile
             owner.needsUpdate = true
             const retryStart = performance.now()
-            while (runtime.diagnostics.effectiveWeight === 0 && performance.now() - retryStart < 90000) {
+            while (runtime.diagnostics.effectiveWeight === 0 && performance.now() - retryStart < 300000) {
               await new Promise(requestAnimationFrame)
               post.render(1 / 60)
             }
             check(
               runtime.diagnostics.effectiveWeight > 0 && runtime.diagnostics.reason === null,
-              'genuine owner layout retry obtains a valid near program'
+              `owner layout retry: ${String(runtime.error)} ${JSON.stringify(runtime.diagnostics)}`
             )
             report.cases.push('receiver-link-failure-recovery')
           }

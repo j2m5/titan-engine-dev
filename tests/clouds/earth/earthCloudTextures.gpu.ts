@@ -111,6 +111,9 @@ export async function checkEarthCloudTextures(): Promise<EarthGpuProbeReport> {
     const plain = nearest(new DataTexture(new Uint8Array([64, 0, 0, 255]), 1, 1, RGBAFormat))
     owned.add(plain)
     const config = createEarthCloudProfile()
+    // Isolate one legacy channel for the RGB-to-mask and optical depth fixture.
+    config.layers = config.layers.slice(0, 1)
+    delete config.layers[0].form
     // This case intentionally exercises authored scalar semantics, independent of the RGB default profile.
     config.layers[0].pattern = {
       kind: 'mask',

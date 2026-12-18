@@ -1,3 +1,4 @@
+import { giantDescent } from '@/config/giantDescent'
 /** Actual Application/Engine acceptance path. The node runner boots the normal UI first.
  * Reflection is confined to this test module; no production debug surface is installed. */
 import {
@@ -28,6 +29,8 @@ import type { CameraCollision } from '@/core/services/CameraCollision'
 import type { SimulationClock } from '@/core/time/SimulationClock'
 import type { Postprocessing } from '@/core/graphic/Postprocessing'
 import type { CloudDiagnostics, CloudFramePlan } from '@/core/clouds/SceneCloudRuntime'
+import { activeBytes } from './benchmark.gpu'
+import { collectGpuSamples } from './benchmarkTiming'
 import { getSceneCloudFlightScope, type SceneCloudProbeReport } from './probe'
 
 type Pose = { camera: number[]; quaternion: number[]; body?: string; label?: string }
@@ -212,7 +215,7 @@ export async function run(): Promise<SceneCloudProbeReport> {
         timing.pending.push(query)
       }
     }
-    if (timing) {
+    if (timing && (gpuMeasurementActive || timing.pending.length)) {
       const disjoint = !!timing.gl.getParameter(timing.extension.GPU_DISJOINT_EXT)
       timing.disjoint ||= disjoint
       for (const pending of [...timing.pending]) {
@@ -729,7 +732,8 @@ export async function run(): Promise<SceneCloudProbeReport> {
         await settle(earth, altitude < 150)
         const budget = await assertBudget()
         await checkpoint(`earth-${altitude}km`, earth, { altitudeKm: altitude, budget })
-        if (altitude === 12) {
+        // Turn above the cirrus top, where the camera can leave the entire shell behind.
+        if (altitude === 70) {
           await wait('settled-volume-before-camera-turn', () => runtime.diagnostics.effectiveWeight === 1)
           const generation = runtime.preparationGeneration
           const before = runtime.diagnostics
@@ -990,6 +994,49 @@ export async function run(): Promise<SceneCloudProbeReport> {
     })
     cases.push('same-pose-far-near-reference')
     const jupiter = getBody(10)
+    const controls = privateField<{ movementSpeed: number; enabled: boolean; update(delta: number): void }>(
+      e,
+      'astroControls'
+    )
+    const movement = privateField<Vector3>(controls, 'moveVector')
+    const savedSpeed = e.camera.speed,
+      oldControlSpeed = controls.movementSpeed,
+      enabled = controls.enabled,
+      original = movement.clone()
+    try {
+      move(jupiter, 1)
+      e.camera.setFollowTarget(jupiter.object)
+      e.camera.setSpeed(100000)
+      const speedBefore = e.camera.speed
+      controls.enabled = true
+      controls.movementSpeed = speedBefore * SpaceScale
+      movement.set(0, 0, -1)
+      e.cameraCollision.resolve()
+      const start = e.renderCamera.position.clone()
+      controls.update(0.005)
+      e.cameraCollision.resolve()
+      const pathErrorKm = Math.abs(e.renderCamera.position.distanceTo(start) / SpaceScale - 500)
+      const speedAfter = e.camera.speed
+      assert(speedBefore === 100000 && speedAfter === speedBefore && pathErrorKm < 0.01, 'manual speed')
+      const origin = jupiter.object.getWorldPosition(new Vector3())
+      const altitude = () => e.renderCamera.position.distanceTo(origin) / SpaceScale - jupiter.datumRadiusMeters / 1000
+      for (const step of [2, 0.005, 0.005]) {
+        controls.update(step)
+        e.cameraCollision.resolve()
+        assert(Math.abs(altitude() + 500) < 0.01, 'deep stop without jitter')
+      }
+      movement.set(0, 0, 1)
+      controls.update(0.00001)
+      e.cameraCollision.resolve()
+      assert(Math.abs(altitude() + 499) < 0.01, 'immediate ascent while following')
+      cases.push('giant-manual-speed')
+    } finally {
+      movement.copy(original)
+      controls.enabled = enabled
+      controls.movementSpeed = oldControlSpeed
+      e.camera.setSpeed(savedSpeed)
+      e.camera.stopFollowing()
+    }
     move(jupiter, 1100)
     await settle(jupiter, false)
     for (const altitude of [1100, 1030, 900, 500, 130, 100, 30, 20, 10]) {
@@ -998,6 +1045,87 @@ export async function run(): Promise<SceneCloudProbeReport> {
       await checkpoint(`jupiter-${altitude}km`, jupiter, { budget: await assertBudget() })
       if ([1100, 500, 100].includes(altitude)) await sample(`jupiter-${altitude}km-performance`, jupiter)
     }
+    // The full engine tick remains available even in darkness, where the
+    // volume intentionally does no work. Keep captures outside the query.
+    const absoluteCost = async (body: CloudBodyEntry, label: string) => {
+      phase(label + '-gpu')
+      const generation = privateField<number>(runtime, 'generation')
+      if (!timerExtension) {
+        performanceStates.push({ label, unavailable: 'EXT_disjoint_timer_query_webgl2' })
+        return
+      }
+      let peakBytes = activeBytes(runtime, e.postprocessing)
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const measured = await collectGpuSamples({
+            gl,
+            owner: e,
+            method: 'renderFrame',
+            count: 64,
+            readFrame: () => {
+              if (generation !== privateField<number>(runtime, 'generation'))
+                throw new Error('Unstable cloud sources during ' + label)
+              peakBytes = Math.max(peakBytes, activeBytes(runtime, e.postprocessing))
+              return simulationTicks
+            }
+          })
+          performanceStates.push({
+            label,
+            quality: settingsStore.cloudQuality,
+            peakBytes,
+            ...measured,
+            state: snapshot(body)
+          })
+          return
+        } catch (error) {
+          if (attempt || !(error instanceof Error) || !error.message.includes('GPU disjoint')) throw error
+          await frame()
+        }
+      }
+    }
+    const inspectDescent = async (body: CloudBodyEntry) => {
+      const profile = giantDescent(body.actorId)
+      if (!profile) return
+      for (const depth of [0, profile.deckKm, profile.darkKm, profile.limitKm]) {
+        move(body, -depth)
+        const center = body.object.getWorldPosition(new Vector3())
+        const outward = e.renderCamera.position.clone().sub(center).normalize()
+        const tangent = new Vector3(0, 1, 0).cross(outward)
+        if (tangent.lengthSq() < 0.001) tangent.set(1, 0, 0).cross(outward)
+        const before = runtime.diagnostics
+        for (const [name, dir] of [
+          ['in', outward.clone().negate()],
+          ['side', tangent.normalize()],
+          ['sun', center.negate().normalize()]
+        ] as const) {
+          e.renderCamera.lookAt(e.renderCamera.position.clone().add(dir))
+          e.renderCamera.updateMatrixWorld()
+          await frame()
+          await frame()
+          const view = runtime.giantView(e.renderCamera)
+          assert(
+            view?.nearWeight === 1 && view.black === depth >= profile.darkKm,
+            'giant depth ' + body.actorId + '/' + depth
+          )
+          if (view?.black)
+            assert(
+              before.cloudUpdates === runtime.diagnostics.cloudUpdates &&
+                before.shadowUpdates === runtime.diagnostics.shadowUpdates &&
+                before.depthPasses === runtime.diagnostics.depthPasses,
+              'no work in the dark'
+            )
+          if (body.actorId === 10 && name === 'in' && depth > 0) await absoluteCost(body, 'jupiter-depth-' + depth)
+          await checkpoint(`giant-${body.actorId}-${depth}-${name}`, body)
+        }
+      }
+      move(body, 60)
+      await frame()
+      await frame()
+      assert(!runtime.giantView(e.renderCamera)?.black, 'restored after giant ascent')
+      await checkpoint('giant-' + body.actorId + '-exit', body)
+    }
+    await inspectDescent(jupiter)
+    cases.push('giant-depth-path')
     const io = e.scene.getObjectByName('Io')
     assert(!!io, 'original foreground moon Io is present')
     const jupiterCenter = jupiter.object.getWorldPosition(new Vector3()),
@@ -1045,7 +1173,7 @@ export async function run(): Promise<SceneCloudProbeReport> {
       assert(config, `planet ${actorId} has a volume profile`)
       if (!config) throw new Error(`Missing cloud profile ${actorId}`)
       const layer = config.layers[0],
-        top = layer.baseAltitudeMeters + layer.thicknessMeters
+        top = Math.max(...config.layers.map((l) => l.baseAltitudeMeters + l.thicknessMeters))
       for (const quality of ['high', 'medium', 'low'] as const) {
         settingsStore.setCloudQuality(quality)
         for (const altitudeMeters of [top + 8000, layer.baseAltitudeMeters + layer.thicknessMeters * 0.45]) {
@@ -1073,18 +1201,28 @@ export async function run(): Promise<SceneCloudProbeReport> {
             pixels.every((value) => (value & 0x7c00) !== 0x7c00),
             `finite planet ${actorId} ${quality} volume`
           )
+          if (actorId === 83 && quality === 'medium' && altitudeMeters > top) {
+            await absoluteCost(body, 'yavin-iv-above')
+            await verifyVisibleDepth('yavin-iv-visible-depth')
+            cases.push('yavin-iv-depth')
+          }
           await checkpoint(`planet-${actorId}-${quality}-${altitudeMeters}`, body, {
             budget: await assertBudget(),
             historySize: [target.width, target.height]
           })
         }
       }
+      await inspectDescent(body)
       move(body, (top + config.lod.cutoffDistanceMeters + 100000) / 1000)
       await wait(
         `planet-${actorId}-outside-cutoff`,
         () => !privateField(runtime, 'backend') && runtime.diagnostics.effectiveWeight === 0
       )
-      await checkpoint(`planet-${actorId}-far`, body, { budget: await assertBudget() })
+      assert(!privateField(runtime, 'prepared'), 'release weather after leaving ' + actorId)
+      await checkpoint(`planet-${actorId}-far`, body, {
+        budget: await assertBudget(),
+        bytes: activeBytes(runtime, e.postprocessing)
+      })
       cases.push(`planet-profile-${actorId}`)
     }
     for (const actorId of [6, 11, 12, 13, 29]) await verifyPlanetProfile(actorId)
@@ -1185,7 +1323,7 @@ export async function run(): Promise<SceneCloudProbeReport> {
     for (const [scenarioId, actorIds] of [
       [3, [57]],
       [4, [63, 64]],
-      [5, [82]],
+      [5, [82, 83]],
       [12, [120]],
       [13, [130]]
     ] as const) {
@@ -1215,9 +1353,10 @@ export async function run(): Promise<SceneCloudProbeReport> {
     )
     assert(
       !privateField(runtime, 'backend') && runtime.diagnostics.effectiveWeight === 0,
-      'active gravitational lens preserves the existing far-only compatibility fallback'
+      'active gravitational lens keeps the analytic giant deck without volume'
     )
     await checkpoint('sgr-a-cloud-lens-fallback', sgrPlanet)
+    await inspectDescent(sgrPlanet)
     cases.push('sgr-a-cloud-lens-fallback')
     e.renderCamera.position
       .copy(lens.object.getWorldPosition(new Vector3()))

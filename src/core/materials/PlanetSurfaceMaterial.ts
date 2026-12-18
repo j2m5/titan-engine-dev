@@ -95,6 +95,7 @@ abstract class PlanetSurfaceMaterial extends AbstractShaderMaterial {
     // переживает и updateMaterial(), и resetMaterial() без досборки
     this.baseDefines = {
       ...defines,
+      ...(model.getAttribute?.('id', -1) === 6 && { VENUS_CLOUD_TOPS: '1' }),
       ...(this.lightTint.active && { USE_LIGHT_TINT: '1' })
     }
     this.defines = { ...this.baseDefines }

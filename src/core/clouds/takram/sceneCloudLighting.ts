@@ -1,3 +1,5 @@
+import { giantExtinctionPerKm } from '../giantOptics'
+import { giantDescent } from '@/config/giantDescent'
 import type { CloudsEffect } from '@takram/three-clouds'
 import { Vector3, Vector4 } from 'three'
 import { MAX_OCCLUDERS } from '@/core/eclipse/eclipseMath'
@@ -259,6 +261,8 @@ ${sceneReferenceLighting ? sourceUniformsGlsl + sourceTintFunctions + sceneCloud
     sceneCloudEclipseStar: { value: new Vector3() },
     sceneCloudEclipseStarRadius: { value: 0 },
     sceneCloudEclipseUmbra: { value: Array.from({ length: MAX_OCCLUDERS }, () => new Vector4()) },
+    sceneCloudDensityOriginKm: { value: 0 },
+    sceneCloudDeckKm: { value: 0 },
     sceneCloudAtmosphereExposure: { value: 1 },
     sceneCloudAtmosphereHdrKnee: { value: 1 },
     ...(sceneReferenceLighting ? sourceUniforms : {})
@@ -298,6 +302,15 @@ ${sceneReferenceLighting ? sourceUniformsGlsl + sourceTintFunctions + sceneCloud
       uniforms.sceneCloudUnitsToMeters.value = depth.sceneUnitsToMeters
       uniforms.sceneCloudDatumKm.value = frame.datumRadiusMeters * 0.001
       uniforms.sceneCloudLightColor.value.set(frame.lightColor.r, frame.lightColor.g, frame.lightColor.b)
+      const giant = giantDescent(frame.actorId)
+      uniforms.sceneCloudDeckKm.value = giant?.deckKm ?? 0
+      if (giant) {
+        const depthKm = (frame.datumRadiusMeters - frame.camera.position.length()) * 0.001
+        const t = Math.min(1, Math.max(0, (depthKm - giant.deckKm) / (giant.darkKm - giant.deckKm)))
+        uniforms.sceneCloudLightColor.value.multiplyScalar(
+          (1 - t * t * (3 - 2 * t)) * Math.exp(-Math.max(0, depthKm - giant.deckKm) * giantExtinctionPerKm)
+        )
+      }
       uniforms.sceneCloudLambert.value = frame.lambert
       if (sceneReferenceLighting) {
         const light = frame.sceneLight
@@ -313,6 +326,7 @@ ${sceneReferenceLighting ? sourceUniformsGlsl + sourceTintFunctions + sceneCloud
         sourceUniforms.sceneCloudSourceDatumKm.value = light.datumRadiusKm
         sourceUniforms.sceneCloudSourceSunAngularRadius.value = light.sunAngularRadius
       }
+      uniforms.sceneCloudDensityOriginKm.value = atmosphere.config.densityOriginKm ?? 0
       uniforms.sceneCloudAtmosphereExposure.value = atmosphere.config.exposure ?? 10
       uniforms.sceneCloudAtmosphereHdrKnee.value = Math.max(0, atmosphere.config.hdrKnee ?? 1)
       const e = atmosphere.eclipse

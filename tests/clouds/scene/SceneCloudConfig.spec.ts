@@ -56,9 +56,20 @@ it('derives far only from an unambiguous explicit surface mask', () => {
   config.layers[0].pattern = { kind: 'mask', encoding: 'rgb-cloud-map', map: { resourceId: 37 } }
   expect(resolveSceneClouds(7, config, ids).far?.pattern.map.resourceId).toBe(37)
   config.layers.push({ ...structuredClone(config.layers[0]), id: 'upper' })
-  expect(resolveSceneClouds(7, config, ids)).toMatchObject({
-    state: 'configured',
-    far: null,
-    volume: { enabled: true }
-  })
+  expect(resolveSceneClouds(7, config, ids)).toMatchObject({ state: 'invalid', volume: null })
+  const farMap = { pattern: config.layers[0].pattern, mapping: config.mapping, color: config.layers[0].color }
+  const stack = { ...config, farMap }
+  expect(resolveSceneClouds(7, stack, ids).far).toEqual(farMap)
+  expect(resolveSceneClouds(7, { ...stack, farMap: null }, ids).state).toBe('invalid')
+  expect(
+    resolveSceneClouds(
+      7,
+      { ...stack, farMap: { ...farMap, mapping: { ...config.mapping, longitudeOffsetRadians: 1 } } },
+      ids
+    ).state
+  ).toBe('invalid')
+  const layers = Array.from({ length: 5 }, (_, i) => ({ ...config.layers[0], form: 'cirrus', id: String(i) }))
+  expect(resolveSceneClouds(7, { ...stack, layers }, ids).state).toBe('invalid')
+  expect(resolveSceneClouds(7, { ...stack, layers: layers.slice(1) }, ids).volume?.layers[3].form).toBe('cirrus')
+  expect(resolveSceneClouds(7, { ...stack, layers: [{ ...layers[1], form: 'mist' }] }, ids).state).toBe('invalid')
 })

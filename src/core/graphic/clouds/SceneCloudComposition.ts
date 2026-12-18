@@ -1,3 +1,4 @@
+import { withoutGiantSurface, type GiantView } from './giantView'
 import { Pass, type EffectComposer } from 'postprocessing'
 import {
   Color,
@@ -73,9 +74,45 @@ export class SceneCloudComposition {
       lensFront: Pick<LensFrontSorter, 'restore'>
     }
   ) {}
+  private ensureNear() {
+    if (!this.near) {
+      this.near = this.createNearEndpoint()
+      const css = this.cssSize ?? this.renderer.getSize(new Vector2())
+      this.near.composer.setSize(css.x, css.y, false)
+    }
+    return this.near
+  }
+
+  /** Render the analytic deck during a partial orbital transition even if
+   * no cloud material, weather source or atmosphere slot is ready. */
+  public prepareGiant(view: GiantView, snapshot: AtmosphereFrameSnapshot, delta: number) {
+    const target = this.renderer.getRenderTarget(),
+      face = this.renderer.getActiveCubeFace(),
+      mip = this.renderer.getActiveMipmapLevel()
+    try {
+      const near = this.ensureNear()
+      near.atmosphere.setGiantView(view)
+      near.atmosphere.setFrame(snapshot)
+      near.atmosphere.setCloudOverlay(null)
+      withoutGiantSurface(view, () => near.composer.render(delta))
+      if (!near.capture.texture) return null
+      this.runtime.recordPasses({ nearRenders: 1 })
+      return { texture: near.capture.texture, weight: view.nearWeight }
+    } catch (error) {
+      this.runtime.invalidate('error', error)
+      return null
+    } finally {
+      this.near?.lensFront.restore()
+      this.near?.atmosphere.setGiantView(null)
+      this.near?.atmosphere.setFrame(null)
+      this.renderer.setRenderTarget(target, face, mip)
+    }
+  }
+
   public prepare(
     plan: CloudFramePlan,
-    frameSnapshot: AtmosphereFrameSnapshot
+    frameSnapshot: AtmosphereFrameSnapshot,
+    giant: GiantView | null = null
   ): { output: SceneCloudOutput; texture: Texture; weight: number } | null {
     const renderer = this.renderer,
       target = renderer.getRenderTarget(),
@@ -123,11 +160,7 @@ export class SceneCloudComposition {
         this.gpuReady = true
       }
       this.depth ??= new SceneCloudDepth(renderer, this.scene)
-      if (!this.near) {
-        this.near = this.createNearEndpoint()
-        const css = this.cssSize ?? renderer.getSize(new Vector2())
-        this.near.composer.setSize(css.x, css.y, false)
-      }
+      this.near = this.ensureNear()
       const input = this.near.composer.inputBuffer
       const backendReady = this.runtime.prepareVolume(renderer, input, plan, (cascades) =>
         this.prepareReceivers(plan, input, cascades)
@@ -147,6 +180,11 @@ export class SceneCloudComposition {
         return null
       }
       this.runtime.useEndpoint(plan, output, this.gpuReady)
+      if (giant)
+        this.near.atmosphere.setGiantView(
+          giant,
+          Math.min(1, this.runtime.diagnostics.effectiveWeight / Math.max(1e-8, plan.requestedWeight))
+        )
       this.near.atmosphere.setFrame(frameSnapshot)
       this.near.atmosphere.setCloudOverlay(output)
       this.runtime.recordPasses({ nearRenders: 1 })
@@ -179,7 +217,7 @@ export class SceneCloudComposition {
         gl.flush()
         return this.runtime.deferVolume(plan)
       }
-      return { output, texture, weight: this.runtime.diagnostics.effectiveWeight }
+      return { output, texture, weight: giant?.nearWeight ?? this.runtime.diagnostics.effectiveWeight }
     } catch (error) {
       this.runtime.invalidate('error', error, evidence())
       return null
@@ -189,6 +227,7 @@ export class SceneCloudComposition {
         this.runtime.useEndpoint(null, null)
       } finally {
         this.near?.lensFront.restore()
+        if (giant) this.near?.atmosphere.setGiantView(null)
         this.near?.atmosphere.setCloudOverlay(null)
         this.near?.atmosphere.setFrame(null)
         this.camera.layers.mask = layers

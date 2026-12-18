@@ -22,6 +22,7 @@ export function createTitanCloudProfile(): EnabledCloudConfig {
     layers: [
       {
         id: 'titan-methane',
+        form: 'cumulus',
         // One visual tropospheric envelope; orange aerosol haze stays in the atmosphere.
         baseAltitudeMeters: 12000,
         thicknessMeters: 18000,
@@ -30,7 +31,7 @@ export function createTitanCloudProfile(): EnabledCloudConfig {
         color: map.color,
         detail: {
           seed: 0x54697461,
-          shapeScaleMeters: 20000,
+          shapeScaleMeters: 76000,
           erosionScaleMeters: 1800,
           erosionStrength: 0.5,
           verticalProfileBias: 0.65

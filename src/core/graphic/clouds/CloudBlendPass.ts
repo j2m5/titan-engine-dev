@@ -5,7 +5,7 @@ import { CloudProgramWarmup } from '@/core/clouds/takram/CloudProgramWarmup'
 export class CloudBlendPass extends Pass {
   private readonly warmup = new CloudProgramWarmup()
   private warmupStarted = false
-  private readonly neutral = new DataTexture(new Uint8Array(4), 1, 1)
+  private readonly neutral = new DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1)
   private readonly material = new ShaderMaterial({
     depthTest: false,
     depthWrite: false,
@@ -20,10 +20,12 @@ export class CloudBlendPass extends Pass {
     this.fullscreenMaterial = this.material
     this.setNear(null, 0)
   }
-  public setNear(texture: Texture | null, weight: number): void {
-    this.enabled = !!texture && weight > 0
-    this.material.uniforms.sceneCloudNear.value = texture ?? this.neutral
-    this.material.uniforms.sceneCloudWeight.value = texture ? Math.max(0, Math.min(1, weight)) : 0
+  private black = false
+  public setNear(texture: Texture | null, weight: number, black = false): void {
+    this.black = black
+    this.enabled = black || (!!texture && weight > 0)
+    this.material.uniforms.sceneCloudNear.value = black ? this.neutral : (texture ?? this.neutral)
+    this.material.uniforms.sceneCloudWeight.value = black ? 1 : texture ? Math.max(0, Math.min(1, weight)) : 0
   }
   public prepare(renderer: WebGLRenderer, input: WebGLRenderTarget): boolean {
     if (!this.warmupStarted) {
@@ -51,8 +53,11 @@ export class CloudBlendPass extends Pass {
     inputBuffer: WebGLRenderTarget,
     outputBuffer: WebGLRenderTarget
   ): void {
+    // A clear alone leaves the previous resolved texture in an MSAA target.
+    // Draw the opaque black texel through the normal HDR path to force resolve.
     this.material.uniforms.inputBuffer.value = inputBuffer.texture
     renderer.setRenderTarget(this.renderToScreen ? null : outputBuffer)
+    if (this.black) renderer.clearDepth()
     renderer.render(this.scene, this.camera)
   }
   public override dispose(): void {

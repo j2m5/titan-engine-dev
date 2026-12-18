@@ -28,7 +28,8 @@ const report = await withCloudProbeBrowser(
     const results = {}
     for (const name of probe === 'all' ? Object.keys(probes) : [probe]) {
       const [file, method, expected, minimumChecks] = probes[name]
-      const result = await evaluate(`import('/tests/clouds/earth/${file}.gpu.ts').then(m => m.${method}())`)
+      const result = await evaluate(`import('/tests/clouds/earth/${file}.gpu.ts').then(m => m.${method}())`, 600000)
+      console.log(JSON.stringify({ completedProbe: name, checks: result.checks }))
       if (
         result.name !== expected ||
         result.checks < minimumChecks ||
@@ -126,7 +127,8 @@ if (!args.length)
       for (const view of ['orbit', 'approach', 'above']) {
         await fresh(`document.querySelector('[data-view="${view}"]').click()`)
         performance[view] = await evaluate(
-          `(async()=>{const root=document.querySelector('#earth-cloud-lab');let last;for(let i=0;i<31;i++)last=await new Promise(requestAnimationFrame);const before={...root.dataset};const samples=[];for(let i=0;i<120;i++){const now=await new Promise(requestAnimationFrame);samples.push(now-last);last=now}const sorted=[...samples].sort((a,b)=>a-b);return {median:sorted[59],p95:sorted[113],samples,before,after:{...root.dataset},quality:document.querySelector('#quality').value,width:innerWidth,height:innerHeight,dpr:devicePixelRatio}})()`
+          `(async()=>{const root=document.querySelector('#earth-cloud-lab');let last;for(let i=0;i<31;i++)last=await new Promise(requestAnimationFrame);const before={...root.dataset};const samples=[];for(let i=0;i<120;i++){const now=await new Promise(requestAnimationFrame);samples.push(now-last);last=now}const sorted=[...samples].sort((a,b)=>a-b);return {median:sorted[59],p95:sorted[113],samples,before,after:{...root.dataset},quality:document.querySelector('#quality').value,width:innerWidth,height:innerHeight,dpr:devicePixelRatio}})()`,
+          600000
         )
         const result = performance[view]
         result.counterSampling = 'periodic telemetry snapshots; not synchronized to RAF interval boundaries'
@@ -148,6 +150,13 @@ if (!args.length)
         requests.some((url) => /^https?:/.test(url) && new URL(url).origin !== new URL(pageUrl).origin)
       )
         throw new Error(`Nonlocal/missing Earth assets ${JSON.stringify(requests)}`)
+      for (const key of ['A', 'B', 'V', 'G', 'clear', 'overcast']) {
+        const pose = await fresh(
+          `const q=document.querySelector('#form-view'); q.value='${key}';q.dispatchEvent(new Event('change'))`
+        )
+        if (pose.volumeState !== 'ready') throw new Error('Missing volume at ' + key)
+        await screenshot('form-' + key)
+      }
       return { views, performance, images, farToggle: true, flyThrough, gpu }
     }
   )

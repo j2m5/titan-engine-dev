@@ -1,3 +1,4 @@
+import { giantDescent } from '@/config/giantDescent'
 import { cloudShellDistance, cloudVolumeOpacity } from '@/core/clouds/cloudLod'
 import { createJupiterCloudProfile } from '@/core/clouds/profiles/jupiterCloudProfile'
 
@@ -18,7 +19,7 @@ export function cloudOpacityAtAltitude(altitude: number, range: CloudDistanceRan
   if (!Number.isFinite(range.full) || !Number.isFinite(range.cutoff) || range.full < 0 || range.cutoff <= range.full) {
     throw new Error('Дальность отключения должна быть больше расстояния полного объёма.')
   }
-  return cloudVolumeOpacity(cloudShellDistance(altitude, profile.layers), {
+  return cloudVolumeOpacity(cloudShellDistance(altitude, profile.layers, -1000 * giantDescent(10)!.limitKm), {
     fullDistanceMeters: range.full,
     cutoffDistanceMeters: range.cutoff
   })

@@ -1,3 +1,39 @@
+import { DataUtils, DepthFormat, DepthStencilFormat, UnsignedShortType, TextureUtils, type Texture } from 'three'
+
+/** Resident texel payload, excluding allocator padding and driver bookkeeping. */
+export function cloudTextureBytes(textures: Iterable<Texture>): number {
+  let total = 0
+  for (const texture of new Set(textures)) {
+    const { width, height, depth = 1 } = texture.image as { width: number; height: number; depth?: number }
+    if (texture.format === DepthFormat || texture.format === DepthStencilFormat) {
+      total += width * height * depth * (texture.type === UnsignedShortType ? 2 : 4)
+      continue
+    }
+    const levels = texture.generateMipmaps ? 1 + Math.floor(Math.log2(Math.max(width, height))) : 1
+    for (let i = 0; i < levels; ++i) {
+      total +=
+        TextureUtils.getByteLength(Math.max(1, width >> i), Math.max(1, height >> i), texture.format, texture.type) *
+        depth
+    }
+  }
+  return total
+}
+
+/** Measured outside the timer interval. Ignore colour, illumination and the scene behind the overlay. */
+export function cloudAlphaStats(pixels: Uint16Array) {
+  if (!pixels.length || pixels.length % 4) throw new Error('Expected complete RGBA16F pixels')
+  let visible = 0,
+    sum = 0
+  for (let i = 3; i < pixels.length; i += 4) {
+    const alpha = DataUtils.fromHalfFloat(pixels[i])
+    if (!Number.isFinite(alpha)) throw new Error('Invalid cloud alpha')
+    if (alpha >= 0.1) visible++
+    sum += Math.max(0, Math.min(1, alpha))
+  }
+  const count = pixels.length / 4
+  return { visibleFraction: visible / count, meanOpacity: sum / count }
+}
+
 export interface GpuSample {
   frame: number
   ms: number

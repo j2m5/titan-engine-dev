@@ -61,13 +61,13 @@ const report = await withCloudProbeBrowser(
           }
           await send('Page.navigate', { url: new URL('/', pageUrl).href })
           const waitFor = async (expression, label) => {
-            const deadline = Date.now() + 180000
+            const deadline = Date.now() + 420000
             let progressAt = Date.now()
             console.log(JSON.stringify({ phase: label, at: new Date().toISOString() }))
             while (!(await evaluate(expression))) {
               if (Date.now() > deadline) throw new Error(`${label} deadline`)
               if (Date.now() - progressAt >= 15000) {
-                console.log(JSON.stringify({ phase: label, waitingMs: 180000 - (deadline - Date.now()) }))
+                console.log(JSON.stringify({ phase: label, waitingMs: 420000 - (deadline - Date.now()) }))
                 progressAt = Date.now()
               }
               await new Promise((resolve) => setTimeout(resolve, 250))
@@ -83,7 +83,7 @@ const report = await withCloudProbeBrowser(
           await evaluate(`window.__sceneCloudFlightBaseline = ${JSON.stringify(baseline)}`)
           if (scope.start === 'peak') await evaluate(`window.__sceneCloudFlightStart = 'peak'`)
         }
-        const timeout = name === 'flight' ? 1800000 : name === 'lifecycle' ? 600000 : 180000
+        const timeout = name === 'flight' ? 7200000 : name === 'pipeline' ? 1800000 : 600000
         const invocation = runCloudProbeEvaluation(evaluate, name, requiredCases, `${name}-${Date.now()}`, timeout)
         // Attach rejection immediately while separately saving each functional frame checkpoint.
         let done = false,

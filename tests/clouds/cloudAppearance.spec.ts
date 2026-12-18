@@ -11,6 +11,7 @@ import {
   Matrix3,
   Matrix4
 } from 'three'
+import { cloudLayersAtBottom, applyPlanetCloudLayer } from '@/core/clouds/takram/planetCloudAdapter'
 import { validCloudConfig } from './cloudFixtures'
 import { resolveCloudConfig } from '@/core/clouds/validateCloudConfig'
 import { prepareCloudAppearanceTextures } from '@/core/clouds/appearance/cloudAppearanceTextures'
@@ -146,7 +147,7 @@ describe('cloud appearance', () => {
     original.dispose()
     effect.dispose()
   })
-  it('accepts surface-map mask and rejects mismatched pairs, unsupported patterns and multiple layers', () => {
+  it('accepts surface-map mask and rejects mismatched pairs, unsupported patterns and excessive layers', () => {
     const config = validCloudConfig()
     const pattern = config.layers[0].pattern
     if (pattern.kind !== 'appearance') throw new Error('fixture')
@@ -168,7 +169,31 @@ describe('cloud appearance', () => {
     }
     const multiple = validCloudConfig()
     multiple.layers.push({ ...multiple.layers[0], id: 'second' })
+    expect(() => assertCloudAppearanceSupport(multiple)).not.toThrow()
+    multiple.layers = Array.from({ length: 5 }, (_, i) => ({ ...multiple.layers[0], id: String(i) }))
     expect(() => assertCloudAppearanceSupport(multiple)).toThrow(/unsupported/i)
+  })
+  it('moves each layer only once and keeps the fourth shadow channel', () => {
+    const c = validCloudConfig()
+    c.layers = Array.from({ length: 4 }, (_, i) => ({
+      ...c.layers[0],
+      id: String(i),
+      castsShadow: i === 3,
+      baseAltitudeMeters: 1000 * i,
+      thicknessMeters: 500,
+      extinctionPerMeter: (i + 1) * 0.001
+    }))
+    const fx = new CloudsEffect(new PerspectiveCamera())
+    try {
+      applyPlanetCloudLayer(fx, cloudLayersAtBottom(c, 7000000, 6998000))
+      expect(fx.cloudLayers.map((l) => l.altitude)).toEqual([2000, 3000, 4000, 5000])
+      expect(fx.cloudLayers.map((l) => l.shadow)).toEqual([false, false, false, true])
+      expect(fx.cloudLayers[3].channel).toBe('a')
+      expect(fx.cloudLayers[0].densityScale * fx.scatteringCoefficient).toBeCloseTo(0.001, 7)
+      expect(c.layers[0].baseAltitudeMeters).toBe(0)
+    } finally {
+      fx.dispose()
+    }
   })
   it('owns only derived textures and preserves shared source parameters', () => {
     const original = source()

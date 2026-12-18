@@ -202,8 +202,14 @@ it('rejects duplicate ids but accepts multiple distinct layers', () => {
 })
 it('builds a usable Jupiter profile with fresh nested data', () => {
   const profile = createJupiterCloudProfile()
-  expect(resolveCloudConfig(profile, new Set([32])).state).toBe('configured')
-  expect(profile).toEqual({ ...validCloudConfig(), powderScale: 0.4 })
+  expect(resolveCloudConfig(profile, new Set([32])).state).toBe('invalid')
+  expect(resolveCloudConfig(profile, new Set([32]), -500000).state).toBe('configured')
+  const legacy = validCloudConfig().layers[0]
+  expect(profile.layers[0]).toMatchObject({
+    ...legacy,
+    detail: { ...legacy.detail, shapeScaleMeters: 78000, erosionScaleMeters: 5900, stretch: 3.8 }
+  })
+  expect(profile.powderScale).toBe(0.4)
   profile.layers[0].detail.seed = 1
   expect(createJupiterCloudProfile().layers[0].detail.seed).toBe(0x4a757069)
 })

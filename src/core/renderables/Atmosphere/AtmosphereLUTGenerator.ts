@@ -686,6 +686,7 @@ class AtmosphereLUTGenerator {
     ensure('u_sun_angular_radius', 0)
     ensure('u_bottom_radius', 0)
     ensure('u_top_radius', 0)
+    ensure('u_density_origin', 0)
     ensure('u_rayleigh_layer0')
     ensure('u_rayleigh_layer1')
     ensure('u_rayleigh_scattering')
@@ -707,6 +708,7 @@ class AtmosphereLUTGenerator {
     u.u_sun_angular_radius.value = config.sunAngularRadius
     u.u_bottom_radius.value = config.bottomRadius
     u.u_top_radius.value = config.topRadius
+    u.u_density_origin.value = config.densityOriginKm ?? 0
     u.u_rayleigh_layer0.value = toArr(config.rayleighDensity[0])
     u.u_rayleigh_layer1.value = toArr(config.rayleighDensity[1])
     u.u_rayleigh_scattering.value = new Vector3(...config.rayleighScattering)

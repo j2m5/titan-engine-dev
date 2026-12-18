@@ -1,3 +1,5 @@
+import type { CloudForm } from '../CloudConfig'
+import { cloudFormsGLSL } from './cloudFormsShader'
 export function replaceExactlyOnce(
   source: string,
   anchor: string | RegExp,
@@ -37,7 +39,7 @@ const mipShader = `float getMipLevel(const vec2 uv) {
 const weatherShader = `WeatherSample sampleWeather(const vec2 uv, const float height, const float mipLevel) {
   WeatherSample weather;
   weather.heightFraction = remapClamped(vec4(height), minLayerHeights, maxLayerHeights);
-  vec4 localWeather = vec4(textureLod(localWeatherTexture, uv, mipLevel).r, 0.0, 0.0, 0.0);
+  vec4 localWeather = textureLod(localWeatherTexture, uv, mipLevel) * cloudActiveLayers;
   #ifdef SHADOW
   localWeather *= shadowLayerMask;
   #endif
@@ -50,12 +52,29 @@ uniform sampler2D cloudColorTexture;
 uniform vec3 cloudConstantColor;
 uniform float cloudColorStrength;
 uniform float cloudColorMipBias;
+uniform vec3 cloudLayerTint[4];
+uniform vec4 cloudLayerStrength;
 `
 
-export function adaptCloudAppearanceShader(source: string, pass: 'cloud' | 'shadow', adaptiveRayStep = false): string {
+export function adaptCloudAppearanceShader(
+  source: string,
+  pass: 'cloud' | 'shadow',
+  count = 1,
+  forms?: readonly (CloudForm | undefined)[],
+  adaptiveRayStep = false
+): string {
   let shader = replaceExactlyOnce(source, /vec2 getGlobeUv\([^]*?\}/g, geographyShader, pass, 'getGlobeUv')
   shader = replaceExactlyOnce(shader, /float getMipLevel\([^]*?\}/g, mipShader, pass, 'getMipLevel')
-  shader = replaceExactlyOnce(shader, /WeatherSample sampleWeather\([^]*?\}/g, weatherShader, pass, 'sampleWeather')
+  shader = replaceExactlyOnce(
+    shader,
+    /WeatherSample sampleWeather\([^]*?\}/g,
+    weatherShader.replace(
+      'cloudActiveLayers',
+      'vec4(' + [0, 1, 2, 3].map((i) => (i < count ? '1.0' : '0.0')).join(',') + ')'
+    ),
+    pass,
+    'sampleWeather'
+  )
   shader = replaceExactlyOnce(
     shader,
     '(position + evolution + turbulence) * shapeRepeat',
@@ -70,6 +89,29 @@ export function adaptCloudAppearanceShader(source: string, pass: 'cloud' | 'shad
     pass,
     'erosion position'
   )
+  shader = replaceExactlyOnce(
+    shader,
+    'media.weight = density / densitySum;',
+    'media.weight = density / max(densitySum, 1e-12);',
+    pass,
+    'zero density'
+  )
+  if (forms) {
+    shader = replaceExactlyOnce(
+      shader,
+      'struct WeatherSample {',
+      cloudFormsGLSL(forms) + '\nstruct WeatherSample {',
+      pass,
+      'cloud forms'
+    )
+    shader = replaceExactlyOnce(
+      shader,
+      / {2}vec4 density = weather\.density;[^]*?(?= {2}\/\/ Apply the density profiles\.)/g,
+      '  vec4 density = cloudFormDensity(cloudECEFToPlanet * position, weather.heightFraction, weather.density, mipLevel);\n',
+      pass,
+      'layer shapes'
+    )
+  }
   if (pass === 'cloud') {
     if (adaptiveRayStep) {
       // Grazing rays can exhaust the iteration budget before reaching clouds.
@@ -83,6 +125,49 @@ export function adaptCloudAppearanceShader(source: string, pass: 'cloud' | 'shad
         'primary march step'
       )
     }
+    // At a boundary Float32 can put the entry just behind the eye while
+    // cameraHeight still selects the exterior branch. Keep the forward
+    // part of the ray. A negative exit still rejects a missed shell.
+    shader = replaceExactlyOnce(
+      shader,
+      'nearFar = vec2(intersections.first.z, intersections.second.z);',
+      'nearFar = vec2(max(0., intersections.first.z), intersections.second.z);',
+      pass,
+      'upper shell entry'
+    )
+    shader = replaceExactlyOnce(
+      shader,
+      'nearFar = vec2(intersections.second.y, intersections.second.z);',
+      'nearFar = vec2(max(0., intersections.second.y), intersections.second.z);',
+      pass,
+      'lower shell entry'
+    )
+    if (count > 1)
+      shader = replaceExactlyOnce(
+        shader,
+        /if \(insideLayerIntervals\(height\)\) \{[^]*?continue;/g,
+        `if (insideLayerIntervals(height)) {
+      // Travel on the existing sampling grid to the first nonempty shell.
+      // An arbitrary long step here misses a different amount of the next
+      // deck in adjacent rays, visible as concentric arcs.
+      int k = height > minIntervalHeights.x && height < maxIntervalHeights.x ? 0
+            : height > minIntervalHeights.y && height < maxIntervalHeights.y ? 1 : 2;
+      float r = length(position);
+      float b = dot(position, rayDirection);
+      // Factored squares and rationalised roots keep shallow gaps accurate.
+      float lo = height - minIntervalHeights[k];
+      float hi = maxIntervalHeights[k] - height;
+      float inner = lo * (2. * r - lo);
+      float outer = hi * (2. * r + hi);
+      float outerRoot = sqrt(b * b + outer);
+      float travel = b < 0. && b * b >= inner
+        ? inner / (-b + sqrt(max(0., b * b - inner)))
+        : (b > 0. ? outer / (outerRoot + b) : outerRoot - b);
+      rayDistance += (floor(travel / stepSize) + 1.) * stepSize;
+      continue;`,
+        pass,
+        'inter-layer gap'
+      )
     shader = replaceExactlyOnce(
       shader,
       'uniform mat3 cloudECEFToPlanet;',
@@ -96,7 +181,14 @@ export function adaptCloudAppearanceShader(source: string, pass: 'cloud' | 'shad
       `vec3 cloudColor = cloudUseColorMap
         ? textureLod(cloudColorTexture, uv, max(0.0, mipLevel + cloudColorMipBias)).rgb
         : cloudConstantColor;
-      vec3 cloudAlbedo = mix(vec3(1.0), clamp(cloudColor, 0.0, 1.0), cloudColorStrength);
+      ${
+        count === 1
+          ? 'vec3 cloudAlbedo = mix(vec3(1.0), clamp(cloudColor, 0.0, 1.0), cloudColorStrength);'
+          : `vec3 cloudAlbedo = vec3(0.0);
+      for (int i=0; i<4; ++i) {
+        cloudAlbedo += media.weight[i] * mix(cloudLayerTint[i],clamp(cloudColor,0.0,1.0),cloudLayerStrength[i]);
+      }`
+      }
       radiance *= media.scattering * cloudAlbedo;`,
       pass,
       'scattering color'

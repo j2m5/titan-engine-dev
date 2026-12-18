@@ -89,6 +89,27 @@ describe('postprocessing cloud lifecycle', () => {
       [[960, 540], 2, 0]
     ])
   })
+  it('retains the shared near composer while a giant transition still needs it with clouds off', () => {
+    const f = fixture()
+    const giantView = vi.fn().mockReturnValue({ nearWeight: 0.5, black: false })
+    Object.assign(f.runtime, { isEnabled: false, giantView })
+    const composition = {
+      prepareGiant: vi.fn(() => ({ texture: f.composer.outputBuffer.texture, weight: 0.5 })),
+      releaseVolumeResources: vi.fn(),
+      cancelPreparation: vi.fn(),
+      dispose: vi.fn()
+    }
+    Object.assign(f.pp, { composition })
+    vi.spyOn(f.pp['blend'], 'prepare').mockReturnValue(true)
+    f.pp.render()
+    f.pp.render()
+    expect(composition.prepareGiant).toHaveBeenCalledTimes(2)
+    expect(composition.releaseVolumeResources).not.toHaveBeenCalled()
+    giantView.mockReturnValue(null)
+    f.pp.render()
+    expect(composition.releaseVolumeResources).toHaveBeenCalledOnce()
+    f.pp.dispose()
+  })
   it('explicit jumps invalidate history; scenario teardown cancels jobs', () => {
     const f = fixture()
     f.pp.invalidateCloudHistory()

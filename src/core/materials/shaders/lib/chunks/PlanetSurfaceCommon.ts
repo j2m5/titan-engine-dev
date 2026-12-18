@@ -113,6 +113,15 @@ export const planetSurfaceFragmentPars = `
     #endif
 `
 
+export const planetSurfaceDiffuse = `
+      #if defined(VENUS_CLOUD_TOPS) && defined(SCENE_CLOUD_NEAR)
+        // Linear mean of resource 22. Leave terrain relief, AO and shadowing intact.
+        vec3 diffuseSample = vec3(0.71247, 0.50645, 0.23394);
+      #else
+        vec3 diffuseSample = texture2D(diffuseMap, uv).rgb;
+      #endif
+`
+
 /** Функции фрагментника: тинт солнца, облачный слой, закон реголита. */
 export const planetSurfaceFragmentFunctions = `
     #ifdef USE_SUN_TINT

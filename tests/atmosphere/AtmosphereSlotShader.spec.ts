@@ -67,7 +67,8 @@ describe('слот', () => {
   })
 
   it('каждое имя из SLOT_PARAM_NAMES объявлено юниформом слота', () => {
-    expect(SLOT_PARAM_NAMES).toHaveLength(17)
+    expect(SLOT_PARAM_NAMES).toHaveLength(18)
+    expect(SLOT_PARAM_NAMES).toContain('density_origin')
     for (const name of SLOT_PARAM_NAMES) {
       expect(slot).toMatch(new RegExp(`uniform \\w+ uSlot1_${name}(\\[5\\])?;`))
     }
@@ -144,8 +145,8 @@ describe('фрагмент эффекта', () => {
     expect(frag).not.toContain('vec4 clip = vec4(uv * 2.0 - 1.0, 1.0, 1.0);')
   })
 
-  it('uCount == 0 — копия входа до любых выборок', () => {
-    const early = frag.indexOf('if (uCount == 0) { outputColor = inputColor; return; }')
+  it('без атмосферы и покрова копирует вход до любых выборок', () => {
+    const early = frag.indexOf('if (uCount == 0 && giantRadius == 0.) { outputColor = inputColor; return; }')
     expect(early).toBeGreaterThan(-1)
     expect(early).toBeLessThan(frag.indexOf('texture2D(depthBuffer'))
   })

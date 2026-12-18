@@ -1,9 +1,11 @@
 /** Real Solar scene benchmark. Private access stays in test code, as in flight.gpu.ts. */
 import {
+  HalfFloatType,
   Mesh,
   Quaternion,
   Vector2,
   Vector3,
+  type Texture,
   type Clock,
   type PerspectiveCamera,
   type Scene,
@@ -20,7 +22,7 @@ import type { Postprocessing } from '@/core/graphic/Postprocessing'
 import type { CloudBodyEntry, CloudRegistry } from '@/core/services/CloudRegistry'
 import type { CloudQuality } from '@/core/clouds/SceneCloudConfig'
 import type { prepareCloudSource } from '@/core/clouds/appearance/prepareCloudSource'
-import { assertHardwareRenderer, collectGpuSamples } from './benchmarkTiming'
+import { cloudAlphaStats, cloudTextureBytes, assertHardwareRenderer, collectGpuSamples } from './benchmarkTiming'
 
 type View = 'above' | 'inside'
 type Stage = 'cloud-current' | 'cloud-resolve' | 'shadows' | 'depth' | 'frame'
@@ -49,10 +51,14 @@ type EffectAccess = {
 type AppAccess = { engine: EngineAccess; resourceObserver: { inFlight: Set<string> } }
 const field = <T>(owner: object, key: string): T => Reflect.get(owner, key) as T
 const raf = () => new Promise(requestAnimationFrame)
+const jupiterViews = {
+  above: { altitudeKm: 40, pitchDegrees: 8 },
+  inside: { altitudeKm: 20, pitchDegrees: 0 }
+} as const
 const views = { above: { altitudeKm: 12, pitchDegrees: 8 }, inside: { altitudeKm: 6, pitchDegrees: 0 } } as const
 // Fixed weather UV chosen by the earlier cloud-edge research. Never reselect a
 // cheaper region dynamically when assets change: record the source hash instead.
-const edge = { u: 0.488525390625, v: 0.68408203125 }
+const earthEdge = { u: 0.488525390625, v: 0.68408203125 }
 let session: { app: AppAccess; e: EngineAccess; body: CloudBodyEntry; restore(): void } | undefined
 
 function access() {
@@ -70,9 +76,12 @@ function effect() {
   return field<EffectAccess>(backend, 'effect')
 }
 
+const jupiterEdge = { u: 0.486, v: 0.39 }
+
 function surfaceNormal(body: CloudBodyEntry) {
+  const edge = body.actorId === 10 ? jupiterEdge : earthEdge
   const surface = body.getSurface()
-  if (!surface) throw new Error('Earth surface absent')
+  if (!surface) throw new Error('Planet surface absent')
   const theta = (1 - edge.v) * Math.PI,
     phi = edge.u * Math.PI * 2
   return new Vector3(
@@ -80,6 +89,23 @@ function surfaceNormal(body: CloudBodyEntry) {
     Math.cos(theta),
     Math.sin(theta) * Math.sin(phi)
   ).applyQuaternion(surface.getWorldQuaternion(new Quaternion()))
+}
+
+export function activeBytes(runtime: object, post: Postprocessing) {
+  const prepared = field<ReturnType<typeof prepareCloudSource> | null>(runtime, 'prepared')
+  const backend = field<object | null>(runtime, 'backend')
+  const fx = backend && field<EffectAccess | null>(backend, 'effect')
+  const composition = field<{ depth?: object; near?: { composer: object } } | null>(post, 'composition')
+  const textures: Texture[] = prepared ? [prepared.textures.weather] : []
+  for (const owner of [fx?.cloudsPass, fx?.shadowPass, composition?.depth, composition?.near?.composer]) {
+    if (!owner) continue
+    for (const target of Object.values(owner) as WebGLRenderTarget[]) {
+      if (!target?.isWebGLRenderTarget) continue
+      textures.push(...target.textures)
+      if (target.depthTexture) textures.push(target.depthTexture)
+    }
+  }
+  return cloudTextureBytes(textures)
 }
 
 export function snapshot() {
@@ -108,9 +134,11 @@ export function snapshot() {
     sourceGeneration: field<number>(runtime, 'generation'),
     diagnostics: runtime.diagnostics,
     inFlight: app.resourceObserver.inFlight.size,
+    pending: [...app.resourceObserver.inFlight],
     terrain,
     water,
     triangles,
+    bytes: activeBytes(runtime, e.postprocessing),
     memory: { ...e.renderer.info.memory },
     programs: e.renderer.info.programs?.length
   }
@@ -128,28 +156,34 @@ function signature(state: ReturnType<typeof snapshot>) {
 }
 
 async function settle() {
-  const { runtime } = access()
-  const deadline = performance.now() + 180000
+  const { runtime, body } = access()
+  let peakBytes = 0
+  const started = performance.now()
+  let preparedMs: number | null = null
+  const deadline = started + 420000
   let previous = '',
     consecutive = 0
   while (consecutive < 120) {
     await raf()
     const state = snapshot()
+    if (preparedMs === null && state.diagnostics.actorId === body.actorId && field(runtime, 'prepared'))
+      preparedMs = performance.now() - started
     if (runtime.error || ['error', 'context-lost'].includes(state.diagnostics.state))
       throw new Error(`Cloud readiness failed: ${String(runtime.error)} ${JSON.stringify(state)}`)
     if (performance.now() > deadline) throw new Error(`Cloud readiness deadline: ${JSON.stringify(state)}`)
+    peakBytes = Math.max(peakBytes, state.bytes)
     const key = signature(state)
     const ready =
-      state.diagnostics.actorId === 7 &&
+      state.diagnostics.actorId === body.actorId &&
       state.diagnostics.state === 'active' &&
       runtime.activeQuality === state.quality &&
       state.diagnostics.effectiveWeight === 1 &&
       state.inFlight === 0 &&
-      state.terrain > 0 &&
-      state.water > 0
+      (body.actorId === 10 || (state.terrain > 0 && state.water > 0))
     consecutive = ready && key === previous ? consecutive + 1 : 0
     previous = key
   }
+  return { peakBytes, preparedMs, settledMs: performance.now() - started }
 }
 
 export async function prepare(quality: CloudQuality) {
@@ -211,16 +245,22 @@ export async function prepare(quality: CloudQuality) {
     epoch: 2451545,
     renderDelta: 1 / 60,
     renderElapsed: 64,
-    edge,
-    radiusMeters: body.datumRadiusMeters
+    earthEdge,
+    jupiterEdge
   }
 }
 
-export async function setCase(quality: CloudQuality, view: View) {
+export async function setCase(quality: CloudQuality, view: View, target: 'earth' | 'jupiter' = 'earth') {
   if (!Object.hasOwn(views, view)) throw new Error(`Unknown benchmark view: ${view}`)
-  const { e, body, runtime } = access()
+  const { e, runtime } = access()
+  const actorId = target === 'jupiter' ? 10 : 7
+  const body = e.sceneManager.factory.cloudRegistry.entries().find((b) => b.actorId === actorId)
+  if (!session || !body) throw new Error('Unregistered ' + target)
+  session.body = body
+  const beforeBytes = activeBytes(runtime, e.postprocessing)
+  const poses = actorId === 10 ? jupiterViews : views
   settingsStore.setCloudQuality(quality)
-  const { altitudeKm, pitchDegrees } = views[view]
+  const { altitudeKm, pitchDegrees } = poses[view]
   e.scene.updateMatrixWorld(true)
   const center = body.object.getWorldPosition(new Vector3()),
     normal = surfaceNormal(body)
@@ -237,17 +277,26 @@ export async function setCase(quality: CloudQuality, view: View) {
   e.renderCamera.updateMatrixWorld(true)
   e.cameraCollision.reset()
   e.postprocessing.invalidateCloudHistory()
-  await settle()
+  const preparation = await settle()
   const prepared = field<ReturnType<typeof prepareCloudSource>>(runtime, 'prepared')
   const { width, height, data } = prepared.textures.weather.image
   if (!data) throw new Error('Prepared weather pixels absent')
   const hash = await crypto.subtle.digest('SHA-256', new Uint8Array(data.buffer, data.byteOffset, data.byteLength))
   const sha256 = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('')
   const pass = effect().cloudsPass
+  const history = pass.historyRenderTarget
+  if (history.texture.type !== HalfFloatType) throw new Error('Expected RGBA16F cloud history')
+  const rgba = new Uint16Array(history.width * history.height * 4)
+  e.renderer.readRenderTargetPixels(history, 0, 0, history.width, history.height, rgba)
   return {
+    coverage: cloudAlphaStats(rgba),
     quality,
     view,
-    ...views[view],
+    actorId,
+    beforeBytes,
+    ...preparation,
+    radiusMeters: body.datumRadiusMeters,
+    ...poses[view],
     normal: normal.toArray(),
     sunCosine: normal.dot(center.clone().negate().normalize()),
     weather: { width, height, sha256 },

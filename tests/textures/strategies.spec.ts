@@ -27,6 +27,22 @@ function bitmapLoaderReturning(bitmap: ImageBitmap) {
 }
 
 describe('ImageBitmapStrategy', () => {
+  const localCoverage = import.meta.glob<string>(
+    [
+      '/storage/images/textures/planets/StarWars/yavin/iv/yavin4_coverage.png',
+      '/storage/images/textures/planets/titan/titan_methane_coverage.png'
+    ],
+    { eager: true, query: '?url', import: 'default' }
+  )
+  for (const [file, url] of Object.entries(localCoverage)) {
+    const path = file.slice('/storage/images/textures/'.length)
+    it('загружает собранную карту до публикации в хранилище ' + path, async () => {
+      const loader = bitmapLoaderReturning({ close: vi.fn() } as unknown as ImageBitmap)
+      const texture = await new ImageBitmapStrategy(loader).load({ ...single(path), resourceType: 'cloud' })
+      expect(loader.loadAsync).toHaveBeenCalledWith(url, undefined, expect.anything())
+      texture.dispose()
+    })
+  }
   it('берёт одиночные растровые пути', () => {
     const strategy = new ImageBitmapStrategy(bitmapLoaderReturning({} as ImageBitmap))
 
@@ -61,7 +77,7 @@ describe('ImageBitmapStrategy', () => {
 
 describe('CubeStrategy', () => {
   it('берёт ровно шестёрку граней', () => {
-    const loader = { loadAsync: vi.fn(async () => ({ close: vi.fn() } as unknown as ImageBitmap)) }
+    const loader = { loadAsync: vi.fn(async () => ({ close: vi.fn() }) as unknown as ImageBitmap) }
     const strategy = new CubeStrategy(loader)
 
     expect(strategy.supports(cube())).toBe(true)
@@ -69,7 +85,7 @@ describe('CubeStrategy', () => {
   })
 
   it('отдаёт загрузчику все шесть путей в исходном порядке', async () => {
-    const loadAsync = vi.fn(async (_url: string) => ({ close: vi.fn() } as unknown as ImageBitmap))
+    const loadAsync = vi.fn(async (_url: string) => ({ close: vi.fn() }) as unknown as ImageBitmap)
     const strategy = new CubeStrategy({ loadAsync })
 
     const texture = await strategy.load(cube())

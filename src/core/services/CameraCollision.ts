@@ -1,3 +1,4 @@
+import { giantDescent } from '@/config/giantDescent'
 import { Matrix4, Object3D, PerspectiveCamera, Ray, Sphere, Vector3 } from 'three'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 import type { SceneObserver } from '@/core/services/SceneObserver'
@@ -15,6 +16,7 @@ import type { SurfaceProbe } from '@/core/libs/surfaceCamera'
 import { boulderObstaclesFor } from '@/core/terrain/TerrainBoulderObstacles'
 
 export type Collider = {
+  giant?: boolean
   object: Object3D
   radius: number
   heightField?: TerrainHeightField
@@ -82,6 +84,11 @@ export function collectColliders(objects: Object3D[]): Collider[] {
     const waterLevelMeters = heightField ? readWaterLevelMeters(model) : undefined
 
     seen.add(model)
+    const giant = !heightField && object.userData.type === 'planet' ? giantDescent(model.getAttribute?.('id') ?? -1) : null
+    if (giant && radius > giant.limitKm) {
+      colliders.push({ object, radius: toThreeJSUnits(radius - giant.limitKm), giant: true })
+      continue
+    }
     colliders.push(
       heightField
         ? {
@@ -355,6 +362,16 @@ class CameraCollision {
         return
       }
 
+      // In the opaque interior a gap would allow the camera to oscillate
+      // between the stop and that gap. Preserve outward and tangent travel.
+      if (hit.collider.giant) {
+        this.remainder.copy(position).sub(hit.contact)
+        const inward = Math.min(0, this.remainder.dot(hit.normal))
+        this.remainder.addScaledVector(hit.normal, -inward)
+        this.origin.copy(hit.contact)
+        position.copy(this.origin).add(this.remainder)
+        continue
+      }
       const epsilon = hit.meshContact
         ? Math.max(MESH_CONTACT_GAP, 4 * Number.EPSILON * hit.contact.manhattanLength())
         : hit.collider.radius * RELATIVE_CONTACT_EPSILON
@@ -418,6 +435,23 @@ class CameraCollision {
         collider.object.getWorldPosition(this.sphere.center)
         this.sphere.radius = collider.radius
 
+        if (collider.giant) {
+          this.hitNormal.subVectors(this.ray.origin, this.sphere.center)
+          const distance = this.hitNormal.length()
+          const tolerance = 8 * Number.EPSILON * Math.max(1, collider.radius, this.sphere.center.length())
+          if (distance <= collider.radius + tolerance) {
+            if (distance === 0) this.hitNormal.set(0, 0, 1)
+            else this.hitNormal.divideScalar(distance)
+            if (distance >= collider.radius - tolerance && this.ray.direction.dot(this.hitNormal) >= -1e-12) continue
+            return {
+              collider,
+              t: 0,
+              contact: this.bestContact.copy(this.sphere.center).addScaledVector(this.hitNormal, collider.radius),
+              normal: this.bestNormal.copy(this.hitNormal),
+              exhausted: false
+            }
+          }
+        }
         if (this.sphere.containsPoint(this.ray.origin)) continue
         if (!this.ray.intersectSphere(this.sphere, this.point)) continue
 

@@ -157,6 +157,7 @@ export const atmosphereShader = /* glsl */ `
     Angle sun_angular_radius;
     Length bottom_radius;
     Length top_radius;
+    Length density_origin;
     DensityProfile rayleigh_density;
     ScatteringSpectrum rayleigh_scattering;
     DensityProfile mie_density;
@@ -175,6 +176,7 @@ export const atmosphereShader = /* glsl */ `
   0.004675,
   6360.000000,
   6420.000000,
+  0.0,
   DensityProfile(DensityProfileLayer[2](DensityProfileLayer(0.000000,0.000000,0.000000,0.000000,0.000000),DensityProfileLayer(0.000000,1.000000,-0.125000,0.000000,0.000000))),
   vec3(0.005802,0.013558,0.033100),
   DensityProfile(DensityProfileLayer[2](DensityProfileLayer(0.000000,0.000000,0.000000,0.000000,0.000000),DensityProfileLayer(0.000000,1.000000,-0.833333,0.000000,0.000000))),
@@ -268,7 +270,8 @@ export const atmosphereShader = /* glsl */ `
   /**
    * Computes the density at a given altitude using the appropriate layer profile
    */
-  Number GetProfileDensity(IN(DensityProfile) profile, Length altitude) {
+  Number GetProfileDensity(IN(DensityProfile) profile, Length h, Length origin) {
+    Length altitude = max(0.0, h - origin);
     return altitude < profile.layers[0].width ?
         GetLayerDensity(profile.layers[0], altitude) :
         GetLayerDensity(profile.layers[1], altitude);
@@ -290,7 +293,7 @@ export const atmosphereShader = /* glsl */ `
     for (int i = 0; i <= SAMPLE_COUNT; ++i) {
       Length d_i = Number(i) * dx;
       Length r_i = sqrt(d_i * d_i + 2.0 * r * mu * d_i + r * r);
-      Number y_i = GetProfileDensity(profile, r_i - atmosphere.bottom_radius);
+      Number y_i = GetProfileDensity(profile, r_i - atmosphere.bottom_radius, atmosphere.density_origin);
       Number weight_i = i == 0 || i == SAMPLE_COUNT ? 0.5 : 1.0;
       result += y_i * weight_i * dx;
     }
@@ -478,9 +481,9 @@ export const atmosphereShader = /* glsl */ `
         GetTransmittanceToSun(
             atmosphere, transmittance_texture, r_d, mu_s_d);
     rayleigh = transmittance * GetProfileDensity(
-        atmosphere.rayleigh_density, r_d - atmosphere.bottom_radius);
+        atmosphere.rayleigh_density, r_d - atmosphere.bottom_radius, atmosphere.density_origin);
     mie = transmittance * GetProfileDensity(
-        atmosphere.mie_density, r_d - atmosphere.bottom_radius);
+        atmosphere.mie_density, r_d - atmosphere.bottom_radius, atmosphere.density_origin);
   }
   
   /**
@@ -793,9 +796,9 @@ export const atmosphereShader = /* glsl */ `
             ground_albedo * (1.0 / (PI * sr)) * ground_irradiance;
         Number nu2 = dot(omega, omega_i);
         Number rayleigh_density = GetProfileDensity(
-            atmosphere.rayleigh_density, r - atmosphere.bottom_radius);
+            atmosphere.rayleigh_density, r - atmosphere.bottom_radius, atmosphere.density_origin);
         Number mie_density = GetProfileDensity(
-            atmosphere.mie_density, r - atmosphere.bottom_radius);
+            atmosphere.mie_density, r - atmosphere.bottom_radius, atmosphere.density_origin);
         rayleigh_mie += incident_radiance * (
             atmosphere.rayleigh_scattering * rayleigh_density *
                 RayleighPhaseFunction(nu2) +
@@ -1079,9 +1082,9 @@ export const atmosphereShader = /* glsl */ `
       for (int i = 0; i < 2; ++i) {
         Length t = d * (i == 0 ? 0.2113248654 : 0.7886751346);
         Length h = max(0.0, sqrt(r * r + t * (2.0 * rmu + t)) - atmosphere.bottom_radius);
-        extinction += atmosphere.rayleigh_scattering * GetProfileDensity(atmosphere.rayleigh_density, h)
-                    + atmosphere.mie_extinction * GetProfileDensity(atmosphere.mie_density, h)
-                    + atmosphere.absorption_extinction * GetProfileDensity(atmosphere.absorption_density, h);
+        extinction += atmosphere.rayleigh_scattering * GetProfileDensity(atmosphere.rayleigh_density, h, atmosphere.density_origin)
+                    + atmosphere.mie_extinction * GetProfileDensity(atmosphere.mie_density, h, atmosphere.density_origin)
+                    + atmosphere.absorption_extinction * GetProfileDensity(atmosphere.absorption_density, h, atmosphere.density_origin);
       }
       near_T = exp(-0.5 * d * extinction);
       if (local >= 1.0) return near_T;

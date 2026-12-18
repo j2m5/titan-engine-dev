@@ -152,6 +152,46 @@ function fixture(pending = false) {
 }
 afterEach(() => resourceStorage.deleteAllTextures())
 describe('scene cloud runtime', () => {
+  it('invalidates pending upper mask only, ignoring the stale result', async () => {
+    const f = fixture(true)
+    const upper = new DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1)
+    upper.name = 'second-map'
+    resourceStorage.addTexture(upper)
+    f.body.resourcePaths = new Map([...f.body.resourcePaths, [27, upper.name]])
+    const config = f.body.descriptor.volume!
+    const l = structuredClone(config.layers[0])
+    if (l.pattern.kind !== 'mask') throw Error()
+    l.pattern.map.resourceId = 27
+    config.layers.push({ ...l, id: 'upper' })
+    const next = prepareCloudSource(config, () => upper)
+    const jobs: Array<() => void> = []
+    f.prepare.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          const result = jobs.length === 0 ? f.prepared : next
+          jobs.push(() => resolve(result))
+        })
+    )
+    const stale = vi.spyOn(f.prepared, 'dispose')
+    const borrowed = vi.spyOn(upper, 'dispose')
+    try {
+      expect(f.begin()).toBeNull()
+      upper.needsUpdate = true
+      f.begin()
+      expect(jobs).toHaveLength(2)
+      jobs[0]()
+      await Promise.resolve()
+      expect(stale).toHaveBeenCalledOnce()
+      expect(f.runtime.diagnostics.state).toBe('preparing')
+      jobs[1]()
+      await Promise.resolve()
+      expect(f.begin()).not.toBeNull()
+      expect(borrowed).not.toHaveBeenCalled()
+    } finally {
+      f.runtime.dispose()
+      next.dispose()
+    }
+  })
   it.each(['linked', 'context loss', 'teardown'])(
     'releases a second, still linking shader after a planet switch on %s',
     (end) => {
@@ -635,7 +675,7 @@ describe('scene cloud runtime', () => {
     const sourceDispose = vi.spyOn(f.prepared, 'dispose')
     const clock = vi.spyOn(performance, 'now').mockReturnValue(100)
     try {
-      f.camera.position.z = ((f.body.datumRadiusMeters + 12000) * SpaceScale) / 1000
+      f.camera.position.z = ((f.body.datumRadiusMeters + 70000) * SpaceScale) / 1000
       const first = f.begin()!
       expect(f.runtime.prepareVolume({} as never, input, first)).toBe(true)
       f.camera.rotation.y = Math.PI
@@ -693,7 +733,7 @@ describe('scene cloud runtime', () => {
     const f = fixture(), input = new WebGLRenderTarget()
     const dispose = vi.spyOn(f.prepared, 'dispose')
     try {
-      f.camera.position.z = ((f.body.datumRadiusMeters + 12000) * SpaceScale) / 1000
+      f.camera.position.z = ((f.body.datumRadiusMeters + 70000) * SpaceScale) / 1000
       expect(f.runtime.prepareVolume({} as never, input, f.begin()!)).toBe(true)
       f.camera.rotation.y = Math.PI
       expect(f.begin()).toBeNull()

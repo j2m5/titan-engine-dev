@@ -92,6 +92,7 @@ export interface AtmosphereConfig {
   sunAngularRadius: number // radians
   bottomRadius: number
   topRadius: number
+  densityOriginKm?: number
   rayleighDensity: [DensityProfileLayer, DensityProfileLayer]
   rayleighScattering: [number, number, number] // 1/km
   mieDensity: [DensityProfileLayer, DensityProfileLayer]
@@ -152,6 +153,7 @@ export function createAtmosphereUniforms(config: AtmosphereConfig): Record<strin
     u_sun_angular_radius: new Uniform(config.sunAngularRadius),
     u_bottom_radius: new Uniform(config.bottomRadius),
     u_top_radius: new Uniform(config.topRadius),
+    u_density_origin: new Uniform(config.densityOriginKm ?? 0),
 
     u_rayleigh_layer0: new Uniform(layerToArray(config.rayleighDensity[0])),
     u_rayleigh_layer1: new Uniform(layerToArray(config.rayleighDensity[1])),
@@ -181,6 +183,7 @@ export function updateAtmosphereUniforms(uniforms: { [uniform: string]: IUniform
   uniforms.u_sun_angular_radius.value = config.sunAngularRadius
   uniforms.u_bottom_radius.value = config.bottomRadius
   uniforms.u_top_radius.value = config.topRadius
+  uniforms.u_density_origin.value = config.densityOriginKm ?? 0
 
   uniforms.u_rayleigh_layer0.value = layerToArray(config.rayleighDensity[0])
   uniforms.u_rayleigh_layer1.value = layerToArray(config.rayleighDensity[1])

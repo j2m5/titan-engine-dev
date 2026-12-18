@@ -6,10 +6,38 @@ import { prepareCloudSource } from '@/core/clouds/appearance/prepareCloudSource'
 import { prepareCloudSourceAsync } from '@/core/clouds/appearance/prepareCloudSourceAsync'
 import { createCloudReduction } from '@/core/clouds/appearance/cloudPreparationSteps'
 import * as cloudPixels from '@/core/clouds/appearance/cloudImagePixels'
+import * as cloudTiles from '@/core/clouds/appearance/cloudImageTiles'
 import { createCloudImageTileReader } from '@/core/clouds/appearance/cloudImageTiles'
 import { streamCloudCoverage } from '@/core/clouds/appearance/streamCloudCoverage'
 
 describe('resumable cloud preparation', () => {
+  it('continues CPU slices when GPU frames are delayed and cancels outstanding callbacks', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal(
+      'requestAnimationFrame',
+      vi.fn(() => 42)
+    )
+    const cancel = vi.fn()
+    vi.stubGlobal('cancelAnimationFrame', cancel)
+    const source = new DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1)
+    const controller = new AbortController()
+    try {
+      const job = prepareCloudSourceAsync(createEarthCloudProfile(), () => source, {
+        signal: controller.signal,
+        budgetMs: 0
+      })
+      const rejected = expect(job).rejects.toMatchObject({ name: 'AbortError' })
+      await vi.advanceTimersByTimeAsync(35)
+      controller.abort()
+      await rejected
+      expect(cancel.mock.calls.length).toBeGreaterThan(1)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      source.dispose()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
   it('prepares the jitter mask in cancellable slices only on the first cold start', async () => {
     vi.resetModules()
     const { prepareCloudSourceAsync: prepareCold } = await import('@/core/clouds/appearance/prepareCloudSourceAsync')
@@ -208,12 +236,11 @@ describe('resumable cloud preparation', () => {
   it.each([createJupiterCloudProfile, createEarthCloudProfile])(
     'reads each distinct image once during synchronous preparation',
     (profile) => {
-      const config = profile(),
-        layer = config.layers[0]
-      layer.color = { kind: 'map', map: { resourceId: 99 }, strength: 1 }
+      const config = profile()
+      for (const layer of config.layers) layer.color = { kind: 'map', map: { resourceId: 99 }, strength: 1 }
       const pattern = new DataTexture(new Uint8Array([32, 53, 96, 255]), 1, 1)
       const color = new DataTexture(new Uint8Array([96, 53, 32, 255]), 1, 1)
-      const read = vi.spyOn(cloudPixels, 'readCloudImagePixels')
+      const read = vi.spyOn(cloudTiles, 'createCloudImageTileReader')
       try {
         for (const colorSource of [pattern, color]) {
           read.mockClear()
@@ -249,8 +276,9 @@ describe('resumable cloud preparation', () => {
     const color = new DataTexture(new Uint8Array([255, 0, 64, 255]), 1, 1)
     const dispose = vi.spyOn(source, 'dispose')
     const version = [source.version, source.source.version]
-    for (const config of [createEarthCloudProfile(), createJupiterCloudProfile()]) {
-      config.layers[0].color = { kind: 'map', map: { resourceId: 99 }, strength: 0.7 }
+    const profiles = [createEarthCloudProfile(), createJupiterCloudProfile()]
+    for (const config of [...profiles, ...profiles.map((p) => ({ ...p, layers: p.layers.slice(0, 1) }))]) {
+      for (const layer of config.layers) layer.color = { kind: 'map', map: { resourceId: 99 }, strength: 0.7 }
       const resolver = (id: number) => (id === 99 ? color : source)
       const sync = prepareCloudSource(config, resolver)
       let yields = 0
@@ -262,8 +290,9 @@ describe('resumable cloud preparation', () => {
       })
       expect(async.config).toEqual(sync.config)
       for (const { textures } of [sync, async]) {
-        expect(textures.weather.format).toBe(RedFormat)
-        expect(textures.weather.image.data).toHaveLength(7 * 5)
+        const single = config.layers.length === 1
+        expect(textures.weather.format).toBe(single ? RedFormat : RGBAFormat)
+        expect(textures.weather.image.data).toHaveLength(7 * 5 * (single ? 1 : 4))
         expect(textures.weather.unpackAlignment).toBe(1)
         expect(textures.color?.format).toBe(RGBAFormat)
       }
@@ -344,6 +373,26 @@ describe('resumable cloud preparation', () => {
       expect(dispose).not.toHaveBeenCalled()
     }
   )
+  it('releases native tiles when the scheduler rejects during a multilayer read', async () => {
+    const { texture, native } = nativeImage(2048, 32)
+    const memory: number[] = []
+    try {
+      await expect(
+        prepareCloudSourceAsync(createEarthCloudProfile(), () => texture, {
+          budgetMs: 0,
+          transientRgbaBytes: (n) => memory.push(n),
+          yield: async () => {
+            if (memory.length > 1) throw new DOMException('cancelled', 'AbortError')
+          }
+        })
+      ).rejects.toMatchObject({ name: 'AbortError' })
+      expect(Math.max(...memory)).toBeGreaterThan(0)
+      expect(memory.at(-1)).toBe(0)
+    } finally {
+      native.mockRestore()
+      texture.dispose()
+    }
+  })
   it('rejects promptly on cancellation during a yield and leaves borrowed textures intact', async () => {
     const source = new DataTexture(new Uint8Array(1024 * 4), 1024, 1)
     const dispose = vi.spyOn(source, 'dispose')
@@ -363,6 +412,7 @@ describe('resumable cloud preparation', () => {
     const source = new DataTexture(new Uint8Array([64, 64, 64, 255]), 1, 1)
     const color = new DataTexture(new Uint8Array([255, 0, 0, 255]), 1, 1)
     const config = createEarthCloudProfile()
+    config.layers = config.layers.slice(0, 1)
     config.layers[0].color = { kind: 'map', map: { resourceId: 37 }, strength: 1 }
     let captured = true
     const result = await prepareCloudSourceAsync(

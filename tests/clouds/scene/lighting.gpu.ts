@@ -1,3 +1,8 @@
+import { RenderingObjects } from '@storage/database'
+import { giantDescent } from '@/config/giantDescent'
+import { withGiantFloor } from '@/core/renderables/Atmosphere/giantFloor'
+import { createAtmosphereUniforms } from '@/core/renderables/Atmosphere/AtmosphereConfig'
+import { createParametricAtmosphereShader } from '@/core/renderables/Atmosphere/atmosphereParametric'
 import {
   Camera,
   Color,
@@ -49,6 +54,7 @@ import { checkSceneCloudShadowOutput } from './shadowOutput.gpu'
 import { checkSceneCloudShadowNumerics } from './shadowNumerics.gpu'
 import { checkSceneCloudShadowEmptyRay } from './shadowEmptyRay.gpu'
 import { checkSceneCloudCurrentNumerics } from './currentNumerics.gpu'
+import { checkCloudForms } from './cloudForms.gpu'
 import { checkSceneCloudDensityProfile } from './densityProfile.gpu'
 import { checkSceneCloudStationaryWeather } from './stationaryWeather.gpu'
 import { checkSceneCloudEmptyDensityDetail } from './emptyDensityDetail.gpu'
@@ -114,7 +120,11 @@ export async function run(): Promise<SceneCloudProbeReport> {
   warmup.render(renderer, null, input)
   warmup.dispose()
   const sharedGeometryBaseline = renderer.info.memory.geometries
-  const prepared = prepareCloudSource(createEarthCloudProfile(), () => white)
+  // Keep a fixed single-layer fixture for the legacy lighting and datum assertions.
+  const legacy = createEarthCloudProfile()
+  legacy.layers = [{ ...legacy.layers[0], baseAltitudeMeters: 4000, thicknessMeters: 4000 }]
+  delete legacy.layers[0].form
+  const prepared = prepareCloudSource(legacy, () => white)
   owned.push(prepared)
   const registry = new AtmosphereRegistry()
   let serial = 0
@@ -379,6 +389,43 @@ void main() {
     report.cases.push('earth-adaptive-primary-step')
     checkSceneCloudDensityProfile(activeEffect().cloudsPass.currentMaterial.fragmentShader, draw, check)
     report.cases.push('linear-density-profile')
+    const dense = withGiantFloor(RenderingObjects.find((r) => r.id === 21)!.data as unknown as AtmosphereConfig, {
+      ...giantDescent(44)!,
+      limitKm: 1000
+    })
+    const deepGenerator = new AtmosphereLUTGenerator(renderer)
+    try {
+      const deep = deepGenerator.generate(dense)
+      const optical = draw(
+        createParametricAtmosphereShader() +
+          `
+        void main(){
+          AtmosphereParameters a=buildAtmosphere();
+          gl_FragColor=vec4(GetProfileDensity(a.mie_density,1001.,a.density_origin),
+           GetProfileDensity(a.mie_density,1002.,a.density_origin),
+           GetProfileDensity(a.mie_density,1021.,a.density_origin),
+           GetProfileDensity(a.mie_density,1.,a.density_origin));
+        }`,
+        createAtmosphereUniforms(dense)
+      )
+      const maxDensityError = Math.max(
+        ...optical.map((value, i) => Math.abs(value - Math.exp(dense.mieDensity[1].expScale * [0, 1, 20, 0][i])))
+      )
+      const finiteLut = [
+        ...sample(deep.transmittance),
+        ...sample(deep.irradiance),
+        ...draw(
+          'precision highp sampler3D;uniform sampler3D giantScattering;void main(){gl_FragColor=texture(giantScattering,vec3(.5));}',
+          { giantScattering: { value: deep.scattering } }
+        )
+      ].every(Number.isFinite)
+      check(maxDensityError < 1e-5 && finiteLut, `giant profiles ${optical}, LUT finite ${finiteLut}`)
+      report.cases.push('giant-density-origin')
+    } finally {
+      deepGenerator.dispose()
+    }
+    checkCloudForms(draw, check)
+    report.cases.push('forms-seam-shadow')
     checkSceneCloudStationaryWeather(activeEffect().cloudsPass.currentMaterial.fragmentShader, draw, check)
     report.cases.push('stationary-weather-evolution')
     checkSceneCloudEmptyDensityDetail(activeEffect().cloudsPass.currentMaterial.fragmentShader, draw, check)
@@ -619,6 +666,24 @@ void main() {
       }
       report.cases.push(label)
     }
+
+    // The nearest cloud sample can lie on the far side of the dense
+    // interior along a grazing ray. Its lit overlay must vanish before it
+    // reaches the camera. Use the same LUT and a synthetic giant datum.
+    for (const distance of [10, 200000]) {
+      const origin = new Vector3(0, 0, RADIUS + 1000)
+      const endpoint = new Vector3(distance, 0, origin.z)
+      const f = { ...frame(origin, endpoint), actorId: 10, datumRadiusMeters: origin.z + 50000 }
+      const effect = recreate(f)
+      diagnostics(effect, aerialCall)
+      setEndpoints(effect, origin, endpoint)
+      const rgba = render(f)
+      check(
+        rgba.every(Number.isFinite) && (distance === 10 ? rgba[3] > 0.39 : rgba[3] < 0.23),
+        'giant slant absorption ' + distance + ' m: ' + rgba
+      )
+    }
+    report.cases.push('giant-slant-absorption')
 
     // Rebind white LUTs for endpoint parity with the actual generated main slot shader.
     entry.config.solarIrradiance = [1.474, 1.8504, 1.91198]

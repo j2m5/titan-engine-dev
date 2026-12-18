@@ -1,3 +1,4 @@
+import { captureGiantView, type GiantView } from '@/core/graphic/clouds/giantView'
 import type { PerspectiveCamera, ShaderMaterial, Texture, Vector2, WebGLRenderer, WebGLRenderTarget } from 'three'
 import { CloudRegistry, type CloudBodyEntry } from '@/core/services/CloudRegistry'
 import type { AtmosphereEntry } from '@/core/services/AtmosphereRegistry'
@@ -10,6 +11,7 @@ import { captureCloudFrame, type CloudFrame, type CloudSampling } from './scene/
 import { cloudBodyCandidate, selectCloudBody } from './scene/cloudSelection'
 import { cloudVolumeOpacity } from './cloudLod'
 import { CloudSources } from './CloudSources'
+import { cloudResourceIds } from './appearance/cloudWeatherPreparation'
 import type { prepareCloudSource } from './appearance/prepareCloudSource'
 import { prepareCloudSourceAsync } from './appearance/prepareCloudSourceAsync'
 import { assertCloudAppearanceSupport } from './appearance/cloudAppearance'
@@ -299,6 +301,23 @@ export class SceneCloudRuntime {
     this.useEndpoint(null, null)
     return null
   }
+  private darkBody: number | null = null
+  public giantView(camera: PerspectiveCamera): GiantView | null {
+    const view = captureGiantView(this.registry.entries(), camera)
+    const darkBody = view?.black ? view.body.actorId : null
+    if (darkBody !== this.darkBody) {
+      this.resetHistory()
+      this.activationSeconds = 0
+      this.darkBody = darkBody
+      if (darkBody !== null) {
+        this.stats.state = 'waiting'
+        this.stats.actorId = darkBody
+        this.stats.requestedWeight = 0
+        this.stats.reason = null
+      }
+    }
+    return view
+  }
   public beginFrame(
     camera: PerspectiveCamera,
     viewport: Vector2,
@@ -464,11 +483,8 @@ export class SceneCloudRuntime {
       }
       const sources = this.sources.get(body.actorId)!.sources
       const resolve = (resourceId: number) => sources.read(resourceId)?.texture
-      const layer = config.layers[0]
-      if (
-        (layer.pattern.kind === 'mask' || layer.pattern.kind === 'appearance') &&
-        (!resolve(layer.pattern.map.resourceId) || (layer.color.kind === 'map' && !resolve(layer.color.map.resourceId)))
-      ) {
+      const dependencies = cloudResourceIds(config).map(resolve)
+      if (dependencies.some((texture) => !texture)) {
         this.key = ''
         this.stats.state = 'waiting'
         return this.fallback('resources')

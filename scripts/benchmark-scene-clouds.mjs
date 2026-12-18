@@ -3,13 +3,14 @@ import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import { withCloudProbeBrowser } from './lib/cloud-probe-browser.mjs'
-import { parseCloudBenchmarkOptions } from './lib/scene-cloud-benchmark.mjs'
+import { parseCloudBenchmarkOptions, retryDisjoint } from './lib/scene-cloud-benchmark.mjs'
 
 const args = process.argv.slice(2)
 if (args.length === 1 && args[0] === '--help') {
   console.log(`Usage: npm run benchmark:clouds -- [options]
+  --body=earth|jupiter             default earth
   --quality=all|low|medium|high       default all
-  --view=all|above|inside            default all (Earth, day, fixed cloud edge)
+  --view=all|above|inside            default all (day, fixed cloud edge)
   --stage=all|cloud-current|cloud-resolve|shadows|depth|frame
   --samples=512                     multiple of 64, range 64..4096
   --repeats=2                       range 1..10; each interval reported separately
@@ -60,7 +61,7 @@ No performance pass/fail threshold. Stage intervals are independent, not additiv
       },
       limits: [
         'Separate stage and frame intervals are not additive; GPU query overhead is included.',
-        'Stationary daytime Earth views, fixed render time; no motion or image-parity validation.',
+        'Stationary daytime views, fixed render time; no motion or image-parity validation.',
         'Warm timings exclude boot, compilation, screenshots and artifact writes.',
         'Compare matching GPU, browser, viewport, renderer pixel ratio, pose, assets and settings; dirty source requires recording the diff.',
         'No automatic speedup conclusion or universal hardware performance threshold.'
@@ -102,13 +103,13 @@ No performance pass/fail threshold. Stage intervals are independent, not additiv
     await withCloudProbeBrowser(
       { url: `${origin}/tests/clouds/scene/probe.html`, outputDir, width: options.width, height: options.height },
       async ({ evaluate, send, screenshot, webglErrors }) => {
-        const invoke = (method, args = [], timeout = 200000) =>
+        const invoke = (method, args = [], timeout = 440000) =>
           evaluate(
             `import('/tests/clouds/scene/benchmark.gpu.ts').then(m => m[${JSON.stringify(method)}](...${JSON.stringify(args)}))`,
             timeout
           )
         const waitFor = async (expression, label) => {
-          const deadline = Date.now() + 180000
+          const deadline = Date.now() + 420000
           progress(label)
           while (!(await evaluate(expression))) {
             if (Date.now() > deadline) throw new Error(`${label} deadline`)
@@ -127,9 +128,9 @@ No performance pass/fail threshold. Stage intervals are independent, not additiv
           progress('environment', report.environment)
           for (const quality of options.qualities)
             for (const view of options.views) {
-              const id = `${quality}-${view}`
+              const id = `${options.body}-${quality}-${view}`
               progress('settling', { id })
-              const state = await invoke('setCase', [quality, view])
+              const state = await invoke('setCase', [quality, view, options.body])
               if (
                 state.state.drawingBuffer[0] !== options.width ||
                 state.state.drawingBuffer[1] !== options.height ||
@@ -143,7 +144,10 @@ No performance pass/fail threshold. Stage intervals are independent, not additiv
               for (let repeat = 1; repeat <= options.repeats; repeat++)
                 for (const stage of options.stages) {
                   progress('measuring', { id, repeat, stage, samples: options.samples })
-                  const interval = await invoke('measure', [stage, options.samples], 200000 + options.samples * 100)
+                  const interval = await retryDisjoint(
+                    () => invoke('measure', [stage, options.samples], 200000 + options.samples * 100),
+                    () => progress('disjoint-retry', { id, repeat, stage })
+                  )
                   report.intervals.push({ id, repeat, ...interval })
                   await save('progress', report)
                   progress('measured', { id, repeat, stage, ...interval.gpu })

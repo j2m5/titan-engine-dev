@@ -1,10 +1,11 @@
 export function parseCloudBenchmarkOptions(args) {
   const choices = {
+    body: ['earth', 'jupiter'],
     quality: ['low', 'medium', 'high'],
     view: ['above', 'inside'],
     stage: ['cloud-current', 'cloud-resolve', 'shadows', 'depth', 'frame']
   }
-  const values = { quality: 'all', view: 'all', stage: 'all', samples: 512, repeats: 2, width: 1920, height: 1080 }
+  const values = { body: 'earth', quality: 'all', view: 'all', stage: 'all', samples: 512, repeats: 2, width: 1920, height: 1080 }
   const seen = new Set()
   for (const arg of args) {
     const match = /^--([a-z]+)=([^=]+)$/.exec(arg)
@@ -14,7 +15,7 @@ export function parseCloudBenchmarkOptions(args) {
     if (seen.has(key)) throw new Error(`Duplicate option: ${key}`)
     seen.add(key)
     if (choices[key]) {
-      if (value !== 'all' && !choices[key].includes(value)) throw new Error(`Invalid ${key}: ${value}`)
+      if ((key === 'body' || value !== 'all') && !choices[key].includes(value)) throw new Error(`Invalid ${key}: ${value}`)
       values[key] = value
     } else {
       const n = Number(value)
@@ -29,6 +30,7 @@ export function parseCloudBenchmarkOptions(args) {
   }
   const expand = (key) => (values[key] === 'all' ? [...choices[key]] : [values[key]])
   return {
+    body: values.body,
     qualities: expand('quality'),
     views: expand('view'),
     stages: expand('stage'),
@@ -36,5 +38,16 @@ export function parseCloudBenchmarkOptions(args) {
     repeats: values.repeats,
     width: values.width,
     height: values.height
+  }
+}
+
+// Retry the whole interval once. A disjoint timer invalidates all its samples.
+export async function retryDisjoint(measure, discarded = () => {}) {
+  try {
+    return await measure()
+  } catch (error) {
+    if (!(error instanceof Error) || !error.message.includes('GPU disjoint')) throw error
+    discarded()
+    return measure()
   }
 }

@@ -1,20 +1,28 @@
 import type { CloudsEffect } from '@takram/three-clouds'
-import { Matrix3, Matrix4, Quaternion, Vector3 } from 'three'
+import { Color, SRGBColorSpace, Matrix3, Matrix4, Quaternion, Vector3, Vector4 } from 'three'
 import type { EnabledCloudConfig } from '@/core/clouds/CloudConfig'
 import { applyPlanetCloudLayer } from '@/core/clouds/takram/planetCloudAdapter'
 import type { CloudAppearanceTextures } from './cloudAppearanceTextures'
+import { cloudFormParameters, cloudDomainParameters } from './cloudFormsShader'
 import { adaptCloudAppearanceShader } from './cloudAppearanceShader'
 
-export function assertCloudAppearanceSupport(config: EnabledCloudConfig): void {
+export function assertCloudSourceSupport(config: EnabledCloudConfig): void {
+  const { layers, farAppearance } = config
+  const colors = new Set(layers.flatMap((l) => (l.color.kind === 'map' ? [l.color.map.resourceId] : [])))
   if (
-    config.layers.length !== 1 ||
-    !(
-      (config.farAppearance === 'base-texture' && config.layers[0].pattern.kind === 'appearance') ||
-      (config.farAppearance === 'surface-map' && config.layers[0].pattern.kind === 'mask')
+    !layers.length ||
+    layers.length > 4 ||
+    colors.size > 1 ||
+    layers.some(
+      (l, i) =>
+        !(i > 0 && l.pattern.kind === 'uniform') &&
+        l.pattern.kind !== (farAppearance === 'base-texture' ? 'appearance' : 'mask')
     )
   )
-    throw new Error('Unsupported cloud appearance: requires one base-texture/appearance or surface-map/mask layer')
+    throw new Error('Unsupported cloud appearance: expected one to four mapped layers with a shared color map')
 }
+
+export const assertCloudAppearanceSupport = assertCloudSourceSupport
 
 export type CloudAppearanceBinding = { setPlanetRotation(rotation: Quaternion): void; dispose(): void }
 
@@ -31,11 +39,29 @@ export function bindCloudAppearance(
   }))
   // Validate both passes before changing either pass or any effect parameter.
   const shaders = originals.map((original, index) =>
-    adaptCloudAppearanceShader(original.shader, index === 0 ? 'cloud' : 'shadow', config.adaptiveRayStep)
+    adaptCloudAppearanceShader(
+      original.shader,
+      index === 0 ? 'cloud' : 'shadow',
+      config.layers.length,
+      config.layers.some((l) => l.form != null) ? config.layers.map((l) => l.form) : undefined,
+      config.adaptiveRayStep
+    )
   )
   const layer = config.layers[0]
   const ecefToPlanet = new Matrix3()
+  const channels = Array.from({ length: 4 }, (_, i) => config.layers[i])
   const shared = {
+    cloudThickness: { value: new Vector4().fromArray(channels.map((l) => l?.thicknessMeters ?? 0)) },
+    cloudForm: { value: channels.map(cloudFormParameters) },
+    cloudDomain: { value: channels.map(cloudDomainParameters) },
+    cloudLayerTint: {
+      value: channels.map((l) =>
+        l?.color.kind === 'constant' ? new Color().setRGB(...l.color.srgb, SRGBColorSpace) : new Color(1, 1, 1)
+      )
+    },
+    cloudLayerStrength: {
+      value: new Vector4(...channels.map((l) => (l?.color.kind === 'map' ? l.color.strength : 0)))
+    },
     cloudECEFToPlanet: { value: ecefToPlanet },
     cloudLongitudeOffset: { value: config.mapping.longitudeOffsetRadians },
     cloudUseColorMap: { value: textures.color !== null },

@@ -37,7 +37,7 @@ import { bindEarthCloudLighting } from './earthCloudLighting'
 import { createEarthSurfaceMaterials, type EarthSurfacePair } from './EarthSurfaceMaterial'
 import { EarthCloudComposer } from './EarthCloudComposer'
 import { EarthCloudState } from './earthCloudState'
-import { applyEarthCloudView } from './earthCloudViews'
+import { applyEarthCloudView, earthFormViews } from './earthCloudViews'
 
 export interface EarthCloudLabOptions {
   autoStart?: boolean
@@ -213,14 +213,7 @@ export class EarthCloudLab {
       this.setSunAngle(35)
       // A measured cloud edge (about 15°S) shows volume structure in the demo.
       // This rotates the planet and its binding together; map coordinates stay canonical.
-      const phi = 0.08203125 * Math.PI * 2,
-        theta = (1 - 0.4140625) * Math.PI
-      this.setPlanetRotation(
-        new Quaternion().setFromUnitVectors(
-          new Vector3(-Math.cos(phi) * Math.sin(theta), Math.cos(theta), Math.sin(phi) * Math.sin(theta)),
-          new Vector3(0, 0, 1)
-        )
-      )
+      this.pointAt(0.08203125, 0.4140625)
       this.setView('orbit')
       if (options.autoStart !== false) this.frameRequest = requestAnimationFrame(this.render)
     } catch (error) {
@@ -245,6 +238,26 @@ export class EarthCloudLab {
     event.preventDefault()
     this.dispose()
     this.onError(new Error('Графический контекст потерян. Перезагрузите сцену.'))
+  }
+  private pointAt(u: number, v: number): void {
+    const phi = u * Math.PI * 2,
+      theta = (1 - v) * Math.PI
+    this.setPlanetRotation(
+      new Quaternion().setFromUnitVectors(
+        new Vector3(-Math.cos(phi) * Math.sin(theta), Math.cos(theta), Math.sin(phi) * Math.sin(theta)),
+        new Vector3(0, 0, 1)
+      )
+    )
+  }
+  setFormView(key: keyof typeof earthFormViews, pitchDeg = earthFormViews[key].pitchDeg): void {
+    if (this.disposed) return
+    const { u, v, altitudeKm } = earthFormViews[key]
+    this.pointAt(u, v)
+    this.camera.position.set(0, 0, altitudeKm * 1000)
+    this.camera.up.set(0, 0, 1)
+    this.camera.lookAt(10000, 0, this.camera.position.z + 10000 * Math.tan((pitchDeg * Math.PI) / 180))
+    this.camera.updateMatrixWorld()
+    this.state.invalidate()
   }
   setView(view: CloudView): void {
     if (this.disposed) return
