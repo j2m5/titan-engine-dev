@@ -112,6 +112,27 @@ remain available for the return trip. Peak MiB covers the owned payload
 during each interval. Raw timings, per-frame counters and the exit states
 are in the local `tmpscreenshots/scene-clouds-initial/flight-evidence.json`.
 
+The second **full application flight on `38ebcd22`** used the final
+shader, including the shell boundary, gap and noise optimizations. All
+1,047 checks across the same 37 cases and 310 checkpoints passed again.
+There were zero WebGL errors. For every one of the 12 giants, the
+depth, cloud and shadow counters stayed constant across the six views
+at −350 and −500 km. All three exits returned to the original counts.
+The same measurement settings gave the following results, stored in
+`tmpscreenshots/scene-clouds/flight-evidence.json`.
+
+| Body and height | p50 ms | p95 ms | Peak MiB |
+| --- | ---: | ---: | ---: |
+| Jupiter −100 km | 18.17 | 18.36 | 58.67 |
+| Jupiter −350 km | 3.92 | 4.28 | 58.67 |
+| Jupiter −500 km | 3.95 | 4.23 | 58.67 |
+| Yavin IV +23.7 km | 199.58 | 200.35 | 56.10 |
+
+The final lighting probe passed 4,936 checks. Both labs were repeated.
+The Earth lab passed 457 checks. Jupiter released its resources and
+its orbital on/off comparison had zero changed pixels. Neither lab
+reported an unexpected WebGL error.
+
 ## Per-stage comparison, December 18
 
 Both pairs use **Low, 1920 × 1080**, `--stage=all --samples=64 --repeats=1`.
