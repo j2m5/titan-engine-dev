@@ -1,6 +1,12 @@
 import { expect, test } from 'vitest'
-import { DataTexture, DepthTexture, UnsignedIntType } from 'three'
-import { cloudTextureBytes, assertHardwareRenderer, collectGpuSamples, summarizeGpuSamples } from './benchmarkTiming'
+import { DataUtils, DataTexture, DepthTexture, UnsignedIntType } from 'three'
+import {
+  cloudAlphaStats,
+  cloudTextureBytes,
+  assertHardwareRenderer,
+  collectGpuSamples,
+  summarizeGpuSamples
+} from './benchmarkTiming'
 
 test.each([
   null,
@@ -22,6 +28,14 @@ test.each([
   'Apple M3'
 ])('hardware benchmark accepts identified GPU %s', (renderer) => {
   expect(() => assertHardwareRenderer(renderer)).not.toThrow()
+})
+
+test('measures occupied cloud pixels and their mean opacity in the resolved RGBA16F overlay', () => {
+  const pixels = Uint16Array.from([1, 0, 0, 0, 0, 0, 0, 0.125, 0, 0, 0, 1], DataUtils.toHalfFloat)
+  expect(cloudAlphaStats(pixels)).toEqual({ visibleFraction: 2 / 3, meanOpacity: 0.375 })
+  pixels[3] = 0x7c00
+  expect(() => cloudAlphaStats(pixels)).toThrow(/alpha/)
+  expect(() => cloudAlphaStats(new Uint16Array())).toThrow(/RGBA/)
 })
 
 const samples = () => Array.from({ length: 128 }, (_, i) => ({ frame: 100 + i, ms: i + 1 }))

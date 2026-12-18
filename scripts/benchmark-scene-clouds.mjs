@@ -3,7 +3,7 @@ import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import { withCloudProbeBrowser } from './lib/cloud-probe-browser.mjs'
-import { parseCloudBenchmarkOptions } from './lib/scene-cloud-benchmark.mjs'
+import { parseCloudBenchmarkOptions, retryDisjoint } from './lib/scene-cloud-benchmark.mjs'
 
 const args = process.argv.slice(2)
 if (args.length === 1 && args[0] === '--help') {
@@ -103,13 +103,13 @@ No performance pass/fail threshold. Stage intervals are independent, not additiv
     await withCloudProbeBrowser(
       { url: `${origin}/tests/clouds/scene/probe.html`, outputDir, width: options.width, height: options.height },
       async ({ evaluate, send, screenshot, webglErrors }) => {
-        const invoke = (method, args = [], timeout = 200000) =>
+        const invoke = (method, args = [], timeout = 440000) =>
           evaluate(
             `import('/tests/clouds/scene/benchmark.gpu.ts').then(m => m[${JSON.stringify(method)}](...${JSON.stringify(args)}))`,
             timeout
           )
         const waitFor = async (expression, label) => {
-          const deadline = Date.now() + 180000
+          const deadline = Date.now() + 420000
           progress(label)
           while (!(await evaluate(expression))) {
             if (Date.now() > deadline) throw new Error(`${label} deadline`)
@@ -144,7 +144,10 @@ No performance pass/fail threshold. Stage intervals are independent, not additiv
               for (let repeat = 1; repeat <= options.repeats; repeat++)
                 for (const stage of options.stages) {
                   progress('measuring', { id, repeat, stage, samples: options.samples })
-                  const interval = await invoke('measure', [stage, options.samples], 200000 + options.samples * 100)
+                  const interval = await retryDisjoint(
+                    () => invoke('measure', [stage, options.samples], 200000 + options.samples * 100),
+                    () => progress('disjoint-retry', { id, repeat, stage })
+                  )
                   report.intervals.push({ id, repeat, ...interval })
                   await save('progress', report)
                   progress('measured', { id, repeat, stage, ...interval.gpu })

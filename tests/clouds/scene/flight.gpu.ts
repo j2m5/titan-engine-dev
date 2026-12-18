@@ -29,6 +29,8 @@ import type { CameraCollision } from '@/core/services/CameraCollision'
 import type { SimulationClock } from '@/core/time/SimulationClock'
 import type { Postprocessing } from '@/core/graphic/Postprocessing'
 import type { CloudDiagnostics, CloudFramePlan } from '@/core/clouds/SceneCloudRuntime'
+import { activeBytes } from './benchmark.gpu'
+import { collectGpuSamples } from './benchmarkTiming'
 import { getSceneCloudFlightScope, type SceneCloudProbeReport } from './probe'
 
 type Pose = { camera: number[]; quaternion: number[]; body?: string; label?: string }
@@ -213,7 +215,7 @@ export async function run(): Promise<SceneCloudProbeReport> {
         timing.pending.push(query)
       }
     }
-    if (timing) {
+    if (timing && (gpuMeasurementActive || timing.pending.length)) {
       const disjoint = !!timing.gl.getParameter(timing.extension.GPU_DISJOINT_EXT)
       timing.disjoint ||= disjoint
       for (const pending of [...timing.pending]) {
@@ -1011,6 +1013,44 @@ export async function run(): Promise<SceneCloudProbeReport> {
       await checkpoint(`jupiter-${altitude}km`, jupiter, { budget: await assertBudget() })
       if ([1100, 500, 100].includes(altitude)) await sample(`jupiter-${altitude}km-performance`, jupiter)
     }
+    // The full engine tick remains available even in darkness, where the
+    // volume intentionally does no work. Keep captures outside the query.
+    const absoluteCost = async (body: CloudBodyEntry, label: string) => {
+      phase(label + '-gpu')
+      const generation = privateField<number>(runtime, 'generation')
+      if (!timerExtension) {
+        performanceStates.push({ label, unavailable: 'EXT_disjoint_timer_query_webgl2' })
+        return
+      }
+      let peakBytes = activeBytes(runtime, e.postprocessing)
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const measured = await collectGpuSamples({
+            gl,
+            owner: e,
+            method: 'renderFrame',
+            count: 64,
+            readFrame: () => {
+              if (generation !== privateField<number>(runtime, 'generation'))
+                throw new Error('Unstable cloud sources during ' + label)
+              peakBytes = Math.max(peakBytes, activeBytes(runtime, e.postprocessing))
+              return simulationTicks
+            }
+          })
+          performanceStates.push({
+            label,
+            quality: settingsStore.cloudQuality,
+            peakBytes,
+            ...measured,
+            state: snapshot(body)
+          })
+          return
+        } catch (error) {
+          if (attempt || !(error instanceof Error) || !error.message.includes('GPU disjoint')) throw error
+          await frame()
+        }
+      }
+    }
     const inspectDescent = async (body: CloudBodyEntry) => {
       const profile = giantDescent(body.actorId)
       if (!profile) return
@@ -1038,9 +1078,11 @@ export async function run(): Promise<SceneCloudProbeReport> {
           if (view?.black)
             assert(
               before.cloudUpdates === runtime.diagnostics.cloudUpdates &&
-                before.shadowUpdates === runtime.diagnostics.shadowUpdates,
+                before.shadowUpdates === runtime.diagnostics.shadowUpdates &&
+                before.depthPasses === runtime.diagnostics.depthPasses,
               'no work in the dark'
             )
+          if (body.actorId === 10 && name === 'in' && depth > 0) await absoluteCost(body, 'jupiter-depth-' + depth)
           await checkpoint(`giant-${body.actorId}-${depth}-${name}`, body)
         }
       }
@@ -1099,7 +1141,7 @@ export async function run(): Promise<SceneCloudProbeReport> {
       assert(config, `planet ${actorId} has a volume profile`)
       if (!config) throw new Error(`Missing cloud profile ${actorId}`)
       const layer = config.layers[0],
-        top = layer.baseAltitudeMeters + layer.thicknessMeters
+        top = Math.max(...config.layers.map((l) => l.baseAltitudeMeters + l.thicknessMeters))
       for (const quality of ['high', 'medium', 'low'] as const) {
         settingsStore.setCloudQuality(quality)
         for (const altitudeMeters of [top + 8000, layer.baseAltitudeMeters + layer.thicknessMeters * 0.45]) {
@@ -1126,6 +1168,11 @@ export async function run(): Promise<SceneCloudProbeReport> {
             pixels.every((value) => (value & 0x7c00) !== 0x7c00),
             `finite planet ${actorId} ${quality} volume`
           )
+          if (actorId === 83 && quality === 'medium' && altitudeMeters > top) {
+            await absoluteCost(body, 'yavin-iv-above')
+            await verifyVisibleDepth('yavin-iv-visible-depth')
+            cases.push('yavin-iv-depth')
+          }
           await checkpoint(`planet-${actorId}-${quality}-${altitudeMeters}`, body, {
             budget: await assertBudget(),
             historySize: [target.width, target.height]
@@ -1138,7 +1185,11 @@ export async function run(): Promise<SceneCloudProbeReport> {
         `planet-${actorId}-outside-cutoff`,
         () => !privateField(runtime, 'backend') && runtime.diagnostics.effectiveWeight === 0
       )
-      await checkpoint(`planet-${actorId}-far`, body, { budget: await assertBudget() })
+      assert(!privateField(runtime, 'prepared'), 'release weather after leaving ' + actorId)
+      await checkpoint(`planet-${actorId}-far`, body, {
+        budget: await assertBudget(),
+        bytes: activeBytes(runtime, e.postprocessing)
+      })
       cases.push(`planet-profile-${actorId}`)
     }
     for (const actorId of [6, 11, 12, 13, 29]) await verifyPlanetProfile(actorId)

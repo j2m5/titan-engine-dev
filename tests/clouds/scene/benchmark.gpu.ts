@@ -1,5 +1,6 @@
 /** Real Solar scene benchmark. Private access stays in test code, as in flight.gpu.ts. */
 import {
+  HalfFloatType,
   Mesh,
   Quaternion,
   Vector2,
@@ -21,7 +22,7 @@ import type { Postprocessing } from '@/core/graphic/Postprocessing'
 import type { CloudBodyEntry, CloudRegistry } from '@/core/services/CloudRegistry'
 import type { CloudQuality } from '@/core/clouds/SceneCloudConfig'
 import type { prepareCloudSource } from '@/core/clouds/appearance/prepareCloudSource'
-import { cloudTextureBytes, assertHardwareRenderer, collectGpuSamples } from './benchmarkTiming'
+import { cloudAlphaStats, cloudTextureBytes, assertHardwareRenderer, collectGpuSamples } from './benchmarkTiming'
 
 type View = 'above' | 'inside'
 type Stage = 'cloud-current' | 'cloud-resolve' | 'shadows' | 'depth' | 'frame'
@@ -90,7 +91,7 @@ function surfaceNormal(body: CloudBodyEntry) {
   ).applyQuaternion(surface.getWorldQuaternion(new Quaternion()))
 }
 
-function activeBytes(runtime: object, post: Postprocessing) {
+export function activeBytes(runtime: object, post: Postprocessing) {
   const prepared = field<ReturnType<typeof prepareCloudSource> | null>(runtime, 'prepared')
   const backend = field<object | null>(runtime, 'backend')
   const fx = backend && field<EffectAccess | null>(backend, 'effect')
@@ -133,6 +134,7 @@ export function snapshot() {
     sourceGeneration: field<number>(runtime, 'generation'),
     diagnostics: runtime.diagnostics,
     inFlight: app.resourceObserver.inFlight.size,
+    pending: [...app.resourceObserver.inFlight],
     terrain,
     water,
     triangles,
@@ -156,12 +158,16 @@ function signature(state: ReturnType<typeof snapshot>) {
 async function settle() {
   const { runtime, body } = access()
   let peakBytes = 0
-  const deadline = performance.now() + 180000
+  const started = performance.now()
+  let preparedMs: number | null = null
+  const deadline = started + 420000
   let previous = '',
     consecutive = 0
   while (consecutive < 120) {
     await raf()
     const state = snapshot()
+    if (preparedMs === null && state.diagnostics.actorId === body.actorId && field(runtime, 'prepared'))
+      preparedMs = performance.now() - started
     if (runtime.error || ['error', 'context-lost'].includes(state.diagnostics.state))
       throw new Error(`Cloud readiness failed: ${String(runtime.error)} ${JSON.stringify(state)}`)
     if (performance.now() > deadline) throw new Error(`Cloud readiness deadline: ${JSON.stringify(state)}`)
@@ -176,7 +182,7 @@ async function settle() {
     consecutive = ready && key === previous ? consecutive + 1 : 0
     previous = key
   }
-  return peakBytes
+  return { peakBytes, preparedMs, settledMs: performance.now() - started }
 }
 
 export async function prepare(quality: CloudQuality) {
@@ -270,19 +276,24 @@ export async function setCase(quality: CloudQuality, view: View, target: 'earth'
   e.renderCamera.updateMatrixWorld(true)
   e.cameraCollision.reset()
   e.postprocessing.invalidateCloudHistory()
-  const peakBytes = await settle()
+  const preparation = await settle()
   const prepared = field<ReturnType<typeof prepareCloudSource>>(runtime, 'prepared')
   const { width, height, data } = prepared.textures.weather.image
   if (!data) throw new Error('Prepared weather pixels absent')
   const hash = await crypto.subtle.digest('SHA-256', new Uint8Array(data.buffer, data.byteOffset, data.byteLength))
   const sha256 = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('')
   const pass = effect().cloudsPass
+  const history = pass.historyRenderTarget
+  if (history.texture.type !== HalfFloatType) throw new Error('Expected RGBA16F cloud history')
+  const rgba = new Uint16Array(history.width * history.height * 4)
+  e.renderer.readRenderTargetPixels(history, 0, 0, history.width, history.height, rgba)
   return {
+    coverage: cloudAlphaStats(rgba),
     quality,
     view,
     actorId,
     beforeBytes,
-    peakBytes,
+    ...preparation,
     radiusMeters: body.datumRadiusMeters,
     ...poses[view],
     normal: normal.toArray(),

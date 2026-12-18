@@ -40,3 +40,14 @@ export function parseCloudBenchmarkOptions(args) {
     height: values.height
   }
 }
+
+// Retry the whole interval once. A disjoint timer invalidates all its samples.
+export async function retryDisjoint(measure, discarded = () => {}) {
+  try {
+    return await measure()
+  } catch (error) {
+    if (!(error instanceof Error) || !error.message.includes('GPU disjoint')) throw error
+    discarded()
+    return measure()
+  }
+}

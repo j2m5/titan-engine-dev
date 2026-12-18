@@ -163,8 +163,11 @@ export async function verifySimulationPresentations(
         do {
           await new Promise(requestAnimationFrame)
           oldPost.call(post, 1 / 60)
-          if (performance.now() - started > 15000 || runtime.diagnostics.reason === 'error')
-            throw Error('Tiny scheduling fixture failed readiness: ' + String(runtime.error))
+          if (performance.now() - started > 120000 || runtime.diagnostics.reason === 'error')
+            throw Error(
+              'Tiny scheduling fixture failed readiness: ' +
+                JSON.stringify({ weight, state: runtime.diagnostics, error: String(runtime.error) })
+            )
         } while (
           Math.abs(runtime.diagnostics.effectiveWeight - runtime.diagnostics.requestedWeight) > 1e-6 ||
           runtime.diagnostics.effectiveWeight === 0

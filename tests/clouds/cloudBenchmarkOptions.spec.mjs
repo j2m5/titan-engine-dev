@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { parseCloudBenchmarkOptions } from '../../scripts/lib/scene-cloud-benchmark.mjs'
+import { parseCloudBenchmarkOptions, retryDisjoint } from '../../scripts/lib/scene-cloud-benchmark.mjs'
 
 test('selects a benchmark body without moving the default Earth baseline', () => {
   expect(parseCloudBenchmarkOptions([]).body).toBe('earth')
@@ -41,4 +41,24 @@ test.each([
   ['--samples=64=2']
 ])('benchmark rejects invalid or ambiguous options: %j', (...args) => {
   expect(() => parseCloudBenchmarkOptions(args)).toThrow(/Invalid|Duplicate|Unknown/)
+})
+
+test('only retries a discarded disjoint GPU interval and never mixes samples', async () => {
+  let attempts = 0
+  const read = async () => {
+    if (++attempts === 1) throw new Error('GPU disjoint: timings invalid')
+    return [12, 13]
+  }
+  expect(await retryDisjoint(read)).toEqual([12, 13])
+  expect(attempts).toBe(2)
+  await expect(
+    retryDisjoint(async () => {
+      throw new Error('GPU context lost')
+    })
+  ).rejects.toThrow('GPU context lost')
+  await expect(
+    retryDisjoint(async () => {
+      throw new Error('GPU disjoint')
+    })
+  ).rejects.toThrow('GPU disjoint')
 })
