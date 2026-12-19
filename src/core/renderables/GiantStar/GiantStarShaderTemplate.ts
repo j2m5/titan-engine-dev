@@ -19,6 +19,7 @@ export const GiantStarShaderTemplate: ShaderProps = {
     uCellEnergy: new Uniform(new Vector3(1, 1, 1)),
     /** hc/(lambda*k*Teff) по каналам R/G/B — единственный вход лимба */
     uPlanckX: new Uniform(new Vector3()),
+    uRelativeSpread: new Uniform(0),
     uCoreIntensity: new Uniform(STAR_CORE_INTENSITY),
     uProximityExposure: new Uniform(1),
     uCellCount: new Uniform(5),
@@ -55,6 +56,7 @@ export const GiantStarShaderTemplate: ShaderProps = {
     uniform vec3 uColorHot;
     uniform vec3 uCellEnergy;
     uniform vec3 uPlanckX;
+    uniform float uRelativeSpread;
     uniform float uCoreIntensity;
     uniform float uProximityExposure;
     uniform float uCellCount;
@@ -68,6 +70,7 @@ export const GiantStarShaderTemplate: ShaderProps = {
     #include <noiseFunctions>
     #include <starSurface>
     #include <planckLimb>
+    #include <giantStarConvection>
     #include <giantStarSurface>
 
     void main() {
@@ -75,15 +78,15 @@ export const GiantStarShaderTemplate: ShaderProps = {
 
       // Единичное направление, а не абсолютная позиция: размер ячейки задан в
       // долях радиуса, и облик не зависит от масштаба звезды
-      vec3 domain = normalize(vObjectPosition) * uCellCount + uSeed;
+      vec3 domain = normalize(vObjectPosition) * uCellCount;
       float domainPerPixel = starDomainPerPixel(domain);
 
       float mu = clamp(dot(normalize(vViewNormal), normalize(-vViewPosition)), 0.0, 1.0);
 
       vec3 color = giantStarShade(
-        domain, domainPerPixel, time, mu,
+        domain, domainPerPixel, uSeed, time, mu,
         uColorCool, uColorBase, uColorHot, uCellEnergy,
-        uPlanckX, uCoreIntensity, uProximityExposure
+        uPlanckX, uRelativeSpread, uCoreIntensity, uProximityExposure
       );
 
       gl_FragColor = vec4(color, 1.0);

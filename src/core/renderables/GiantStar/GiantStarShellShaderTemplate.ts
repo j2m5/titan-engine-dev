@@ -16,6 +16,7 @@ export const GiantStarShellShaderTemplate: ShaderProps = {
     uCellEnergy: new Uniform(new Vector3(1, 1, 1)),
     uCoreIntensity: new Uniform(STAR_CORE_INTENSITY),
     uProximityExposure: new Uniform(1),
+    uCellCount: new Uniform(5),
     uSeed: new Uniform(0),
     time: new Uniform(0),
     /** Камера в объектных координатах тела, в единицах радиуса фотосферы */
@@ -48,6 +49,7 @@ export const GiantStarShellShaderTemplate: ShaderProps = {
     uniform vec3 uCellEnergy;
     uniform float uCoreIntensity;
     uniform float uProximityExposure;
+    uniform float uCellCount;
     uniform float uSeed;
     uniform float time;
     uniform vec3 uCameraUnit;
@@ -58,6 +60,7 @@ export const GiantStarShellShaderTemplate: ShaderProps = {
 
     #include <noiseFunctions>
     #include <starSurface>
+    #include <giantStarConvection>
     #include <giantStarShell>
 
     void main() {
@@ -65,11 +68,11 @@ export const GiantStarShellShaderTemplate: ShaderProps = {
 
       vec3 dir = normalize(vUnitPosition - uCameraUnit);
 
-      vec3 woolDomain = gsShellClosestDir(uCameraUnit, dir) * GS_SHELL_WOOL_FREQUENCY + uSeed;
-      float wool = gsShellWool(woolDomain, time, starGranulationFade(starDomainPerPixel(woolDomain)));
+      float footprint = starDomainPerPixel(dir) * length(uCameraUnit) * uCellCount;
 
       gl_FragColor = giantStarShell(
-        uCameraUnit, dir, uAtmosphereHeight, uDensityScale, wool,
+        uCameraUnit, dir, uAtmosphereHeight, uDensityScale, footprint,
+        uCellCount, uSeed, time,
         uColorCool, uCellEnergy.x, uCoreIntensity, uProximityExposure
       );
     }

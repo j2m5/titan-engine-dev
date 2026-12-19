@@ -3,7 +3,6 @@ import {
   shellDensity,
   shellOpticalDepth,
   shellDensityScale,
-  shellWoolDir,
   SHELL_STEPS,
   SHELL_SCALE_FRACTION,
   type Vec3
@@ -35,6 +34,35 @@ describe('профиль плотности', () => {
 })
 
 describe('оптическая толща', () => {
+  it('радиальный луч воспроизводит аналитический интеграл экспоненты с ошибкой менее 0,4%', () => {
+    for (const height of [0.01, 0.1, H, 1, 2]) {
+      const expected = height * (SHELL_SCALE_FRACTION - 1 / Math.expm1(1 / SHELL_SCALE_FRACTION))
+      const measured = shellOpticalDepth(ray(0), TOWARDS, height)
+
+      expect(Math.abs(measured / expected - 1)).toBeLessThan(0.004)
+    }
+  })
+
+  it('гладкий слой у края согласован с плотной равномерной выборкой по хорде', () => {
+    const samples = 1024
+
+    for (const height of [0.01, H, 2]) {
+      for (const fraction of [0, 0.1, 0.4, 0.8, 0.95]) {
+        const impact = 1 + fraction * height
+        const half = Math.sqrt((1 + height) ** 2 - impact ** 2)
+        const step = 2 * half / samples
+        let expected = 0
+
+        for (let i = 0; i < samples; i++) {
+          const s = -half + (i + 0.5) * step
+          expected += shellDensity(Math.hypot(impact, s), height) * step
+        }
+        const measured = shellOpticalDepth(ray(impact), TOWARDS, height)
+        expect(Math.abs(measured / expected - 1)).toBeLessThan(0.0085)
+      }
+    }
+  })
+
   it('луч мимо оболочки даёт ровно ноль', () => {
     expect(shellOpticalDepth(ray(1 + H + 0.01), TOWARDS, H)).toBe(0)
   })
@@ -84,41 +112,40 @@ describe('нормировка ручки плотности', () => {
   })
 })
 
-describe('адрес шума «шерсти»', () => {
-  it('луч в диск адресуется точкой входа в фотосферу, а не точкой под поверхностью', () => {
-    // Камера на +Z, луч в центр диска: подкамерная точка фотосферы
-    shellWoolDir([0, 0, FAR], [0, 0, -1]).forEach((value: number, i: number) => {
-      expect(value).toBeCloseTo([0, 0, 1][i], 12)
-    })
+describe('лучи в слое газа', () => {
+  it('радиус на шаге не теряет точность при удалении камеры вдоль луча', () => {
+    for (const impact of [0, 0.7, 1, 1.05, 1.2]) {
+      const expected = shellOpticalDepth(ray(impact), TOWARDS, H)
+      expect(shellOpticalDepth([-1e7, impact, 0], TOWARDS, H)).toBeCloseTo(expected, 10)
+    }
   })
 
-  it('луч мимо фотосферы адресуется точкой максимального сближения', () => {
-    shellWoolDir(ray(1.2), TOWARDS).forEach((value: number, i: number) => {
-      expect(value).toBeCloseTo([0, 1, 0][i], 12)
-    })
+  it('снаружи газ за спиной не попадает на луч', () => {
+    expect(shellOpticalDepth([2, 0, 0], TOWARDS, H)).toBe(0)
   })
 
-  it('на прицельном параметре 1 ветки сходятся — шва по кромке нет', () => {
-    const inside: Vec3 = shellWoolDir(ray(1 - 1e-4), TOWARDS)
-    const outside: Vec3 = shellWoolDir(ray(1 + 1e-4), TOWARDS)
-
-    inside.forEach((value: number, i: number) => {
-      expect(Math.abs(value - outside[i])).toBeLessThan(2e-2)
-    })
+  it('камера внутри оболочки видит газ и над собой, и перед фотосферой', () => {
+    const eye: Vec3 = [1.01, 0, 0]
+    const outward = shellOpticalDepth(eye, TOWARDS, H)
+    const inward = shellOpticalDepth(eye, [-1, 0, 0], H)
+    expect(inward).toBeGreaterThan(0)
+    expect(inward).toBeLessThan(0.01)
+    expect(outward).toBeGreaterThan(inward)
+    expect(outward + inward).toBeCloseTo(shellOpticalDepth(ray(0), TOWARDS, H), 3)
   })
 
-  it('результат единичный', () => {
-    for (const b of [0, 0.5, 0.999, 1.2, 2]) {
-      const dir: Vec3 = shellWoolDir(ray(b), TOWARDS)
-
-      expect(Math.hypot(dir[0], dir[1], dir[2])).toBeCloseTo(1, 12)
+  it('тонкий приповерхностный слой интегрируется вплоть до внешней границы', () => {
+    for (const h of [0.01, H, 2]) {
+      const r = 1 + h
+      expect(shellOpticalDepth([r, 0, 0], TOWARDS, h)).toBe(0)
+      expect(shellOpticalDepth([r - h / 20, 0, 0], TOWARDS, h)).toBeGreaterThan(0)
     }
   })
 })
 
 describe('константы интеграла', () => {
   it('зафиксированы', () => {
-    expect(SHELL_STEPS).toBe(8)
+    expect(SHELL_STEPS).toBe(7)
     expect(SHELL_SCALE_FRACTION).toBe(0.25)
   })
 })

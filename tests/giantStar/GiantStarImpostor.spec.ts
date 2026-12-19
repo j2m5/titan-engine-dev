@@ -52,7 +52,7 @@ describe('шаблон импостора', () => {
   const fragment: string = withoutComments(GiantStarImpostorShaderTemplate.fragmentShader)
 
   it('берёт формулы из общих чанков, а не из своей копии', () => {
-    for (const name of ['noiseFunctions', 'starSurface', 'planckLimb', 'giantStarSurface', 'giantStarShell']) {
+    for (const name of ['noiseFunctions', 'starSurface', 'planckLimb', 'giantStarConvection', 'giantStarSurface', 'giantStarShell']) {
       expect(GiantStarImpostorShaderTemplate.fragmentShader).toContain(`#include <${name}>`)
     }
 
@@ -60,33 +60,37 @@ describe('шаблон импостора', () => {
     expect(fragment).not.toContain('vec4 giantStarShell(')
   })
 
-  it('поверхность зовётся тем же хвостом аргументов, что у диска', () => {
+  it('параметры поверхности совпадают с диском при дальней экспозиции', () => {
     const tail: string =
-      'uColorCool, uColorBase, uColorHot, uCellEnergy, uPlanckX, uCoreIntensity, uProximityExposure'
+      'uColorCool, uColorBase, uColorHot, uCellEnergy, uPlanckX, uRelativeSpread, uCoreIntensity'
     const flat = (source: string): string => withoutComments(source).replace(/\s+/g, ' ')
 
-    expect(flat(GiantStarShaderTemplate.fragmentShader)).toContain(tail)
-    expect(flat(GiantStarImpostorShaderTemplate.fragmentShader)).toContain(tail)
+    expect(flat(GiantStarShaderTemplate.fragmentShader)).toContain(`${tail}, uProximityExposure`)
+    expect(flat(GiantStarImpostorShaderTemplate.fragmentShader)).toContain(`${tail}, GS_DISTANT_EXPOSURE`)
     expect(argumentCount(fragment, 'giantStarShade')).toBe(
       argumentCount(withoutComments(GiantStarShaderTemplate.fragmentShader), 'giantStarShade')
     )
   })
 
-  it('оболочка зовётся тем же хвостом аргументов, что у меша оболочки', () => {
-    const tail: string = 'uColorCool, uCellEnergy.x, uCoreIntensity, uProximityExposure'
+  it('газ получает те же параметры, что оболочка при дальней экспозиции', () => {
+    const tail: string = 'uCellCount, uSeed, time, uColorCool, uCellEnergy.x, uCoreIntensity'
     const flat = (source: string): string => withoutComments(source).replace(/\s+/g, ' ')
 
-    expect(flat(GiantStarShellShaderTemplate.fragmentShader)).toContain(tail)
-    expect(flat(GiantStarImpostorShaderTemplate.fragmentShader)).toContain(tail)
+    expect(flat(GiantStarShellShaderTemplate.fragmentShader)).toContain(`${tail}, uProximityExposure`)
+    expect(flat(GiantStarImpostorShaderTemplate.fragmentShader)).toContain(`${tail}, GS_DISTANT_EXPOSURE`)
   })
 
   it('производные считаются до ветвления по попаданию в ядро', () => {
-    const branch: number = fragment.indexOf('if (r < 1.0)')
+    const branch: number = fragment.indexOf('if (r < 1.0 + aa)')
 
     expect(branch).toBeGreaterThanOrEqual(0)
+    expect(fragment.indexOf('starDomainPerPixel(domain)')).toBeGreaterThanOrEqual(0)
     expect(fragment.indexOf('starDomainPerPixel(domain)')).toBeLessThan(branch)
-    expect(fragment.indexOf('starDomainPerPixel(woolDomain)')).toBeLessThan(branch)
-    expect(fragment.indexOf('fwidth(r)')).toBeLessThan(branch)
+    expect(fragment.indexOf('starDomainPerPixel(origin)')).toBeGreaterThanOrEqual(0)
+    expect(fragment.indexOf('starDomainPerPixel(origin)')).toBeLessThan(branch)
+    expect(fragment.indexOf('dFdx(r)')).toBeGreaterThanOrEqual(0)
+    expect(fragment.indexOf('dFdy(r)')).toBeGreaterThanOrEqual(0)
+    expect(fragment.indexOf('dFdy(r)')).toBeLessThan(branch)
   })
 
   it('ядро кладётся ПОД оболочку премультиплаем — как два меша на диске', () => {
@@ -98,9 +102,9 @@ describe('шаблон импостора', () => {
     expect(fragment).toContain('sqrt(max(1.0 - rCore * rCore, 0.0))')
   })
 
-  it('кромки smoothstep у кромки ядра не совпадают при нулевой производной', () => {
-    expect(fragment).toContain('float aa = max(edge * 1.5, 1e-4);')
-    expect(fragment).toContain('smoothstep(1.0 - aa, 1.0, r)')
+  it('сглаживание симметрично вокруг радиуса ядра и защищено при нулевой производной', () => {
+    expect(fragment).toContain('float aa = max(edge * 0.75, 1e-4);')
+    expect(fragment).toContain('smoothstep(1.0 - aa, 1.0 + aa, r)')
   })
 
   it('gl_Position идёт через modelViewMatrix', () => {
@@ -207,6 +211,30 @@ describe('сборка узла звезды-гиганта', () => {
     expect(sprites).toBe(0)
     expect(impostor!.parent).toBeInstanceOf(ApparentSizeLod)
     expect(body!.userData.type).toBe('giantStar')
+  })
+
+  it('при подлёте держит размер звезды и в зоне гистерезиса до возврата на сферу', () => {
+    const body = make().renderable as GiantStar
+    const lod = body.parent as ApparentSizeLod
+    const { object, hysteresis } = lod.levels[1]
+    const billboard = object as GiantStarImpostor
+    const camera = new PerspectiveCamera(50, 16 / 9, 0.1, 1e12)
+    const threshold = lod.switchDistance(camera.fov)
+
+    camera.position.z = 2 * threshold
+    lod.updateView(camera)
+    expect(billboard.visible).toBe(true)
+
+    camera.position.z = threshold * (1 - 0.5 * hysteresis)
+    lod.updateView(camera)
+    billboard.updateView(camera)
+    expect(billboard.visible).toBe(true)
+    expect(billboard.scale.x).toBeCloseTo(2 * body.radius * (1 + body.parameters.atmosphereHeight), 6)
+
+    camera.position.z = threshold * (1 - hysteresis - 1e-4)
+    lod.updateView(camera)
+    expect(body.visible).toBe(true)
+    expect(billboard.visible).toBe(false)
   })
 
   it('протуберанцев у гиганта нет', () => {

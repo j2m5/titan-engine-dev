@@ -31,6 +31,7 @@ class GiantStarMaterial extends ShaderMaterial {
     this.uniforms.uColorHot.value.setRGB(palette.hot.r, palette.hot.g, palette.hot.b)
     this.uniforms.uCellEnergy.value.fromArray(giantStarCellEnergy(params.temperature, params.spreadK))
     this.uniforms.uPlanckX.value.fromArray(planckX(params.temperature))
+    this.uniforms.uRelativeSpread.value = params.spreadK / params.temperature
     this.uniforms.uCoreIntensity.value = giantStarIntensity(params)
     this.uniforms.uCellCount.value = params.cellCount
     this.uniforms.uSeed.value = params.seed * SEED_DOMAIN_STEP

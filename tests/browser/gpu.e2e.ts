@@ -116,6 +116,7 @@ const probes: { title: string; path: string; name: string; args?: unknown[] }[] 
     args: [4]
   },
   { title: 'star LOD photometry', path: 'star/lodPhotometry', name: 'checkStarLodPhotometry' },
+  { title: 'giant star convection and LOD', path: 'giantStar/appearance', name: 'checkGiantStar' },
   { title: 'brown dwarf weather', path: 'brownDwarf/weather', name: 'checkBrownDwarfWeather' },
   { title: 'brown dwarf LOD photometry', path: 'brownDwarf/photometry', name: 'checkBrownDwarfPhotometry' },
   { title: 'star granulation filtering', path: 'star/granulationFiltering', name: 'checkStarGranulationFiltering' },

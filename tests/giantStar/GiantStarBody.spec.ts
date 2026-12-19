@@ -21,7 +21,7 @@ describe('шаблон ядра', () => {
   const fragment: string = withoutComments(GiantStarShaderTemplate.fragmentShader)
 
   it('зависимости чанка подключены в нужном порядке', () => {
-    const order: number[] = ['noiseFunctions', 'starSurface', 'planckLimb', 'giantStarSurface'].map((name: string) =>
+    const order: number[] = ['noiseFunctions', 'starSurface', 'planckLimb', 'giantStarConvection', 'giantStarSurface'].map((name: string) =>
       GiantStarShaderTemplate.fragmentShader.indexOf(`#include <${name}>`)
     )
 
@@ -42,8 +42,8 @@ describe('шаблон ядра', () => {
   })
 
   it('домен шума — единичное направление в объектных координатах, не абсолютная позиция', () => {
-    // Рисунок не зависит от радиуса: сверхгигант и гипергигант различаются ручкой
-    expect(fragment).toContain('vec3 domain = normalize(vObjectPosition) * uCellCount + uSeed;')
+    // Большой seed не должен съедать младшие разряды координат возле фотосферы
+    expect(fragment).toContain('vec3 domain = normalize(vObjectPosition) * uCellCount;')
   })
 
   it('экранный масштаб домена считается до вызова композиции', () => {
@@ -58,6 +58,7 @@ describe('материал ядра', () => {
     const palette = buildStarPalette(3700, 700)
 
     expect((u.uColorBase.value as Color).getHex()).toBe(new Color().setRGB(palette.base.r, palette.base.g, palette.base.b).getHex())
+    expect(u.uRelativeSpread.value).toBe(700 / 3700)
     expect(u.uCellEnergy.value.toArray()).toEqual(giantStarCellEnergy(3700, 700))
     expect(u.uPlanckX.value.toArray()).toEqual(planckX(3700))
     expect(u.uCoreIntensity.value).toBe(giantStarIntensity(body.parameters))

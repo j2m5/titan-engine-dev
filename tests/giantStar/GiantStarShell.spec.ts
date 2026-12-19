@@ -32,7 +32,7 @@ describe('чанк giantStarShell — структура', () => {
   })
 
   it('луч обрезается фотосферой аналитически, чтения глубины нет', () => {
-    expect(code).toContain('if (tCore > 0.0) t1 = min(t1, tCore);')
+    expect(code).toContain('if (core > b) end = core;')
     expect(code).not.toMatch(/texture|sampler/)
   })
 
@@ -43,19 +43,23 @@ describe('чанк giantStarShell — структура', () => {
     expect(code).not.toContain('b * b - (oo')
   })
 
-  it('луч в диск адресует «шерсть» точкой входа в ядро, а не точкой под поверхностью', () => {
-    expect(code).toContain('float discCore = 1.0 - dot(perp, perp);')
-    expect(code).toContain('float tClosest = max(-b, 0.0);')
-    expect(code).toContain('float tCore = -b - sqrt(max(discCore, 0.0));')
-    expect(code).toContain('float t = (discCore > 0.0 && tCore > 0.0) ? tCore : tClosest;')
+  it('пробы по хорде привязаны к объёму, а плотность — к конвекции звезды', () => {
+    expect(code).toContain('perp + dir * s')
+    expect(code).toContain('gsConvection(')
+    expect(code).toContain('p2 + s * s')
+    expect(code).not.toContain('oo + 2.0 * b')
   })
 
-  it('подкоренные выражения защищены от отрицательных значений', () => {
-    expect(code).not.toMatch(/sqrt\((?!max\()/)
+  it('обычный корень защищён при касании, у обратного корня есть запас от нуля', () => {
+    expect(code).not.toMatch(/\bsqrt\((?!max\()/)
+    // a² >= discOuter/2 ограничивает u² сверху величиной 2/3.
+    expect(code).toContain('0.5 * max(discOuter, outer * outer - 1.0)')
+    expect(code).toContain('inversesqrt(1.0 - u * u)')
   })
 
   it('выход премультиплицирован', () => {
-    expect(code).toContain('return vec4(coolColor * coolEnergy * intensity * exposure * alpha, alpha);')
+    expect(code).toContain('gsExpose(')
+    expect(code).toContain('return vec4(emission * alpha, alpha);')
   })
 
   it('производных внутри чанка нет', () => {
@@ -73,9 +77,10 @@ describe('шаблон оболочки', () => {
     expect(fragment).not.toContain('cameraPosition')
   })
 
-  it('«шерсть» гасится экранной мерой, посчитанной до композиции', () => {
-    expect(fragment.indexOf('starDomainPerPixel(woolDomain)')).toBeGreaterThanOrEqual(0)
-    expect(fragment.indexOf('starDomainPerPixel(woolDomain)')).toBeLessThan(fragment.indexOf('giantStarShell('))
+  it('потоки газа фильтруются экранной мерой, посчитанной до композиции', () => {
+    expect(fragment).toContain('#include <giantStarConvection>')
+    expect(fragment.indexOf('starDomainPerPixel(dir)')).toBeGreaterThanOrEqual(0)
+    expect(fragment.indexOf('starDomainPerPixel(dir)')).toBeLessThan(fragment.indexOf('giantStarShell('))
   })
 })
 
@@ -104,6 +109,15 @@ describe('меш оболочки', () => {
 
   it('нулевая плотность скрывает меш целиком — точка отката', () => {
     expect(new GiantStarShell(new GiantStar(stubGiantActor({ atmosphereDensity: 0 }))).visible).toBe(false)
+  })
+
+  it('конвекция оболочки связана с ячейками той же звезды', () => {
+    const body = new GiantStar(stubGiantActor({ seed: 26, cellCount: 6 }))
+    const shell = new GiantStarShell(body)
+
+    for (const key of ['uCellCount', 'uSeed', 'time']) {
+      expect(shell.material.uniforms[key]).toBe(body.material.uniforms[key])
+    }
   })
 
   it('шарит с телом САМИ объекты Uniform', () => {

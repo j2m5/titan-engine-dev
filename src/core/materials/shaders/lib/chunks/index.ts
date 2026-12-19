@@ -6,6 +6,7 @@ import { starSurface } from './StarSurface'
 import { brownDwarfSurface } from './BrownDwarfSurface'
 import { planckLimb } from './PlanckLimb'
 import { whiteDwarfSurface } from './WhiteDwarfSurface'
+import { giantStarConvection } from './GiantStarConvection'
 import { giantStarSurface } from './GiantStarSurface'
 import { giantStarShell } from './GiantStarShell'
 import { asteroidShapeFunctions } from './AsteroidShape'
@@ -60,6 +61,7 @@ export const AppShaderChunk: Record<string, string> = {
   brownDwarfSurface,
   planckLimb,
   whiteDwarfSurface,
+  giantStarConvection,
   giantStarSurface,
   giantStarShell,
   asteroidShapeFunctions,

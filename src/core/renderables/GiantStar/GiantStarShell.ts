@@ -27,6 +27,7 @@ const SHELL_SHARED_UNIFORMS: readonly string[] = [
   'uCellEnergy',
   'uCoreIntensity',
   'uProximityExposure',
+  'uCellCount',
   'uSeed',
   'time'
 ]

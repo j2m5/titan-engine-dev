@@ -11,7 +11,7 @@ import {
   type WebGLRenderer
 } from 'three'
 import { AbstractShader } from '@/core/materials/shaders/AbstractShader'
-import { frameHeightAt, GIANT_STAR_IMPOSTOR_PIXELS } from '@/core/helpers/apparentSize'
+import { GIANT_STAR_IMPOSTOR_PIXELS, worldSizeForPixels } from '@/core/helpers/apparentSize'
 import { GiantStar } from '@/core/renderables/GiantStar/GiantStar'
 import { GiantStarShell } from '@/core/renderables/GiantStar/GiantStarShell'
 import { GiantStarImpostorShaderTemplate } from '@/core/renderables/GiantStar/GiantStarImpostorShaderTemplate'
@@ -23,8 +23,8 @@ const IMPOSTOR_SHARED_BODY_UNIFORMS: readonly string[] = [
   'uColorHot',
   'uCellEnergy',
   'uPlanckX',
+  'uRelativeSpread',
   'uCoreIntensity',
-  'uProximityExposure',
   'uCellCount',
   'uSeed',
   'time'
@@ -101,10 +101,11 @@ class GiantStarImpostor extends Mesh {
     // Позиция мировая: билборд висит в нуле родительского узла
     const distance: number = this.getWorldPosition(this.worldPosition).distanceTo(cameraPosition)
     const viewportHeight: number = this.renderer.domElement.height
-    const worldSize: number =
-      ((GIANT_STAR_IMPOSTOR_PIXELS * this.quadScale) / viewportHeight) * frameHeightAt(distance, camera.fov)
+    const minimum: number = worldSizeForPixels(GIANT_STAR_IMPOSTOR_PIXELS, distance, camera.fov, viewportHeight)
 
-    this.scale.setScalar(worldSize)
+    // При подлёте гистерезис оставляет билборд видимым чуть дольше.
+    // Диск уже крупнее 12 пикселей и должен расти до возврата на сферу.
+    this.scale.setScalar(Math.max(minimum, 2 * this.body.radius) * this.quadScale)
   }
 
   public dispose(): void {
