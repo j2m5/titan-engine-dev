@@ -170,7 +170,9 @@ export function* createWeatherSteps(
           const front = Math.min(1, (Math.abs(dx) + Math.abs(dy)) / 17)
           for (let k = 0; k < channels.length; k++) {
             const layer = layers[channels[k]]
-            if (layer.form === 'cumulus') weights[k] *= front * front * 3.4
+            // Smooth belts still support regional convection. A mapped
+            // front enhances it without creating extra optical depth.
+            if (layer.form === 'cumulus') weights[k] *= 1.1 + 2.3 * front * front
             if (layer.form === 'band') weights[k] *= 1.6 - 0.42 * front
           }
         }

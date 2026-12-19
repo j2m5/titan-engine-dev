@@ -1,11 +1,11 @@
 # Clouds in the main scene
 
-The normal application renders one selected volumetric body at a time. Venus,
-Earth, Jupiter, Saturn, Uranus, Neptune, Titan, Yavin IV, Korriban and the catalog's extrasolar
-gas/ice giants have explicit volume profiles. Sgr A* I retains the far fallback
-while its scene's gravitational lens is active. Korriban uses its authored cloud
-map for both near coverage and far appearance. The Earth and Jupiter lab demos remain available at
-`/earth-cloud-lab.html` and `/cloud-lab.html`.
+The main renderer selects one volumetric body at a time. The 17 profiles
+cover Earth, Venus, Jupiter, Saturn, Uranus, Neptune, Titan, Yavin IV, Korriban
+and eight extrasolar giants including Sgr A* I. See [Clouds in flight](cloud-flight.md)
+for how the orbital image, layer shapes and lighting fit together, the test
+routes and the latest GPU measurements. The two standalone labs remain
+available at `/earth-cloud-lab.html` and `/cloud-lab.html`.
 
 ## Configuration and source images
 
@@ -66,8 +66,19 @@ Settings exposes Show clouds and low / medium / high quality. A quality change
 reuses the prepared weather, color and procedural textures. The current preset
 continues rendering during shader warmup. Once the new volume and receiver
 programs are ready, they take over with fresh temporal history. The
-initial setting is medium. Only one volume and its shadows are drawn, with no
-depth, cloud or shadow work outside the cutoff.
+initial setting is medium. Only one volume and its shadows are drawn.
+
+The cutoff controls drawing. On a sustained inbound trajectory the runtime
+can decode the mask and warm programs in advance. It considers the closest
+visible shell within three cutoff distances when no nearer volume needs the
+slot. Three consecutive inbound intervals with an estimated arrival within
+20 seconds start preparation. New predictions use intervals up to 250 ms.
+An active approach can survive a frame of up to one second if the camera
+keeps moving toward the same shell. The exit window widens to 40 seconds.
+Brief slowdowns and repeated camera positions can last up to 100 ms without
+restarting mask preparation. A reversal cancels the prediction immediately.
+A zero-weight plan submits no scene depth, volume or shadow pass and starts
+no opacity ramp. A jump directly to the surface can still require a cold start.
 
 LOD uses distance to the closest cloud layer. Earth has cumulus at 1–4 km,
 stratocumulus at 1.5–3 km and cirrus at 8–12 km. Full volume and cutoff
@@ -85,11 +96,11 @@ Other profiles use the same renderer. The table gives heights for their upper sy
 
 | Planet | Layer above model datum | Full / cutoff shell distance | Appearance |
 | --- | --- | --- | --- |
-| Venus | 50–70 km | 60 / 220 km | Dense warm deck, broad soft structure; terrestrial quality |
+| Venus | 50–56 and 58–70 km | 60 / 220 km | Broken lower bank and dense warm roof using resource 22 |
 | Saturn | 12–30 km | 150 / 1000 km | Large subdued structures following the authored bands; giant quality |
 | Uranus | 8–20 km | 80 / 600 km | Soft blue-green deck with weak erosion; giant quality |
 | Neptune | 20–38 km | 100 / 800 km | Separate white cloud streaks from resource 37; giant quality |
-| Titan | 12–30 km | 40 / 120 km | Sparse methane cloud systems from a generated linear mask; terrestrial quality |
+| Titan | 12–30 and 23.5–30 km | 40 / 120 km | Sparse methane towers and a wind-stretched cap sharing resource 248 |
 | Yavin IV | 0.9–4.3, 2.7–13.3, 13.9–15.7 km | 63 / 152 km | Low banks at rising terrain, towers and high ice streaks |
 
 Neptune uses its original RGB far map only for the upper streaks. A separate
@@ -146,8 +157,8 @@ Korriban uses terrestrial quality and the existing RGB cloud map, preserving its
 clear regions and authored far appearance. Its layer is relative to the model
 datum; the renderer accounts for the lower atmosphere bottom used by terrain.
 The 26 km base clears the current height map's 23.645 km maximum and its
-procedural-detail bound of 23.834 km by 2.166 km. The 5 km thickness, cloud
-coverage, color, noise, extinction and shell-distance LOD are unchanged.
+procedural-detail bound of 23.834 km by 2.166 km. The layer is a 5 km
+stratocumulus bank with a stretch of 2.8 and a bearing of −0.37 radians.
 
 Korriban's neutral Rayleigh coefficients are `0.0067 / km` in all three channels.
 With the original 15.9 km scale height, the luminance-weighted vertical Rayleigh
@@ -162,16 +173,21 @@ preserves its spectral ratios instead of introducing Earth's blue spectrum.
 The eight giants use the existing giant quality budgets. All of these parameters
 are artistic choices for the catalog, with no new textures or startup generation.
 
-Sgr A* I's profile is registered, but the current Sagittarius scene retains
-`reason: lens`, zero volume weight and no allocated cloud backend while the
-strong-field black-hole mesh is active. This compatibility fallback is based on
-scene visibility, even when the hole is outside the camera view. Enabling
-simultaneous clouds and lensing requires separate composition work; these presets
-do not change that contract or claim volume acceptance for Sgr A* I.
+For Sgr A* I both endpoints draw the lensed sky before the local atmosphere.
+The volume can therefore cover that sky when the entire cloud shell lies
+in front of every visible strong-field region. The distance from the eye
+to the farthest point on the shell must be smaller than the distance to
+the nearest edge of each lens. Overlap, a missing giant view or proximity
+to the black hole retains the `lens` fallback without a cloud backend.
 
 ### Generating Yavin IV
 
-Place the catalog height map 152 at
+The two generated masks can also be supplied together in
+`planetary-cloud-maps.zip`. Copy the PNGs to the paths under `storage/`
+listed here and below before starting Vite or building. Texture storage is
+ignored by Git. Check the installed files with `npm run cloud:manifest -- --check`.
+
+To generate the Yavin IV mask, place the catalog height map 152 at
 `storage/images/textures/planets/StarWars/yavin/iv/yavin4_height.raw`.
 Run `npm run build:yavin-clouds` before starting Vite or making a production
 build. The generator validates the TEHM header, clips relief at the water
@@ -201,8 +217,9 @@ and seed (`0x54697461`) are in `scripts/lib/titanCloudCoverage.ts`; the CLI only
 encodes its linear bytes. The 2048 × 1024 PNG is grayscale, lossless, north-first,
 with half-texel-centred samples and no embedded color profile. Resource 248 uses
 `NoColorSpace`, red-channel scalar decoding and horizontal repeat. Near and far
-endpoints share the same mask and neutral cloud color; Titan's existing aerosol
-atmosphere supplies the orange haze independently. Surface resource 67 is unchanged.
+endpoints share the mask. The lower layer is neutral and the upper bank has
+a slightly warm tint. The atmosphere supplies the orange aerosol haze.
+Surface resource 67 is unchanged.
 
 The map is an authored synthetic weather state, not a Cassini mosaic, a cloud
 measurement, or a reconstruction of a particular date. Southern mid-latitude
@@ -210,7 +227,7 @@ systems follow the morphology in [Cassini's December 2009 sequence](https://scie
 the smaller northern systems are inspired by [Cassini's northern cloud observations](https://www.jpl.nasa.gov/images/pia12811-titans-northern-polar-clouds/).
 A small tropical system reflects the presence of [discrete tropical clouds](https://www.usgs.gov/publications/characterization-clouds-titans-tropical-atmosphere).
 These references inform qualitative distribution only: longitudes, footprints,
-strengths, the single 12–30 km envelope and all render parameters are artistic.
+strengths, the two layers within 12–30 km and all render parameters are artistic.
 No external image pixels or segmentation models are copied into the generated asset.
 
 The field is sampled on a unit sphere using deformed local cloud systems and
@@ -240,8 +257,9 @@ At zero weight only the far endpoint executes; at full weight only the near
 endpoint executes. A fractional frame renders each endpoint once, updates clouds
 and shadows once, then executes the final HDR chain once. Main atmosphere slots,
 LUTs and lighting remain authoritative; near aerial perspective occurs once.
-The application keeps ownership of exposure, bloom and AgX. Earth powder
-darkening stays disabled.
+The application keeps ownership of exposure, bloom and AgX. Named cloud
+forms use optical depth, exposure to the sun and height within the layer
+to shade their edges. The day and sky colors use the sample altitude.
 
 Depth copies the current opaque geometry depth into a single-channel R32F
 texture. When a visible mesh on the camera's layers uses a visible water
@@ -255,8 +273,8 @@ foreground geometry and water stop the volume at the visible surface. Separate
 far and near receiver materials preserve the sampler limit while borrowing the
 exact current Uniform objects. Cloud shadows modulate direct light without
 darkening ambient or night emission. Dust, nebula and lens passes remain in the
-existing endpoint order. An incompatible visible gravitational lens forces a
-diagnosed far fallback; the real lens scenario uses the existing lens path.
+existing endpoint order. The giant visibility test above determines whether
+a visible lens can share the frame with a volume.
 
 ## Readiness, failures and ownership
 
@@ -286,8 +304,9 @@ is outside that contract. Scenario exits do not dispose that shared renderer.
 
 ## Verification and measured limits
 
-See [the December planetary cloud measurements](planetary-cloud-cost.md) for
-per-run results, hardware, route coverage and remaining limits.
+See [Clouds in flight](cloud-flight.md) for the current renderer and
+[the December 17–18 measurements](planetary-cloud-cost.md) for the first stage.
+The dated investigations below describe the implementations tested at those dates.
 
 The local comparison page at `tmpscreenshots/planetary-clouds-compare.html`
 uses the captured Earth and Jupiter lab frames. Each lab has five standard

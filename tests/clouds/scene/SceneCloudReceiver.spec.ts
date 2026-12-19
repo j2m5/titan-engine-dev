@@ -28,7 +28,7 @@ const map: SurfaceCloudMap = {
   mapping: { frame: 'planet-fixed', projection: 'equirectangular', longitudeOffsetRadians: 0.2 },
   color: { kind: 'constant', srgb: [1, 1, 1] }
 }
-function fixture(kind: 'sphere' | 'water' = 'sphere') {
+function fixture(kind: 'sphere' | 'terrain' | 'water' = 'sphere') {
   const camera = new PerspectiveCamera(45, 1, 1, 1e8)
   camera.position.set(0, 0, 7e6)
   camera.updateMatrixWorld()
@@ -356,6 +356,26 @@ describe('scene cloud receiver endpoints', () => {
     expect(f.material.uniforms.sceneCloudEncoding.value).toBe(1)
     f.receiver.dispose()
   })
+  it.each(['sphere', 'terrain', 'water'] as const)(
+    'projects %s orbital shadows at the active layer height and clears stale data',
+    (kind) => {
+      const f = fixture(kind)
+      try {
+        const height = () => f.material.uniforms.sceneCloudShadowHeightMeters.value
+        f.receiver.setEndpoint({ ...f.frame, cloudLayerMeters: 1200, cloudShadowHeightMeters: 2250 }, null)
+        expect(height()).toBe(2250)
+        f.receiver.setEndpoint(f.frame, null)
+        expect(height()).toBe(0)
+        f.receiver.setEndpoint({ ...f.frame, cloudShadowHeightMeters: -400 }, null)
+        expect(height()).toBe(0)
+        f.receiver.setEndpoint(null, null)
+        expect(height()).toBe(0)
+      } finally {
+        f.receiver.dispose()
+      }
+    }
+  )
+
   it('only water borrows the active cloud image and releases stale frames without destroying it', () => {
     const f = fixture('water')
     const sphere = fixture()
@@ -363,7 +383,9 @@ describe('scene cloud receiver endpoints', () => {
     const near = f.receiver.getEndpointMaterial('near')
     const overlay = f.output.overlay
     let disposed = false
-    overlay.addEventListener('dispose', () => { disposed = true })
+    overlay.addEventListener('dispose', () => {
+      disposed = true
+    })
     f.receiver.setEndpoint({ ...f.frame, cloudLayerMeters: 2800 }, f.output)
     expect(near.uniforms.sceneCloudReflection.value).toBe(overlay)
     expect(near.uniforms.sceneCloudReflectionRadius.value).toBe(6373800)

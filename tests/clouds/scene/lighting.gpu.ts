@@ -54,6 +54,7 @@ import { checkSceneCloudShadowOutput } from './shadowOutput.gpu'
 import { checkSceneCloudShadowNumerics } from './shadowNumerics.gpu'
 import { checkSceneCloudShadowEmptyRay } from './shadowEmptyRay.gpu'
 import { checkSceneCloudCurrentNumerics } from './currentNumerics.gpu'
+import { checkCloudOptics } from './cloudOptics.gpu'
 import { checkCloudForms } from './cloudForms.gpu'
 import { checkSceneCloudDensityProfile } from './densityProfile.gpu'
 import { checkSceneCloudStationaryWeather } from './stationaryWeather.gpu'
@@ -364,6 +365,7 @@ void main() {
     checkSceneCloudShadowEmptyRay(
       activeEffect().shadowPass.currentMaterial.fragmentShader,
       activeEffect().shadowPass.resolveMaterial.fragmentShader,
+      activeEffect().cloudsPass.currentMaterial.fragmentShader,
       draw,
       check
     )
@@ -371,6 +373,8 @@ void main() {
     checkSceneCloudCurrentNumerics(renderer, activeEffect().cloudsPass.currentMaterial.fragmentShader, check)
     report.cases.push('current-ray-intervals')
     const primary = activeEffect().cloudsPass.currentMaterial.fragmentShader
+    checkCloudOptics(primary, draw, check)
+    report.cases.push('cloud-opacity-weighted-depth')
     const march = primary.indexOf('vec4 marchClouds(')
     const startStep = primary.indexOf('float maxRayDistance =', march)
     const endStep = primary.indexOf('float rayDistance =', startStep)
@@ -382,7 +386,11 @@ void main() {
         ${primary.slice(startStep, endStep)}
         gl_FragColor = vec4(stepSize);
       }`
-    for (const [length, expected] of [[4000, 50], [51200, 100], [204800, 150]]) {
+    for (const [length, expected] of [
+      [4000, 50],
+      [51200, 100],
+      [204800, 150]
+    ]) {
       const [step] = draw(stepShader, { rayNearFar: { value: new Vector2(8192, 8192 + length) } })
       check(step === expected, `Earth ray of ${length} m uses a ${expected} m primary step`)
     }
@@ -529,7 +537,7 @@ void main() {
         color = vec4(radianceIntegral, .4);`
           : `float attenuation = approximateMultipleScattering(${tau.toFixed(6)}, ${phase.toFixed(6)})
         / max(approximateMultipleScattering(0.0, ${phase.toFixed(6)}), 1e-6);
-        color = vec4(sceneCloudReferenceLight(dot(normalize(sceneProbeEndpoint), sunDirection), attenuation, 1.0, vec3(${visibility.toFixed(6)}))
+        color = vec4(sceneCloudReferenceLight(sceneCloudSourceDatumKm, dot(normalize(sceneProbeEndpoint), sunDirection), attenuation, 0.0, 1.0, vec3(${visibility.toFixed(6)}))
           * vec3(${albedo.x.toFixed(6)}, ${albedo.y.toFixed(6)}, ${albedo.z.toFixed(6)}), .4);`
       )
       setEndpoints(effect, origin, endpoint)

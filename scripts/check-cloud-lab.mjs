@@ -249,7 +249,7 @@ try {
     const {prepareCloudAppearanceTextures} = await import('/src/core/clouds/appearance/cloudAppearanceTextures.ts');
     const {createJupiterCloudProfile} = await import('/src/core/clouds/profiles/jupiterCloudProfile.ts');
     const {default: imageUrl} = await import('/src/labs/jupiter-clouds/assets/jupiter.jpg?url');
-    const T = await import('/node_modules/.vite/deps/three.js');
+    const { THREE: T, ShaderPass, readJupiterOverlay } = await import('/tests/clouds/jupiterLab.gpu.ts');
     const waitFrames = (lab, n = 8) => new Promise((resolve, reject) => {
       const start = lab.frames, began = performance.now();
       const poll = () => {
@@ -279,39 +279,32 @@ try {
     const weatherBytes = prepared.weather.image.data.byteLength;
     const weatherSize = [prepared.weather.image.width, prepared.weather.image.height];
     prepared.dispose();
-    // Read the real full-material overlay, rather than the composited tan surface.
-    // Broad tolerances catch the opaque blanket without requiring screenshot equality.
+    // The full column now reaches the dense cloud floor. Inspect that
+    // column's radiance first, then isolate the two foreground layers so
+    // their opacity check still detects an unbroken upper blanket.
     const alphaHost = host();
     Object.assign(alphaHost.style, {left:'-1400px',width:'1280px',height:'800px'});
     const alphaSource = source.clone();
-    let alphaLab, alphaTarget, alphaPass, foregroundAlpha;
+    let alphaLab, wholeColumn, foregroundAlpha;
     try {
       alphaLab = new JupiterCloudLab(alphaHost, () => {}, error => {throw error}, alphaSource);
-      alphaLab.setView('above'); await waitFrames(alphaLab, 24);
-      const {ShaderPass} = await import('/node_modules/.vite/deps/postprocessing.js');
-      alphaTarget = new T.WebGLRenderTarget(1280,800,{type:T.UnsignedByteType,depthBuffer:false});
-      const material = new T.ShaderMaterial({
-        uniforms:{map:{value:alphaLab.clouds.cloudsPass.outputBuffer}},
-        vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}',
-        fragmentShader:'uniform sampler2D map;varying vec2 vUv;void main(){float a=texture2D(map,vUv).a;gl_FragColor=vec4(a,a,a,1.);}',
-        depthTest:false,depthWrite:false
-      });
-      alphaPass = new ShaderPass(material);
-      alphaPass.render(alphaLab.renderer,null,alphaTarget);
-      const bytes = new Uint8Array(1280*800*4);
-      alphaLab.renderer.readRenderTargetPixels(alphaTarget,0,0,1280,800,bytes);
-      alphaLab.renderer.setRenderTarget(null);
-      let count=0,sum=0,squares=0,opaque=0,empty=0;
-      for(let y=500;y<740;y++) for(let x=160;x<1120;x++) {
-        const a=bytes[((799-y)*1280+x)*4]/255;
-        count++;sum+=a;squares+=a*a;opaque+=Number(a>.99);empty+=Number(a<.01);
-      }
-      const mean=sum/count;
-      foregroundAlpha={mean,std:Math.sqrt(Math.max(0,squares/count-mean*mean)),opaqueFraction:opaque/count,emptyFraction:empty/count};
-      if(mean<.2 || mean>.95 || foregroundAlpha.std<.05 || foregroundAlpha.opaqueFraction>.1 || foregroundAlpha.emptyFraction>.5)
+      const sample = async () => {
+        alphaLab.setView('above');
+        await waitFrames(alphaLab,24);
+        return readJupiterOverlay(alphaLab.renderer, alphaLab.clouds.cloudsPass.outputBuffer);
+      };
+      wholeColumn = await sample();
+      const floor = createJupiterCloudProfile().layers.findIndex(layer => layer.form === 'deck');
+      if(floor < 0) throw new Error('Missing Jupiter cloud floor');
+      alphaLab.clouds.cloudLayers[floor].densityScale = 0;
+      foregroundAlpha = await sample();
+      const { mean, std, opaqueFraction, emptyFraction } = foregroundAlpha;
+      if(mean<.2 || mean>.95 || std<.05 || opaqueFraction>.1 || emptyFraction>.5)
         throw new Error('Foreground cloud volume lost readable structure: '+JSON.stringify(foregroundAlpha));
+      if(wholeColumn.mean < .8 || wholeColumn.mean < mean+.02 || wholeColumn.contrast < .015)
+        throw new Error('Missing or flat lower cloud deck: '+JSON.stringify({foregroundAlpha,wholeColumn}));
     } finally {
-      alphaPass?.dispose(); alphaTarget?.dispose(); alphaLab?.dispose();
+      alphaLab?.dispose();
       if(!alphaLab) alphaSource.dispose(); alphaHost.remove();
     }
     let failureLab, failureStats, failureErrors = [], sourceDisposals = 0;
@@ -360,11 +353,11 @@ try {
     const markerHost=host(); let rotation;
     try {
       lab=new JupiterCloudLab(markerHost,s=>stats=s,e=>errors.push(e.message),marker);
+      if (!lab.appearanceTextures) throw new Error('Cannot prepare the marker map: ' + lab.appearanceMessage);
       lab.appearanceTextures.weather.addEventListener('dispose',()=>weatherDisposals++);
       lab.appearanceTextures.color.addEventListener('dispose',()=>colorDisposals++);
       lab.surfaceView.addEventListener('dispose',()=>surfaceDisposals++);
       lab.setView('above'); await waitFrames(lab,16);
-      const {ShaderPass} = await import('/node_modules/.vite/deps/postprocessing.js');
       markerTarget=new T.WebGLRenderTarget(320,200,{depthBuffer:false});
       const markerMaterial=new T.ShaderMaterial({
         uniforms:{map:{value:null}},
@@ -460,7 +453,7 @@ try {
     }
     if(!rotation.canvasRemoved || [markerDisposals,weatherDisposals,colorDisposals,surfaceDisposals].some(v=>v!==1) ||
       rotation.texturesAfter>=rotation.texturesBefore) throw new Error('Owned texture lifecycle regression');
-    return {preparationMs,weatherBytes,weatherSize,foregroundAlpha,failure,rotation};
+    return {preparationMs,weatherBytes,weatherSize,foregroundAlpha,wholeColumn,failure,rotation};
   })()`)
   console.log('Cloud integration', JSON.stringify(integration))
   if (

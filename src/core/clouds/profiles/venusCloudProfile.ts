@@ -1,7 +1,14 @@
-import type { EnabledCloudConfig } from '@/core/clouds/CloudConfig'
+import type { CloudLayerConfig, EnabledCloudConfig } from '@/core/clouds/CloudConfig'
 
-/** One dense upper deck; the existing diffuse map already depicts the cloud tops. */
+/** Two decks share the mapped reflectance. From orbit the original
+ * base texture already depicts their combined coverage. */
 export function createVenusCloudProfile(): EnabledCloudConfig {
+  const pattern: CloudLayerConfig['pattern'] = {
+    kind: 'appearance',
+    map: { resourceId: 22 },
+    decode: { channel: 'luminance', inputRange: [0, 1], exponent: 1, invert: false, sampleSpace: 'encoded' },
+    coverageRange: [0.55, 0.85]
+  }
   return {
     enabled: true,
     farAppearance: 'base-texture',
@@ -11,15 +18,10 @@ export function createVenusCloudProfile(): EnabledCloudConfig {
       {
         id: 'venus-main',
         form: 'deck',
-        baseAltitudeMeters: 50000,
-        thicknessMeters: 20000,
-        extinctionPerMeter: 0.0012,
-        pattern: {
-          kind: 'appearance',
-          map: { resourceId: 22 },
-          decode: { channel: 'luminance', inputRange: [0, 1], exponent: 1, invert: false, sampleSpace: 'encoded' },
-          coverageRange: [0.55, 0.85]
-        },
+        baseAltitudeMeters: 58000,
+        thicknessMeters: 12000,
+        extinctionPerMeter: 0.00155,
+        pattern,
         color: { kind: 'map', map: { resourceId: 22 }, strength: 0.6 },
         detail: {
           seed: 0x56656e75,
@@ -29,6 +31,25 @@ export function createVenusCloudProfile(): EnabledCloudConfig {
           erosionScaleMeters: 3200,
           erosionStrength: 0.2,
           verticalProfileBias: 0.8
+        },
+        castsShadow: true
+      },
+      {
+        id: 'venus-lower',
+        form: 'stratocumulus',
+        baseAltitudeMeters: 50000,
+        thicknessMeters: 6000,
+        extinctionPerMeter: 0.0017,
+        pattern: structuredClone(pattern),
+        color: { kind: 'constant', srgb: [1, 0.9, 0.76] },
+        detail: {
+          seed: 0x53686561,
+          shapeScaleMeters: 34000,
+          stretch: 4.7,
+          bearingRadians: 0.14,
+          erosionScaleMeters: 2100,
+          erosionStrength: 0.33,
+          verticalProfileBias: 0.75
         },
         castsShadow: true
       }

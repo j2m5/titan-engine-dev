@@ -1,10 +1,13 @@
-import { Vector2, Vector4, type ShaderMaterial } from 'three'
+import { DataArrayTexture, FloatType, ShaderMaterial, Vector2, Vector4 } from 'three'
+import { SHADOW_DEPTH_METERS } from '@/core/clouds/takram/sceneCloudShadowNumerics'
+import { bindSceneCloudReceiver } from '@/core/clouds/receivers/SceneCloudReceiver'
 
 /** Exercise the production march and export separately with controlled density
  * and reprojection. The real lighting probe joins them with actual textures. */
 export function checkSceneCloudShadowEmptyRay(
   source: string,
   resolveSource: string,
+  cameraSource: string,
   draw: (fragment: string, uniforms: ShaderMaterial['uniforms']) => number[],
   check: (condition: boolean, label: string) => void
 ): void {
@@ -44,10 +47,82 @@ void main() { gl_FragColor = marchClouds(vec3(0.0), vec3(0.0,0.0,1.0), fixtureDi
     maxStepSize: { value: 1 },
     minTransmittance: { value: 0 }
   }
+  // A ray has travelled 196608 m through clear gas before it sees
+  // a 2048 m cloud cell. Preserve the depth through the same half packing
+  // as the real shadow attachment, then sample both of its consumers.
+  const distant = draw(
+    march.replace(
+      'fixtureJitter, 0.0); }',
+      `fixtureJitter, 0.0);
+      gl_FragColor.rg = unpackHalf2x16(packHalf2x16(gl_FragColor.rg)); }`
+    ),
+    {
+      fixtureExtinction: { value: 0.0005 },
+      fixtureDistance: { value: 196610 },
+      fixtureJitter: { value: 0 },
+      fixtureOffset: { value: 196608 },
+      minStepSize: { value: 2048 },
+      maxStepSize: { value: 2048 },
+      minTransmittance: { value: 0.01 }
+    }
+  )
+  check(distant.every(Number.isFinite), 'Distant shadow must fit the FP16 attachment: ' + distant)
+  const map = new DataArrayTexture(new Float32Array(distant), 1, 1, 1)
+  map.type = FloatType
+  map.needsUpdate = true
+  const material = new ShaderMaterial({ fragmentShader: 'void main() {}' })
+  const receiver = bindSceneCloudReceiver(material, 'terrain')
+  try {
+    const cameraSample = cameraSource.match(/float readShadowOpticalDepth\([^]*?\n\}/)?.[0]
+    const terrainSample = material.fragmentShader.match(/float sceneCloudShadowReadShadowOpticalDepth\([^]*?\n\}/)?.[0]
+    if (!cameraSample || !terrainSample) throw Error('Missing installed shadow decoder')
+    const tau = draw(
+      `
+      precision highp sampler2DArray;
+      uniform sampler2DArray shadowBuffer;
+      #define sceneCloudShadowShadowBuffer shadowBuffer
+      ${cameraSample}
+      ${terrainSample}
+      void main() {
+        gl_FragColor = vec4(
+          readShadowOpticalDepth(vec2(.5), 197632., 0., 0),
+          sceneCloudShadowReadShadowOpticalDepth(vec2(.5), 197632., 0),
+          readShadowOpticalDepth(vec2(.5), 197632., 2048., 0),
+          sceneCloudShadowReadShadowOpticalDepth(vec2(.5), 195584., 0)
+        );
+      }`,
+      { shadowBuffer: { value: map } }
+    )
+    check(
+      tau.slice(0, 2).every((t) => Math.abs(t - 0.512) < 0.002),
+      'Camera and terrain see a half cell: ' + tau
+    )
+    check(tau[2] === 0 && tau[3] === 0, 'No shadow in front of the deep cell')
+  } finally {
+    receiver.dispose()
+    material.dispose()
+    map.dispose()
+  }
+
+  // A thin veil should barely move the shadow cast by the bank behind
+  // it. The two samples intercept .01 and .891 of incident sunlight.
+  const stacked = march.replace(
+    'return MediaSample(fixtureExtinction);',
+    'return MediaSample(-log(position.z < 5000. ? .99 : .10) / 9000.);'
+  )
+  const [front, , depth] = draw(stacked, {
+    ...marchUniforms,
+    fixtureOffset: { value: 1000 },
+    minStepSize: { value: 9000 },
+    maxStepSize: { value: 9000 }
+  })
+  check(Math.abs(front * SHADOW_DEPTH_METERS - 9900) < 1, 'Shadow front follows the absorbing bank: ' + front)
+  check(Math.abs(depth + Math.log(0.099)) < 0.0001, 'All layers contribute their optical depth')
+
   for (const [distance, emptyDepth] of [
     [100, 100],
-    [1e6, 65504],
-    [1e30, 65504]
+    [1e6, 1e6],
+    [1e30, 65504 * SHADOW_DEPTH_METERS]
   ]) {
     marchUniforms.fixtureDistance.value = distance
     for (const extinction of [0, 1e-8, 1e-7, 2e-7, 0.25]) {
@@ -57,14 +132,14 @@ void main() { gl_FragColor = marchClouds(vec3(0.0), vec3(0.0,0.0,1.0), fixtureDi
       check(actual.every(Number.isFinite), `shadow march finite distance=${distance}, extinction=${extinction}`)
       check(
         empty
-          ? actual[0] === emptyDepth && actual.slice(1).every((value) => value === 0)
+          ? actual[0] * SHADOW_DEPTH_METERS === emptyDepth && actual.slice(1).every((value) => value === 0)
           : actual[0] > 0 && actual[1] > 0 && actual[2] > 0,
         `shadow march ${empty ? 'neutral empty' : 'occupied'} distance=${distance}, extinction=${extinction}: ${actual}`
       )
       if (empty) {
         // A cloud at either sampled distance (1 or 2 metres) must not move
         // toward the light when linearly filtered with an empty neighbor.
-        const mixedFront = (actual[0] + 2) * 0.5
+        const mixedFront = (actual[0] * SHADOW_DEPTH_METERS + 2) * 0.5
         check(mixedFront >= 2, `empty neighbor does not move shadow front toward light: ${mixedFront}`)
       }
     }
@@ -78,14 +153,15 @@ void main() { gl_FragColor = marchClouds(vec3(0.0), vec3(0.0,0.0,1.0), fixtureDi
   marchUniforms.minTransmittance.value = 0.9
   for (const [step, offset, jitter, depth] of [
     [1, 0.25, 0.75, -0.5],
-    [10, 0, 0.1, -1]
+    [10, 0, 0.1, -1],
+    [10 * SHADOW_DEPTH_METERS, 0, 0.1, -SHADOW_DEPTH_METERS]
   ]) {
     marchUniforms.minStepSize.value = marchUniforms.maxStepSize.value = step
     marchUniforms.fixtureOffset.value = offset
     marchUniforms.fixtureJitter.value = jitter
     const actual = draw(march, marchUniforms)
     check(
-      actual.every(Number.isFinite) && actual[0] === depth && actual[1] > 0,
+      actual.every(Number.isFinite) && actual[0] * SHADOW_DEPTH_METERS === depth && actual[1] > 0,
       `jittered occupied shadow has signed depth ${depth}: ${actual}`
     )
     negativeOccupied.push(actual)

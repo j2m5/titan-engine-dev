@@ -8,6 +8,7 @@ import { TerrainMaterial } from '@/core/materials/TerrainMaterial'
 import { Actor } from '@/core/models/Actor'
 import { resourceStorage } from '@/core/services/ResourceStorage'
 import { emptyEclipseData } from '@/core/eclipse/eclipseUniforms'
+import { sceneCloudMapGLSL } from '@/core/clouds/receivers/sceneCloudMapShader'
 import { bindSceneCloudReceiver } from '@/core/clouds/receivers/SceneCloudReceiver'
 
 const wf = WaterShaderTemplate.fragmentShader
@@ -24,7 +25,7 @@ describe.each([
   ['terrain', TerrainShaderTemplate.fragmentShader, 'finalColor'],
   ['water', WaterShaderTemplate.fragmentShader, 'color']
 ] as const)('%s scene cloud eclipse wiring', (kind, fragmentShader, color) => {
-  it('binds the shared datum cloud lighting and eclipses both direct and ambient without changing coverage', () => {
+  it('installs the shared datum and eclipse shader tested by the far map GPU probe', () => {
     const material = new ShaderMaterial({ fragmentShader })
     const receiver = bindSceneCloudReceiver(material, kind)
     try {
@@ -32,16 +33,7 @@ describe.each([
       expect(material.fragmentShader).toContain(
         `${color} = sceneCloudFarComposite(${color}, -vViewPosition, vLocalDir, -vLocalLightDirection);`
       )
-      expect(material.fragmentShader).toContain('#if !defined(SCENE_CLOUD_NEAR) && defined(SCENE_CLOUD_FAR_MAP)')
-      expect(material.fragmentShader).toContain('if (!sceneCloudFarEnabled) return baseColor;')
-      expect(material.fragmentShader).toContain(
-        'vec3 direction = sceneCloudDatumDirection(viewPositionSceneUnits, radialFallback);'
-      )
-      expect(material.fragmentShader).toContain(
-        'vec3 cloudColor = albedo * (direct + ambient) * eclipseLight(direction * uBodyRadiusUnits);'
-      )
-      expect(material.fragmentShader).toContain('return mix(baseColor, cloudColor, coverage);')
-      expect(material.fragmentShader).not.toMatch(/coverage\s*\*=?[^;\n]*eclipseLight/)
+      expect(material.fragmentShader).toContain(sceneCloudMapGLSL)
     } finally {
       receiver.dispose()
       material.dispose()

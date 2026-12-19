@@ -56,6 +56,17 @@ uniform vec3 cloudLayerTint[4];
 uniform vec4 cloudLayerStrength;
 `
 
+// Retain the palette of the atmosphere map throughout the stack. The
+// crowns scatter a broader spectrum while valleys keep more of its hue.
+const beltColor = `
+      float heightMix = clamp(2.0 * skyGradient - 1.0, 0.0, 1.0);
+      float peak = max(max(cloudAlbedo.r, cloudAlbedo.g), cloudAlbedo.b);
+      float range = peak - min(min(cloudAlbedo.r, cloudAlbedo.g), cloudAlbedo.b);
+      vec3 chroma = cloudAlbedo - dot(cloudAlbedo, vec3(.2126, .7152, .0722));
+      float saturation = (1.1 - .68 * heightMix) * max(0., 1. - 1.55 * range);
+      cloudAlbedo = clamp(mix(cloudAlbedo + chroma * saturation, vec3(peak), .17 * heightMix)
+        * (.66 + .75 * heightMix), 0., 1.);`
+
 export function adaptCloudAppearanceShader(
   source: string,
   pass: 'cloud' | 'shadow',
@@ -125,6 +136,50 @@ export function adaptCloudAppearanceShader(
         'primary march step'
       )
     }
+    if (forms) {
+      // A ray entering a 20 km deck obliquely can cross hundreds of km
+      // before reaching its first occupied cell. Grow the step with the
+      // distance actually travelled, including skips across empty shells.
+      // Keep the near-camera grid and the preset's upper step bound.
+      const firstSample = 'float rayDistance = stepSize * jitter * 2.0;'
+      shader = replaceExactlyOnce(
+        shader,
+        firstSample,
+        `${firstSample}
+  float initialStep = stepSize;
+  // A gap of air before a giant's shell permits longer steps along
+  // the ray. Fade the change over the last 10 km before entering it.
+  // High retains the full texture footprint. Above the shell Low and
+  // Medium also filter features too small for the coarser step grid.
+  float giant = smoothstep(1000., 4000., maxStepSize);
+  float exterior = giant * smoothstep(0., 2.5 * maxStepSize, rayNearFar.x);
+  float coarse = smoothstep(200., 400., minStepSize);
+  float rate = mix(mix(5.4, 7.8, giant), mix(10., 12., coarse), exterior);
+  float growth = rate / float(maxIterationCount);`,
+        pass,
+        'starting cloud sample'
+      )
+      // CloudShape has 128 samples per axis. In the Earth profile a
+      // 12 km tile resolves a feature of about 94 m at 100 km. Preserve
+      // this angular footprint up to 5x for the much larger cells on giants.
+      const frequency = forms.map((_, i) => `cloudDomain[${i}].x`).reduce((a, b) => `max(${a}, ${b})`)
+      const position = 'vec3 position = rayDistance * rayDirection + rayOrigin;'
+      const height = 'float height = length(position) - bottomRadius;'
+      shader = replaceExactlyOnce(
+        shader,
+        `${position}
+    ${height}
+    float mipLevel = log2(max(1.0, rayStartTexelsPerPixel + rayDistance * 1e-5));`,
+        `stepSize = min(maxStepSize, initialStep + rayDistance * growth);
+    ${position}
+    ${height}
+    float mipLevel = log2(max(1.0, rayStartTexelsPerPixel +
+      (rayNearFar.x + rayDistance) * clamp(0.12 * ${frequency}, mix(2e-6, 3.2e-6, exterior * coarse), 1e-5)));`,
+        pass,
+        'distance-scaled primary sampling'
+      )
+    }
+
     // At a boundary Float32 can put the entry just behind the eye while
     // cameraHeight still selects the exterior branch. Keep the forward
     // part of the ray. A negative exit still rejects a missed shell.
@@ -189,6 +244,7 @@ export function adaptCloudAppearanceShader(
         cloudAlbedo += media.weight[i] * mix(cloudLayerTint[i],clamp(cloudColor,0.0,1.0),cloudLayerStrength[i]);
       }`
       }
+      ${forms?.includes('band') ? beltColor : ''}
       radiance *= media.scattering * cloudAlbedo;`,
       pass,
       'scattering color'

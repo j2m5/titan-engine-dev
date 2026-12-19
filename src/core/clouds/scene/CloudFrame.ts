@@ -18,6 +18,8 @@ export interface CloudFrame {
   datumRadiusMeters: number
   /** Representative height of the lowest visible layer above the datum for water reflections. */
   cloudLayerMeters?: number
+  /** Upper bound of shadow-casting clouds for the directional look-up from orbit. */
+  cloudShadowHeightMeters?: number
   viewport: Vector2
   sunDirection: Vector3
   lightColor: Color
@@ -41,10 +43,13 @@ export function captureCloudFrame(
   camera.updateWorldMatrix(true, false)
   const centerWorld = body.object.getWorldPosition(new Vector3())
   let cloudLayerMeters: number | undefined
+  let cloudShadowHeightMeters = 0
   for (const layer of body.descriptor.volume?.layers ?? []) {
     if (layer.extinctionPerMeter <= 0) continue
     const centre = layer.baseAltitudeMeters + 0.5 * layer.thicknessMeters
     cloudLayerMeters = Math.min(centre, cloudLayerMeters ?? Infinity)
+    if (layer.castsShadow)
+      cloudShadowHeightMeters = Math.max(cloudShadowHeightMeters, layer.baseAltitudeMeters + layer.thicknessMeters)
   }
   // The runtime may lend a camera for this frame serial. Standalone captures own their snapshot.
   const local = localCamera ? localCamera.copy(camera, false) : camera.clone(false)
@@ -68,6 +73,7 @@ export function captureCloudFrame(
     planetRotation: surface.getWorldQuaternion(new Quaternion()),
     datumRadiusMeters: body.datumRadiusMeters,
     cloudLayerMeters,
+    cloudShadowHeightMeters,
     viewport: viewport.clone(),
     sunDirection: centerWorld.clone().negate().normalize(),
     lightColor: body.lightColor.clone(),

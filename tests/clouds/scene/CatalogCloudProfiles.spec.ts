@@ -27,8 +27,16 @@ it.each([
   expect(descriptor).toMatchObject({ state: 'configured', qualityProfile, issues: [] })
   expect(descriptor.volume).not.toBeNull()
   const config = descriptor.volume!
-  if (actorId === 6)
-    expect(config.layers[0]).toMatchObject({ form: 'deck', baseAltitudeMeters: 50000, thicknessMeters: 20000 })
+  if (actorId === 6) {
+    const [upper, lower] = config.layers
+    expect(upper.form).toBe('deck')
+    expect(lower?.form).toBe('stratocumulus')
+    // Keep the 50–70 km envelope and leave room for a flight between decks.
+    expect(lower.baseAltitudeMeters).toBe(50000)
+    expect(upper.baseAltitudeMeters + upper.thicknessMeters).toBe(70000)
+    expect(upper.baseAltitudeMeters - lower.baseAltitudeMeters - lower.thicknessMeters).toBeGreaterThan(1000)
+    expect(lower.pattern).toEqual(upper.pattern)
+  }
   if (actorId === 88) {
     expect(config.layers).toHaveLength(1)
     expect(config.layers[0]).toMatchObject({ baseAltitudeMeters: 26000, thicknessMeters: 5000 })

@@ -11,7 +11,7 @@ export function createSaturnCloudProfile(): EnabledCloudConfig {
       id: 'saturn-main',
       baseAltitudeMeters: 12000,
       thicknessMeters: 18000,
-      extinctionPerMeter: 0.0007,
+      extinctionPerMeter: 0.00155,
       pattern: {
         kind: 'appearance',
         map: { resourceId: 33 },

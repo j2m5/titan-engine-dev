@@ -89,7 +89,7 @@ function fixture(pending = false) {
   })
   let complete!: (value: ReturnType<typeof prepareCloudSource>) => void
   const prepared = prepareCloudSource(config, () => source)
-  const prepare = vi.fn(() =>
+  const prepare = vi.fn<SceneCloudRuntimeDeps['prepare']>(() =>
     pending
       ? new Promise<ReturnType<typeof prepareCloudSource>>((resolve) => {
           complete = resolve
@@ -671,7 +671,8 @@ describe('scene cloud runtime', () => {
     }
   })
   it('resumes the warm volume when a camera briefly looks away from the cloud shell', () => {
-    const f = fixture(), input = new WebGLRenderTarget()
+    const f = fixture(),
+      input = new WebGLRenderTarget()
     const sourceDispose = vi.spyOn(f.prepared, 'dispose')
     const clock = vi.spyOn(performance, 'now').mockReturnValue(100)
     try {
@@ -703,7 +704,8 @@ describe('scene cloud runtime', () => {
     }
   })
   it('retires GPU work beyond the cutoff while the same weather can be reused on a quick return', () => {
-    const f = fixture(), input = new WebGLRenderTarget()
+    const f = fixture(),
+      input = new WebGLRenderTarget()
     const dispose = vi.spyOn(f.prepared, 'dispose')
     const clock = vi.spyOn(performance, 'now').mockReturnValue(100)
     try {
@@ -730,7 +732,8 @@ describe('scene cloud runtime', () => {
     }
   })
   it('retires a suspended volume if its atmosphere generation changes', () => {
-    const f = fixture(), input = new WebGLRenderTarget()
+    const f = fixture(),
+      input = new WebGLRenderTarget()
     const dispose = vi.spyOn(f.prepared, 'dispose')
     try {
       f.camera.position.z = ((f.body.datumRadiusMeters + 70000) * SpaceScale) / 1000
@@ -1009,6 +1012,142 @@ describe('scene cloud runtime', () => {
     expect(f.runtime.diagnostics.shadowUpdates).toBe(1)
     f.runtime.dispose()
   })
+  it('prepares on a sustained inbound course without drawing before the cutoff', () => {
+    const f = fixture()
+    const approach = (altitudeKm: number) => {
+      f.camera.position.copy(f.body.object.position)
+      f.camera.position.z += (6371 + altitudeKm) * SpaceScale
+      return f.begin(false, 1 / 60)
+    }
+    try {
+      // The Earth envelope ends at 12 + 138 km. At 12 km/s the
+      // volume is due in ~7.5 s, enough to begin compiling in flight.
+      for (const altitude of [240, 240, 240, 240.2, 240.4, 240.4]) expect(approach(altitude)).toBeNull()
+      expect(f.prepare).not.toHaveBeenCalled()
+      for (let i = 0; i < 10; i++) approach(240 - i * 0.2)
+      const pending = approach(238)
+      expect(pending?.requestedWeight).toBe(0)
+      expect(f.runtime.prepareVolume({} as never, {} as never, pending!)).toBe(true)
+      expect(f.runtime.diagnostics.effectiveWeight).toBe(0)
+      expect(f.backend.render).not.toHaveBeenCalled()
+      expect(f.runtime.diagnostics.cloudUpdates).toBe(0)
+      const near = approach(147)!
+      expect(near.requestedWeight).toBeGreaterThan(0)
+      expect(f.runtime.prepareVolume({} as never, {} as never, near)).toBe(true)
+      expect(f.prepare).toHaveBeenCalledOnce()
+      expect(f.createBackend).toHaveBeenCalledOnce()
+    } finally {
+      f.runtime.dispose()
+    }
+  })
+
+  it('keeps the same pending job when frame time fluctuates at the prediction boundary', () => {
+    const f = fixture(true)
+    try {
+      // 12 km/s with occasional longer presentation intervals. The
+      // arrival estimate briefly crosses 20 seconds in both directions.
+      for (let i = 0; i < 20; ++i) {
+        f.camera.position.z = (6371 + 380 - i * 0.2) * SpaceScale
+        f.begin(false, i % 6 === 5 ? 0.021 : 0.016)
+      }
+      expect(f.prepare).toHaveBeenCalledOnce()
+      expect(f.runtime.diagnostics.state).toBe('preparing')
+    } finally {
+      f.runtime.dispose()
+    }
+  })
+
+  it('retains the pending job through a slow frame on a continuous descent', () => {
+    const f = fixture(true)
+    try {
+      let altitude = 300
+      for (const delta of [0.02, 0.02, 0.02, 0.02, 0.02, 0.42, 0.02, 0.02, 0.02, 0.02]) {
+        altitude -= 12 * delta
+        f.camera.position.z = (6371 + altitude) * SpaceScale
+        f.begin(false, delta)
+      }
+      expect(f.prepare).toHaveBeenCalledOnce()
+      expect(f.prepare.mock.calls[0][2]?.signal?.aborted).toBe(false)
+    } finally {
+      f.runtime.dispose()
+    }
+  })
+
+  it('keeps the mask job across a missed camera update but aborts it on a sustained stop', () => {
+    const f = fixture(true)
+    const at = (km: number) => {
+      f.camera.position.z = (6371 + km) * SpaceScale
+      f.begin(false, 0.02)
+    }
+    try {
+      // The render loop can run between camera samples on an otherwise
+      // continuous descent. Two short gaps must not restart decoding.
+      for (const km of [300, 299.8, 299.6, 299.4, 299.4, 299.4, 299.2, 299, 298.8, 298.8, 298.6, 298.4, 298.2]) {
+        at(km)
+      }
+      expect(f.prepare).toHaveBeenCalledOnce()
+      const signal = f.prepare.mock.calls[0][2]?.signal
+      expect(signal?.aborted).toBe(false)
+      expect(f.createBackend).not.toHaveBeenCalled()
+      for (let i = 0; i < 10; ++i) at(298.2)
+      expect(signal?.aborted).toBe(true)
+      expect(f.prepare).toHaveBeenCalledOnce()
+      expect(f.runtime.diagnostics.actorId).toBeNull()
+    } finally {
+      f.runtime.dispose()
+    }
+  })
+
+  it('survives one delayed frame when the pose reflects the preceding interval', () => {
+    const f = fixture(true)
+    try {
+      // A 12 km/s approach with an occasional 16 ms interval between
+      // 7 ms frames. The single-frame speed estimate briefly halves.
+      let altitude = 383
+      let previous = 0.007
+      for (const delta of [0.007, 0.007, 0.007, 0.007, 0.007, 0.016, 0.007, 0.007, 0.007, 0.007, 0.007]) {
+        altitude -= 12 * previous
+        f.camera.position.z = (6371 + altitude) * SpaceScale
+        f.begin(false, delta)
+        previous = delta
+      }
+      expect(f.prepare).toHaveBeenCalledOnce()
+      const signal = f.prepare.mock.calls[0][2]?.signal
+      expect(signal?.aborted).toBe(false)
+      for (let i = 0; i < 10; ++i) {
+        altitude -= 0.001
+        f.camera.position.z = (6371 + altitude) * SpaceScale
+        f.begin(false, 0.02)
+      }
+      expect(signal?.aborted).toBe(true)
+    } finally {
+      f.runtime.dispose()
+    }
+  })
+
+  it('skips distant, slow and receding flight and aborts a pending approach on reversal', () => {
+    const f = fixture(true)
+    const at = (km: number) => {
+      f.camera.position.set(f.body.object.position.x, 0, (6371 + km) * SpaceScale)
+      return f.begin(false, 0.02)
+    }
+    try {
+      for (let i = 0; i < 15; ++i) at(10000 - 200 * i)
+      for (let i = 0; i < 15; ++i) at(260 - 0.001 * i)
+      for (let i = 0; i < 15; ++i) at(260 + 0.2 * i)
+      expect(f.prepare).not.toHaveBeenCalled()
+      for (let i = 0; i < 12; ++i) at(262 - 0.4 * i)
+      expect(f.prepare).toHaveBeenCalledOnce()
+      const args = f.prepare.mock.calls[0]
+      expect(args[2]?.signal?.aborted).toBe(false)
+      at(550)
+      expect(args[2]?.signal?.aborted).toBe(true)
+      expect(f.createBackend).not.toHaveBeenCalled()
+    } finally {
+      f.runtime.dispose()
+    }
+  })
+
   it('keeps current body/camera far frames at zero weight without preparation or GPU owners', () => {
     const f = fixture()
     f.camera.position.z *= 100

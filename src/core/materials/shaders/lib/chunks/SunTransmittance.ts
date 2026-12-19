@@ -86,10 +86,14 @@ export const sunTransmittanceFunctions = /* glsl */ `
 
   // Небо в тени: E_sky(датум, μ_s), нормированная люмой зенитного значения — в зените люма ≡ 1
   // (яркость пола не меняется, только цвет), к терминатору спад по LUT
-  vec3 skyAmbientTint(float muS) {
-    vec3 e = texture2D(uAtmoIrradiance, atmoIrradianceUv(uAtmoDatumRadius, muS)).rgb;
-    vec3 zenith = texture2D(uAtmoIrradiance, atmoIrradianceUv(uAtmoDatumRadius, 1.0)).rgb;
+  vec3 skyAmbientTintAt(float r, float muS) {
+    vec3 e = texture2D(uAtmoIrradiance, atmoIrradianceUv(r, muS)).rgb;
+    vec3 zenith = texture2D(uAtmoIrradiance, atmoIrradianceUv(r, 1.0)).rgb;
     float lum = max(dot(zenith, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
     return clamp(e / lum, 0.0, 4.0);
+  }
+
+  vec3 skyAmbientTint(float muS) {
+    return skyAmbientTintAt(uAtmoDatumRadius, muS);
   }
 `

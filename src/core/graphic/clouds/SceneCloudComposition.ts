@@ -168,7 +168,10 @@ export class SceneCloudComposition {
       if (this.runtime.diagnostics.state === 'error') return null
       const materialsReady = this.prepareReceivers(plan, input)
       const depthReady = this.depth.prepare(plan.frame)
-      if (!backendReady || !materialsReady || !depthReady) return this.runtime.deferVolume(plan)
+      // Inbound prediction may link programs outside the volume's
+      // visible range. Do not draw, seed history or start the fade there.
+      if (!backendReady || !materialsReady || !depthReady || plan.requestedWeight === 0)
+        return this.runtime.deferVolume(plan)
       this.runtime.recordPasses({ depthPasses: 1 })
       stage = 'depth'
       const depth = this.depth.render(plan.frame)

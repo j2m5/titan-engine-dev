@@ -12,6 +12,7 @@ import { adaptSceneCloudAerial, sceneCloudAerialUniformsGlsl } from './sceneClou
 import { sceneCloudLightGLSL } from '@/core/clouds/receivers/sceneCloudLight'
 import { sunTransmittanceFunctions } from '@/core/materials/shaders/lib/chunks/SunTransmittance'
 import { adaptSceneCloudTemporalResolve, bindSceneCloudCapture } from './sceneCloudTemporal'
+import { adaptSceneCloudScattering, deckWeightGLSL } from './sceneCloudScattering'
 import { adaptSceneCloudSunShadow } from './sceneCloudSunShadow'
 import { bindSceneCloudReprojection } from './sceneCloudReprojection'
 
@@ -99,6 +100,20 @@ float getRayDistanceToScene(const vec3 rayDirection, out float viewZ) {
     'scene cloud',
     'cloud-hit reprojection'
   )
+  // A faint foreground wisp must not determine the aerial perspective and
+  // motion of an opaque bank behind it. Use the same intercepted fraction
+  // as the radiance integral, before attenuation of the following segment.
+  shader = replaceExactlyOnce(
+    shader,
+    /vec3 scatteringIntegral = \(radiance - radiance \* transmittance\)[^]*?transmittanceSum \+= transmittanceIntegral;/g,
+    `float intercepted = transmittanceIntegral * (1.0 - transmittance);
+      radianceIntegral += (radiance / clampedExtinction) * intercepted;
+      weightedDistanceSum += rayDistance * intercepted;
+      transmittanceSum += intercepted;
+      transmittanceIntegral *= transmittance;`,
+    'scene cloud',
+    'opacity-weighted depth'
+  )
   const integratedReturn = 'return vec4(radianceIntegral, remapClamped(transmittanceIntegral, 1.0, minTransmittance));'
   if (!sceneReferenceLighting)
     shader = replaceExactlyOnce(
@@ -132,8 +147,15 @@ ${integratedReturn}`,
     'scene cloud',
     'ground eclipse'
   )
+  if (sceneReferenceLighting || shader.includes('// cloud forms begin'))
+    shader = adaptSceneCloudSunShadow(shader, sceneReferenceLighting)
   if (sceneReferenceLighting) {
-    shader = adaptSceneCloudSunShadow(shader)
+    // Approximate diffuse transmission of a continuous, high-albedo
+    // slab with a reduced optical depth (asymmetry ≈ 0.8). Only part
+    // of the extinguished direct beam returns as diffuse light.
+    const diffuseTransmission = shader.includes('// cloud forms begin')
+      ? `${deckWeightGLSL} * .78 / (1. + .15 * opticalDepth)`
+      : '0.'
     shader = replaceExactlyOnce(
       shader,
       'vec3 radianceIntegral = vec3(0.0);',
@@ -158,8 +180,8 @@ ${integratedReturn}`,
     shader = replaceExactlyOnce(
       shader,
       'radiance += skyIrradiance * RECIPROCAL_PI4 * skyGradient * skyLightScale;',
-      `radiance = sceneCloudReferenceLight(dot(surfaceNormal, sunDirection),
-        approximateMultipleScattering(opticalDepth, cosTheta) / sceneCloudUnshadowedPhase, skyGradient,
+      `radiance = sceneCloudReferenceLight(length(position) * .001, dot(surfaceNormal, sunDirection),
+        approximateMultipleScattering(opticalDepth, cosTheta) / sceneCloudUnshadowedPhase, ${diffuseTransmission}, skyGradient,
         eclipseLightAt(position * .001, sceneCloudEclipseCount, sceneCloudEclipseOcc,
           sceneCloudEclipseStar, sceneCloudEclipseStarRadius, sceneCloudEclipseUmbra));`,
       'scene cloud',
@@ -169,23 +191,28 @@ ${integratedReturn}`,
       shader,
       'vec4 marchClouds(',
       `
-vec3 sceneCloudReferenceLight(float muS, float sunAttenuation, float skyGradient, vec3 visibility) {
+vec3 sceneCloudReferenceLight(float radiusKm, float muS, float sunAttenuation, float diffuseTransmission, float skyGradient, vec3 visibility) {
+  // A high deck can be in full sunlight even when the air below it
+  // extinguishes the direct beam before it reaches the surface.
+  float r = clamp(radiusKm, sceneCloudSourceBottomKm, sceneCloudSourceTopKm);
   vec3 tint = vec3(1.0);
-  if (sceneCloudSourceSunTint) tint = mix(vec3(1.0), sunTint(muS), sceneCloudSourceSunStrength);
+  if (sceneCloudSourceSunTint) tint = mix(vec3(1.0), sunTintAt(r, muS), sceneCloudSourceSunStrength);
   vec3 skyTint = vec3(0.0);
   float skyStrength = sceneCloudSourceSunTint && sceneCloudSourceSkyAmbient && sceneCloudSourceSkyStrength > 0.0
     ? sceneCloudSourceSkyStrength : 0.0;
-  if (skyStrength > 0.0) skyTint = skyAmbientTint(muS);
+  if (skyStrength > 0.0) skyTint = skyAmbientTintAt(r, muS);
   vec3 sky = sceneCloudSkyLight(muS, tint, sceneCloudSourceAmbientSunRef, skyTint, skyStrength);
   vec3 direct, ambient;
   sceneCloudSplitLight(muS, tint, sky, sceneCloudLightColor, sceneCloudLambert, sceneCloudSourceAmbient, direct, ambient);
-  return visibility * (direct * sunAttenuation + ambient * skyGradient * skyLightScale);
+  float illumination = mix(sunAttenuation, 1., diffuseTransmission);
+  return visibility * (direct * illumination + ambient * skyGradient * skyLightScale);
 }
 vec4 marchClouds(`,
       'scene cloud',
       'scene-reference source light'
     )
   }
+  if (shader.includes('// cloud forms begin')) shader = adaptSceneCloudScattering(shader, sceneReferenceLighting)
   shader = adaptSceneCloudAerial(shader)
   const sourceUniformsGlsl = `
 uniform bool sceneCloudSourceSunTint, sceneCloudSourceSkyAmbient;

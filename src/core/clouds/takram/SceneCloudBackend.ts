@@ -30,7 +30,12 @@ import { setCloudQuality } from './cloudQuality'
 import { prepareCloudTargets } from './prepareCloudTargets'
 import { prepareCloudCurrentOutput } from './prepareCloudCurrentOutput'
 import { prepareCloudShadowOutput } from './prepareCloudShadowOutput'
-import { adaptSceneCloudShadowNumerics, adaptSceneCloudShadowResolveNumerics } from './sceneCloudShadowNumerics'
+import {
+  adaptSceneCloudShadowNumerics,
+  adaptSceneCloudShadowResolveNumerics,
+  adaptSceneCloudShadowRead,
+  setSceneCloudShadowRange
+} from './sceneCloudShadowNumerics'
 import { adaptSceneCloudDensityLookups, adaptSceneCloudDensitySampling } from './sceneCloudDensitySampling'
 import { adaptSceneCloudDensityProfile } from './sceneCloudDensityProfile'
 import { adaptSceneCloudStationaryWeather } from './sceneCloudStationaryWeather'
@@ -47,6 +52,7 @@ export interface SceneCloudOutput {
   atmosphereBottomRadiusMeters: number
   historyGeneration: number
   overlay: Texture
+  /** Scene shadow depth uses SHADOW_DEPTH_METERS units in the FP16 red channel. */
   shadow: AtmosphereShadow | null
   stbn: Data3DTexture
 }
@@ -158,8 +164,10 @@ export class SceneCloudBackend {
       )
       this.restoreTargets = prepareCloudTargets(effect)
       setCloudQuality(effect, this.profile, this.quality, config.powderScale)
+      setSceneCloudShadowRange(effect, config.layers)
       const current = effect.cloudsPass.currentMaterial
       current.fragmentShader = adaptSceneCloudDensitySampling(current.fragmentShader)
+      current.fragmentShader = adaptSceneCloudShadowRead(current.fragmentShader)
       current.fragmentShader = adaptSceneCloudDensityProfile(current.fragmentShader, effect.cloudLayers)
       current.fragmentShader = adaptSceneCloudStationaryWeather(current.fragmentShader, effect)
       current.needsUpdate = true

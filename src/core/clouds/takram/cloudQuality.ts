@@ -55,4 +55,11 @@ export function setCloudQuality(
     clouds.turbulence = false
     clouds.shadow.maxFar = 200000
   }
+  // Takram also remaps this threshold to full opacity. Its Low preset
+  // otherwise brightens a half-transparent veil by over five percentage points.
+  clouds.clouds.minTransmittance = 0.01
+  // A faint kilometre-scale layer still casts a measurable shadow.
+  // Match the camera threshold even when the map has fewer texels.
+  clouds.shadow.minExtinction = 1e-7
+  clouds.shadow.minDensity = 1e-7
 }

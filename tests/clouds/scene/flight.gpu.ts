@@ -1169,7 +1169,7 @@ export async function run(): Promise<SceneCloudProbeReport> {
     })
     cases.push('jupiter-altitude-path')
     const originalQuality = settingsStore.cloudQuality
-    const verifyPlanetProfile = async (actorId: number) => {
+    const verifyPlanetProfile = async (actorId: number, foregroundLens?: { visible: boolean }) => {
       const body = getBody(actorId),
         config = body.descriptor.volume
       assert(config, `planet ${actorId} has a volume profile`)
@@ -1195,6 +1195,12 @@ export async function run(): Promise<SceneCloudProbeReport> {
             runtime,
             'backend'
           )
+          if (foregroundLens) {
+            assert(
+              foregroundLens.visible && runtime.diagnostics.reason !== 'lens',
+              'Sgr A* I volume is in front of the active lens'
+            )
+          }
           const target = backend.effect.cloudsPass.historyRenderTarget
           assert(target.texture.type === HalfFloatType, 'profile history uses native RGBA16F')
           const pixels = new Uint16Array(target.width * target.height * 4)
@@ -1220,7 +1226,14 @@ export async function run(): Promise<SceneCloudProbeReport> {
         `planet-${actorId}-outside-cutoff`,
         () => !privateField(runtime, 'backend') && runtime.diagnostics.effectiveWeight === 0
       )
-      assert(!privateField(runtime, 'prepared'), 'release weather after leaving ' + actorId)
+      // Outside LOD the GPU owner leaves immediately. The decoded
+      // weather can outlive it for one second on a brief fly-by.
+      await wait(`planet-${actorId}-release-weather`, () => !privateField(runtime, 'prepared'), 5000)
+      assert(
+        !privateField(runtime, 'backend') && runtime.diagnostics.effectiveWeight === 0,
+        'no reactivation while releasing weather after leaving ' + actorId
+      )
+      assert(runtime.diagnostics.requestedWeight === 0, 'released weather is outside the volume cutoff')
       await checkpoint(`planet-${actorId}-far`, body, {
         budget: await assertBudget(),
         bytes: activeBytes(runtime, e.postprocessing)
@@ -1346,20 +1359,8 @@ export async function run(): Promise<SceneCloudProbeReport> {
     }>(e.postprocessing, 'lensRegistry')
     const lens = lensRegistry.entries()[0]
     assert(!!lens, 'real Sagittarius black hole registers a lens')
-    const sgrPlanet = getBody(44)
-    assert(sgrPlanet.descriptor.volume, 'Sgr A* I has an explicit appearance profile')
-    move(sgrPlanet, 40)
-    await wait(
-      'sgr-a-cloud-lens-fallback',
-      () => runtime.diagnostics.actorId === 44 && runtime.diagnostics.reason === 'lens'
-    )
-    assert(
-      !privateField(runtime, 'backend') && runtime.diagnostics.effectiveWeight === 0,
-      'active gravitational lens keeps the analytic giant deck without volume'
-    )
-    await checkpoint('sgr-a-cloud-lens-fallback', sgrPlanet)
-    await inspectDescent(sgrPlanet)
-    cases.push('sgr-a-cloud-lens-fallback')
+    await verifyPlanetProfile(44, lens.object)
+    settingsStore.setCloudQuality(originalQuality)
     e.renderCamera.position
       .copy(lens.object.getWorldPosition(new Vector3()))
       .add(new Vector3(0, 0, lens.simulationRadiusUnits * 2))

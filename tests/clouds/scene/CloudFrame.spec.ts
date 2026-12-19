@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest'
 import { Color, Object3D, PerspectiveCamera, Vector2, Vector3 } from 'three'
 import { SpaceScale } from '@/core/constants'
 import { captureCloudFrame, cloudLayerAltitude, decodeSceneCloudDepth } from '@/core/clouds/scene/CloudFrame'
+import { createEarthCloudProfile } from '@/core/clouds/profiles/earthCloudProfile'
+import { createNeptuneCloudProfile } from '@/core/clouds/profiles/neptuneCloudProfile'
 import { CloudRegistry, type CloudBodyEntry } from '@/core/services/CloudRegistry'
 
 export function body(): CloudBodyEntry {
@@ -20,6 +22,22 @@ export function body(): CloudBodyEntry {
 describe('cloud frame', () => {
   it('uses datum rather than terrain floor for altitude', () => {
     expect(cloudLayerAltitude(6371000, 6360000, 4000)).toBe(15000)
+  })
+  it('separates the orbital shadow height from the low reflecting layer, even above a deep giant deck', () => {
+    const entry = body()
+    const frame = () => captureCloudFrame(entry, new PerspectiveCamera(), new Vector2(32, 32), 0, 0)!
+    expect(frame().cloudShadowHeightMeters).toBe(0)
+    const earth = createEarthCloudProfile()
+    entry.descriptor.volume = earth
+    expect(frame().cloudLayerMeters).toBe(2250)
+    expect(frame().cloudShadowHeightMeters).toBe(12000)
+    earth.layers[2].castsShadow = false
+    expect(frame().cloudShadowHeightMeters).toBe(4000)
+    earth.layers[0].extinctionPerMeter = 0
+    expect(frame().cloudShadowHeightMeters).toBe(3000)
+    entry.descriptor.volume = createNeptuneCloudProfile()
+    expect(frame().cloudLayerMeters).toBeLessThan(0)
+    expect(frame().cloudShadowHeightMeters).toBe(38000)
   })
   it('decodes original scene log distance into ray metres', () => {
     const factor = Math.log2(1e9 + 1)

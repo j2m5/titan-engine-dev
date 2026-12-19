@@ -44,7 +44,7 @@ function fixture() {
   }
   const runtime = {
     preparationGeneration: 1,
-    prepareVolume: () => true,
+    prepareVolume: vi.fn(() => true),
     diagnostics: { state: 'prepared', effectiveWeight: 0 },
     getPreparationMaterialBindings: () => new Map(),
     getEndpointMaterials: () => ({ bindings: new Map(), owners: new Map() }),
@@ -74,9 +74,12 @@ function fixture() {
     lensFront: { restore: () => {} },
     capture
   }))
-  const prepare = (serial: number) =>
+  const prepare = (serial: number, requestedWeight = 1) =>
     composition.prepare(
-      { frame: { viewport: new Vector2(4, 4), serial, sceneCamera: camera, deltaSeconds: 1 / 60 } } as never,
+      {
+        requestedWeight,
+        frame: { viewport: new Vector2(4, 4), serial, sceneCamera: camera, deltaSeconds: 1 / 60 }
+      } as never,
       {} as never
     )
   const restored = () => {
@@ -100,6 +103,24 @@ function fixture() {
 }
 
 describe('scene cloud GPU warmup', () => {
+  it('can compile on approach without cloud, shadow, depth or near composition work', () => {
+    const f = fixture()
+    try {
+      expect(f.prepare(1, 0)).toBeNull()
+      expect(f.runtime.prepareVolume).toHaveBeenCalledOnce()
+      expect(f.runtime.recordPasses).not.toHaveBeenCalled()
+      expect(f.runtime.renderVolume).not.toHaveBeenCalled()
+      expect(f.composer.render).not.toHaveBeenCalled()
+      expect(f.gl.fenceSync).not.toHaveBeenCalled()
+      expect(f.prepare(2, 0.01)).toBeNull()
+      expect(f.runtime.renderVolume).toHaveBeenCalledOnce()
+      expect(f.gl.fenceSync).toHaveBeenCalledOnce()
+      f.restored()
+    } finally {
+      f.dispose()
+    }
+  })
+
   it('keeps the far endpoint while busy and publishes a fresh frame only after the GPU signals', () => {
     const f = fixture()
     try {

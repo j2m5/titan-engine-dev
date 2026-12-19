@@ -2,6 +2,7 @@ import { sceneCloudPresets } from '@/config/clouds'
 import { Vector3, type PerspectiveCamera } from 'three'
 import { SpaceScale } from '@/core/constants'
 import { giantDescent, type GiantDescent } from '@/config/giantDescent'
+import type { LensEntry } from '@/core/services/LensRegistry'
 import type { CloudBodyEntry } from '@/core/services/CloudRegistry'
 import { cloudVolumeOpacity } from '@/core/clouds/cloudLod'
 
@@ -37,6 +38,20 @@ export function captureGiantView(bodies: readonly CloudBodyEntry[], camera: Pers
     }
   }
   return result
+}
+
+/**
+ * The near endpoint draws the sky and lens first, then the local giant
+ * atmosphere with its cloud overlay. This order is safe if a sphere about
+ * the eye containing the entire cloud shell ends before the lens volume.
+ */
+export function giantInFrontOfLens(view: GiantView | null, camera: PerspectiveCamera, lens: LensEntry): boolean {
+  const layers = view?.body.descriptor.volume?.layers
+  if (!view || !layers?.length) return false
+  const top = Math.max(0, ...layers.map((layer) => layer.baseAltitudeMeters + layer.thicknessMeters))
+  const farEdgeKm = view.centerKm.length() + (view.body.datumRadiusMeters + top) * 0.001
+  const lensDistance = camera.getWorldPosition(new Vector3()).distanceTo(lens.object.getWorldPosition(new Vector3()))
+  return farEdgeKm * SpaceScale < lensDistance - lens.simulationRadiusUnits
 }
 
 export function withoutGiantSurface<T>(view: GiantView | null, render: () => T): T {

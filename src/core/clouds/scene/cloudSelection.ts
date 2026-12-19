@@ -11,7 +11,11 @@ export type CloudCandidate = {
   intersectsFrustum: boolean
   cutoffDistanceMeters: number
 }
-export function cloudBodyCandidate(body: CloudBodyEntry, camera: PerspectiveCamera): CloudCandidate | null {
+export function cloudBodyCandidate(
+  body: CloudBodyEntry,
+  camera: PerspectiveCamera,
+  includeApproach = false
+): CloudCandidate | null {
   const config = body.descriptor.volume
   if (body.descriptor.state !== 'configured' || !config) return null
   body.object.updateWorldMatrix(true, false)
@@ -27,7 +31,11 @@ export function cloudBodyCandidate(body: CloudBodyEntry, camera: PerspectiveCame
       ? 0
       : cloudShellDistance(altitude, config.layers, -1000 * (giant?.limitKm ?? 0))
   // Use the shared LOD boundary, including exactly zero opacity at cutoff.
-  if (cloudVolumeOpacity(distance, config.lod) <= 0) return null
+  if (
+    cloudVolumeOpacity(distance, config.lod) <= 0 &&
+    (!includeApproach || distance >= 3 * config.lod.cutoffDistanceMeters)
+  )
+    return null
   const radius = body.datumRadiusMeters + top
   const frustum = new Frustum().setFromProjectionMatrix(
     new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
@@ -65,4 +73,58 @@ export function selectCloudBody(candidates: readonly CloudCandidate[], currentId
     current.shellDistanceMeters - best.shellDistanceMeters >= 0.1 * best.cutoffDistanceMeters
     ? best.actorId
     : current.actorId
+}
+
+/**
+ * Decoding and shader linking can take seconds on the first descent.
+ * Track just the nearest visible inbound shell. The actual volume and
+ * all opacity calculations still use the authored LOD limits.
+ */
+export class CloudApproach {
+  private last: CloudCandidate | undefined
+  private inboundFrames = 0
+  private slowSeconds = 0
+
+  public clear(): void {
+    this.last = undefined
+    this.slowSeconds = 0
+    this.inboundFrames = 0
+  }
+
+  public predict(candidates: readonly CloudCandidate[], deltaSeconds: number): number | null {
+    const previous = this.last
+    let nearest: CloudCandidate | undefined
+    for (const candidate of candidates) {
+      if (!candidate.intersectsFrustum || candidate.shellDistanceMeters < candidate.cutoffDistanceMeters) continue
+      if (!nearest || candidate.shellDistanceMeters < nearest.shellDistanceMeters) nearest = candidate
+    }
+    this.last = nearest
+    // A cold upload can stall a frame on the same inbound course. Let
+    // pending work survive that stall, while keeping starts conservative.
+    const preparing = this.inboundFrames >= 3
+    const maxDelta = preparing ? 1 : 0.25
+    if (!nearest || previous?.actorId !== nearest.actorId || !(deltaSeconds > 0) || deltaSeconds > maxDelta) {
+      this.inboundFrames = 0
+      return null
+    }
+
+    // Reject a teleport and require sustained motion to avoid starting
+    // work for a stationary overview, a camera cut or a tangential pass.
+    const delta = previous.shellDistanceMeters - nearest.shellDistanceMeters
+    const gap = nearest.shellDistanceMeters - nearest.cutoffDistanceMeters
+    const speed = delta / deltaSeconds
+    // Arrival estimates also get a longer exit window once work starts.
+    const leadSeconds = preparing ? 40 : 20
+    const slow = speed < 1 || speed * leadSeconds < gap
+    // A render can repeat the last camera pose or measure its movement
+    // against a longer interval. Allow 100 ms of missed or slow samples
+    // on an established approach, but reject reversals immediately.
+    this.slowSeconds = preparing && slow ? this.slowSeconds + deltaSeconds : 0
+    const stopped = slow && (!preparing || this.slowSeconds > 0.1)
+    if (delta < 0 || delta > nearest.cutoffDistanceMeters * 0.25 || stopped) {
+      this.inboundFrames = 0
+      return null
+    }
+    return ++this.inboundFrames >= 3 ? nearest.actorId : null
+  }
 }

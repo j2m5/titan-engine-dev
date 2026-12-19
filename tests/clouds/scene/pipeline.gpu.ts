@@ -420,7 +420,9 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
         }
         previous = now
         if (performance.now() - prepStart > 300000)
-          throw Error(`Preparation timed out for ${actorId}, ${pendingFrames} frames, ${slices.length} slices, ${JSON.stringify(runtime.diagnostics)}`)
+          throw Error(
+            `Preparation timed out for ${actorId}, ${pendingFrames} frames, ${slices.length} slices, ${JSON.stringify(runtime.diagnostics)}`
+          )
       } while (['preparing', 'prepared', 'warming'].includes(runtime.diagnostics.state))
       observer.disconnect()
       const prepMs = completedAt - prepStart
@@ -543,7 +545,9 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
           const receivers = registry.receivers(actorId)
           const materials = receivers.map((receiver) => receiver.getEndpointMaterial('far'))
           check(
-            registry.entries()[0] === body && body.getSurface() === node.renderable && !receivers.includes(oldSurfaceReceiver),
+            registry.entries()[0] === body &&
+              body.getSurface() === node.renderable &&
+              !receivers.includes(oldSurfaceReceiver),
             'surface swap retains the cloud body and replaces the sphere receiver'
           )
           check(
@@ -705,6 +709,9 @@ export async function run(fixture: 'full' | 'ownership' | 'scheduling' = 'full')
       // Unsupported lens and unavailable selected slot keep a valid far frame.
       const lens = container.get(Tokens.LensRegistry),
         lensObject = new Object3D()
+      // Intersect the actual giant. A distant lens can now stay behind
+      // its entire cloud shell without disabling the foreground volume.
+      lensObject.position.copy(node.position)
       lens.register({ object: lensObject, rsUnits: 1, simulationRadiusUnits: 1, background: () => null })
       setDistance(profile.lod.fullDistanceMeters - 1000)
       const before = runtime.diagnostics

@@ -53,10 +53,15 @@ describe('Jupiter cloud adapter', () => {
         expect(clouds.powderScale).toBe(0.4)
         const active = Array.from(clouds.cloudLayers).filter((entry) => entry.height > 0)
         expect(active).toHaveLength(3)
-        expect(active[0].altitude).toBe(layer.baseAltitudeMeters + 501000)
-        expect(active[0].height).toBe(layer.thicknessMeters)
-        expect(active[0].shadow).toBe(layer.castsShadow)
-        expect(clouds.scatteringCoefficient).toBe(layer.extinctionPerMeter)
+        // Takram normalizes the per-layer scales against the densest
+        // layer, which can be below the main belts.
+        expect(clouds.scatteringCoefficient).toBe(Math.max(...profile.layers.map((l) => l.extinctionPerMeter)))
+        profile.layers.forEach((configured, i) => {
+          expect(active[i].altitude).toBe(configured.baseAltitudeMeters + 501000)
+          expect(active[i].height).toBe(configured.thicknessMeters)
+          expect(active[i].shadow).toBe(configured.castsShadow)
+          expect(active[i].densityScale * clouds.scatteringCoefficient).toBeCloseTo(configured.extinctionPerMeter, 10)
+        })
         expect(clouds.shapeRepeat.x).toBe(1 / layer.detail.shapeScaleMeters)
         expect(clouds.shapeDetailRepeat.x).toBe(1 / layer.detail.erosionScaleMeters)
         expect(clouds.shapeOffset).toEqual(seed)

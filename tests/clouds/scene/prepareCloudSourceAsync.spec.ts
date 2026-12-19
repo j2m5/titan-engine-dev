@@ -8,6 +8,7 @@ import { createCloudReduction } from '@/core/clouds/appearance/cloudPreparationS
 import * as cloudPixels from '@/core/clouds/appearance/cloudImagePixels'
 import * as cloudTiles from '@/core/clouds/appearance/cloudImageTiles'
 import { createCloudImageTileReader } from '@/core/clouds/appearance/cloudImageTiles'
+import { compileCloudByteCoverage } from '@/core/clouds/appearance/cloudByteCoverage'
 import { streamCloudCoverage } from '@/core/clouds/appearance/streamCloudCoverage'
 
 describe('resumable cloud preparation', () => {
@@ -111,6 +112,51 @@ describe('resumable cloud preparation', () => {
       }
     }
   }
+  it.each([
+    [createEarthCloudProfile, 4, 4, true],
+    [createJupiterCloudProfile, 8, 8, false],
+    [createJupiterCloudProfile, 3, 5, true],
+    [createEarthCloudProfile, 1, 1, false]
+  ] as const)('uses bounded tiles for aligned map reduction, case %#', (profile, sx, sy, flip) => {
+    const dw = Math.floor(1024 / sx) + 3,
+      dh = Math.floor(16 / sy) + 1
+    const width = dw * sx,
+      height = dh * sy
+    const bytes = Uint8Array.from({ length: width * height * 4 }, (_, i) => (i * 53 + (i >>> 4)) & 255)
+    const source = new DataTexture(bytes, width, height)
+    source.colorSpace = SRGBColorSpace
+    source.flipY = flip
+    const reader = createCloudImageTileReader(source)
+    try {
+      const pattern = profile().layers[0].pattern
+      if (pattern.kind !== 'appearance' && pattern.kind !== 'mask') throw Error('Expected mapped layer')
+      const pixels = cloudPixels.readCloudImagePixels(source)
+      const oracle = cloudPixels.reduceCloudPixels(
+        width,
+        height,
+        dw,
+        dh,
+        compileCloudByteCoverage(pixels.bytes, pattern, pixels.space),
+        1
+      )
+      const job = streamCloudCoverage(reader, dw, dh, pattern)
+      let count = 0,
+        step = job.next()
+      while (!step.done) {
+        count++
+        step = job.next()
+      }
+      expect(step.value).toEqual(oracle)
+      // Four native reads including both partial edges. Keep cancellation
+      // between tiles without suspending the generator per pixel block.
+      expect(count).toBeGreaterThanOrEqual(4)
+      expect(count).toBeLessThanOrEqual(8)
+    } finally {
+      reader.dispose()
+      source.dispose()
+    }
+  })
+
   it('streams an 8K HTML image with measured bounded transient RGBA memory', async () => {
     const { texture, native } = nativeImage(8192, 4096)
     const allocations: number[] = []

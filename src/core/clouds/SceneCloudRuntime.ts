@@ -8,7 +8,7 @@ import { SceneCloudBackend, type SceneCloudOutput } from './takram/SceneCloudBac
 import type { EnabledCloudConfig } from './CloudConfig'
 import type { CloudQuality, CloudQualityProfile } from './SceneCloudConfig'
 import { captureCloudFrame, type CloudFrame, type CloudSampling } from './scene/CloudFrame'
-import { cloudBodyCandidate, selectCloudBody } from './scene/cloudSelection'
+import { CloudApproach, cloudBodyCandidate, selectCloudBody } from './scene/cloudSelection'
 import { cloudVolumeOpacity } from './cloudLod'
 import { CloudSources } from './CloudSources'
 import { cloudResourceIds } from './appearance/cloudWeatherPreparation'
@@ -69,7 +69,15 @@ export type CloudPassCounts = Pick<
 type Prepared = ReturnType<typeof prepareCloudSource>
 type CloudBackend = Pick<
   SceneCloudBackend,
-  'prepare' | 'render' | 'resetHistory' | 'setSize' | 'dispose' | 'updateCounts' | 'shadowCascadeCount' | 'quality' | 'createQualityVariant'
+  | 'prepare'
+  | 'render'
+  | 'resetHistory'
+  | 'setSize'
+  | 'dispose'
+  | 'updateCounts'
+  | 'shadowCascadeCount'
+  | 'quality'
+  | 'createQualityVariant'
 > &
   Partial<Pick<SceneCloudBackend, 'hasPendingLinks'>>
 
@@ -90,6 +98,7 @@ export interface SceneCloudRuntimeDeps {
 }
 export class SceneCloudRuntime {
   private readonly deps: SceneCloudRuntimeDeps
+  private readonly approach = new CloudApproach()
   private readonly frames = new Map<number, CloudFrame | null>()
   private readonly sources = new Map<number, { body: CloudBodyEntry; sources: CloudSources }>()
   private readonly stop: () => void
@@ -162,6 +171,7 @@ export class SceneCloudRuntime {
       this.sources.get(id)?.sources.dispose()
       this.sources.delete(id)
       this.frames.delete(id)
+      this.approach.clear()
       if (this.selected?.actorId === id) {
         this.release()
         this.selected = null
@@ -183,6 +193,7 @@ export class SceneCloudRuntime {
       return
     }
     if (!enabled) {
+      this.approach.clear()
       this.frames.clear()
       this.selected = null
       this.stats.actorId = null
@@ -203,6 +214,7 @@ export class SceneCloudRuntime {
   public setContextLost(lost: boolean): void {
     if (this.disposed || this.contextLost === lost) return
     this.contextLost = lost
+    this.approach.clear()
     if (lost) this.releaseRetired(true)
     if (lost) this.compilationFailures.lost()
     else this.compilationFailures.restored()
@@ -220,6 +232,7 @@ export class SceneCloudRuntime {
   public resetScenario(): void {
     if (this.disposed) return
     this.scenarioEpoch++
+    this.approach.clear()
     this.release()
     this.clearFarMaps()
     for (const { sources } of this.sources.values()) sources.dispose()
@@ -324,7 +337,7 @@ export class SceneCloudRuntime {
     serial: number,
     deltaSeconds: number,
     atmosphere: AtmosphereFrameSnapshot,
-    lensActive: boolean,
+    lensBlocksClouds: boolean,
     atmosphereDebugView: number,
     sampling: CloudSampling = 'temporal'
   ): CloudFramePlan | null {
@@ -398,15 +411,18 @@ export class SceneCloudRuntime {
         receiver.setEndpoint(frame, null)
       }
     }
-    const candidates = bodies.map((body) => cloudBodyCandidate(body, camera)).filter((c) => c !== null)
+    const candidates = bodies.map((body) => cloudBodyCandidate(body, camera, true)).filter((c) => c !== null)
     const previousId = this.selected?.actorId ?? null
-    const id = selectCloudBody(candidates, previousId)
+    const visibleId = selectCloudBody(candidates, previousId)
+    const canPredict = visibleId === null && !lensBlocksClouds && !atmosphereDebugView && sampling === 'temporal'
+    if (!canPredict) this.approach.clear()
+    const id = canPredict ? this.approach.predict(candidates, deltaSeconds) : visibleId
     const body = bodies.find((b) => b.actorId === id) ?? null
     this.stats.actorId = id
     if (
       !body &&
       this.prepared &&
-      !lensActive &&
+      !lensBlocksClouds &&
       !atmosphereDebugView &&
       this.stats.state !== 'error' &&
       this.sourceAtmosphere?.ready &&
@@ -416,7 +432,10 @@ export class SceneCloudRuntime {
       this.retainUntil ??= now + visibilityGraceMs
       if (now < this.retainUntil) {
         // Outside the distance cutoff only the decoded source is worth retaining.
-        if (this.backend && !candidates.some((candidate) => candidate.actorId === previousId)) this.releaseBackend()
+        const inRange = candidates.some(
+          (c) => c.actorId === previousId && c.shellDistanceMeters < c.cutoffDistanceMeters
+        )
+        if (this.backend && !inRange) this.releaseBackend()
         this.stats.state = 'waiting'
         return this.fallback('outside-lod')
       }
@@ -443,10 +462,10 @@ export class SceneCloudRuntime {
               (!this.lostAtmospheres.has(s.entry) || this.lostAtmospheres.get(s.entry) !== s.generation)
           )
         : undefined
-    if (!frame || !slot || lensActive || atmosphereDebugView) {
+    if (!frame || !slot || lensBlocksClouds || atmosphereDebugView) {
       this.release()
       this.stats.state = 'waiting'
-      return this.fallback(lensActive ? 'lens' : atmosphereDebugView ? 'debug-view' : 'atmosphere')
+      return this.fallback(lensBlocksClouds ? 'lens' : atmosphereDebugView ? 'debug-view' : 'atmosphere')
     }
     const config = body.descriptor.volume!
     this.atmosphereGenerations.set(slot.entry, slot.generation)

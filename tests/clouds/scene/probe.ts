@@ -51,7 +51,7 @@ export const sceneCloudProbeRegistry: Partial<
       'planet-profile-90',
       'planet-profile-120',
       'planet-profile-130',
-      'sgr-a-cloud-lens-fallback',
+      'planet-profile-44',
       'frame-budget',
       'control-flight',
       'capture-no-simulation',

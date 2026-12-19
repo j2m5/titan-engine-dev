@@ -41,7 +41,7 @@ ${march}
 void main() {
   float distance;
   vec3 origin = fixtureSphere ? vec3(bottomRadius + maxHeight - fixtureLength,0.0,0.0) : vec3(0.0);
-  float local = ${name}(origin, vec3(1.0,0.0,0.0), fixtureBudget, fixtureMip, fixtureJitter, distance);
+  float local = ${name}(1200.0, origin, vec3(1.0,0.0,0.0), fixtureBudget, fixtureMip, fixtureJitter, distance);
   float tail = fixtureBlocker ? 0.0 : fixtureExtinction * max(0.0, fixtureLength - distance);
   gl_FragColor = vec4(local + tail, distance, local, float(fixtureSamples) * (fixtureOutOfBounds ? -1.0 : 1.0));
 }`

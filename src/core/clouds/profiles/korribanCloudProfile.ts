@@ -9,6 +9,7 @@ export function createKorribanCloudProfile(): EnabledCloudConfig {
     layers: [
       {
         id: 'korriban-main',
+        form: 'stratocumulus',
         // Clear the authored 23.65 km peaks and their procedural terrain detail.
         baseAltitudeMeters: 26000,
         thicknessMeters: 5000,
@@ -17,6 +18,8 @@ export function createKorribanCloudProfile(): EnabledCloudConfig {
         color: { kind: 'constant', srgb: [1, 1, 1] },
         detail: {
           seed: 0x4b6f7272,
+          stretch: 2.8,
+          bearingRadians: -0.37,
           shapeScaleMeters: 16000,
           erosionScaleMeters: 1600,
           erosionStrength: 0.55,

@@ -6,7 +6,7 @@ export function createJupiterCloudProfile(): EnabledCloudConfig {
     form: 'band',
     baseAltitudeMeters: 10000,
     thicknessMeters: 20000,
-    extinctionPerMeter: 0.0008,
+    extinctionPerMeter: 0.00102,
     pattern: {
       kind: 'appearance',
       map: { resourceId: 32 },
@@ -18,7 +18,7 @@ export function createJupiterCloudProfile(): EnabledCloudConfig {
       seed: 0x4a757069,
       shapeScaleMeters: 78000,
       erosionScaleMeters: 5900,
-      erosionStrength: 0.4,
+      erosionStrength: 0.76,
       stretch: 3.8
     },
     castsShadow: true
@@ -37,7 +37,7 @@ export function createJupiterCloudProfile(): EnabledCloudConfig {
         form: 'cumulus',
         baseAltitudeMeters: -20000,
         thicknessMeters: 38000,
-        extinctionPerMeter: 0.0006,
+        extinctionPerMeter: 0.00118,
         detail: {
           seed: 0x546f7765,
           shapeScaleMeters: 121000,
@@ -52,7 +52,7 @@ export function createJupiterCloudProfile(): EnabledCloudConfig {
         form: 'deck',
         baseAltitudeMeters: -90000,
         thicknessMeters: 50000,
-        extinctionPerMeter: 0.00063,
+        extinctionPerMeter: 0.00152,
         detail: {
           seed: 0x44656570,
           shapeScaleMeters: 332000,

@@ -13,10 +13,15 @@ import {
 import { SpaceScale } from '@/core/constants'
 import type { SurfaceCloudMap } from '@/core/clouds/SceneCloudConfig'
 import type { CloudFrame } from '@/core/clouds/scene/CloudFrame'
+import { adaptSceneCloudShadowRead } from '@/core/clouds/takram/sceneCloudShadowNumerics'
 import type { SceneCloudOutput } from '@/core/clouds/takram/SceneCloudBackend'
 import { sceneCloudMapGLSL } from './sceneCloudMapShader'
 import { buildSceneCloudShadowGLSL } from './sceneCloudShadowShader'
-import { SceneCloudNearMaterial, sceneCloudProgramSignature, syncSceneCloudNearMaterial } from './sceneCloudEndpointMaterial'
+import {
+  SceneCloudNearMaterial,
+  sceneCloudProgramSignature,
+  syncSceneCloudNearMaterial
+} from './sceneCloudEndpointMaterial'
 import type { SceneCloudLightSettings } from './sceneCloudLight'
 
 export interface SceneCloudReceiver {
@@ -39,7 +44,7 @@ function shadowSource(): string {
   if (shadowGLSL === undefined) {
     const reference = new AerialPerspectiveEffect()
     try {
-      shadowGLSL = buildSceneCloudShadowGLSL(reference.getFragmentShader())
+      shadowGLSL = buildSceneCloudShadowGLSL(adaptSceneCloudShadowRead(reference.getFragmentShader()))
     } finally {
       reference.dispose()
     }
@@ -77,6 +82,7 @@ export function bindSceneCloudReceiver(
     sceneCloudLocalToPlanet: new Matrix4(),
     sceneCloudUnitsToMeters: 1000 / SpaceScale,
     sceneCloudDatumRadiusMeters: 1,
+    sceneCloudShadowHeightMeters: 0,
     sceneCloudLongitudeOffset: 0,
     sceneCloudCameraMeters: new Vector3(),
     sceneCloudSunDirection: new Vector3(0, 0, 1),
@@ -128,8 +134,7 @@ export function bindSceneCloudReceiver(
     retryEpoch = 0,
     shadowCascadeCount = 1
   function setShadowCascadeCount(count: number): void {
-    if (!Number.isInteger(count) || count < 1 || count > 4)
-      throw new Error('Scene cloud cascade count must be 1..4')
+    if (!Number.isInteger(count) || count < 1 || count > 4) throw new Error('Scene cloud cascade count must be 1..4')
     shadowCascadeCount = count
   }
   function clearShadow() {
@@ -235,12 +240,13 @@ export function bindSceneCloudReceiver(
       clearShadow()
       near = !!(frame && output && frame.serial === output.frame.serial && frame.actorId === output.frame.actorId)
       u.sceneCloudHasFrame.value = frame !== null
+      u.sceneCloudShadowHeightMeters.value = Math.max(0, frame?.cloudShadowHeightMeters ?? 0)
       // Borrow the matching premultiplied image only between volume rendering
       // and the near endpoint. It belongs to the cloud backend.
       if (kind === 'water') {
         u.sceneCloudReflection.value = near ? output!.overlay : null
-        u.sceneCloudReflectionRadius.value = near && frame?.cloudLayerMeters !== undefined
-          ? frame.datumRadiusMeters + frame.cloudLayerMeters : 0
+        u.sceneCloudReflectionRadius.value =
+          near && frame?.cloudLayerMeters !== undefined ? frame.datumRadiusMeters + frame.cloudLayerMeters : 0
       }
       if (frame) {
         u.sceneCloudViewToLocal.value.copy(frame.camera.matrixWorld)

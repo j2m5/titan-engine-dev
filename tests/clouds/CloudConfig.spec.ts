@@ -207,7 +207,8 @@ it('builds a usable Jupiter profile with fresh nested data', () => {
   const legacy = validCloudConfig().layers[0]
   expect(profile.layers[0]).toMatchObject({
     ...legacy,
-    detail: { ...legacy.detail, shapeScaleMeters: 78000, erosionScaleMeters: 5900, stretch: 3.8 }
+    extinctionPerMeter: 0.00102,
+    detail: { ...legacy.detail, shapeScaleMeters: 78000, erosionScaleMeters: 5900, erosionStrength: 0.76, stretch: 3.8 }
   })
   expect(profile.powderScale).toBe(0.4)
   profile.layers[0].detail.seed = 1

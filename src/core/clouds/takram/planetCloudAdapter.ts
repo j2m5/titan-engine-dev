@@ -53,6 +53,12 @@ export function applyPlanetCloudLayer(clouds: CloudsEffect, config: EnabledCloud
       altitude: layer.baseAltitudeMeters,
       height: layer.thicknessMeters,
       densityScale: layer.extinctionPerMeter / max,
+      // The form already shapes the base, sides and crown. Applying the
+      // generic 4:1 top-heavy ramp as well turns their lower halves into mist.
+      densityProfile:
+        layer.form && layer.form !== 'cirrus'
+          ? { expTerm: 0, exponent: 0, constantTerm: 0.85, linearTerm: 0.15 }
+          : undefined,
       shapeAmount: 1,
       shapeDetailAmount: layer.detail.erosionStrength,
       shapeAlteringBias: layer.detail.verticalProfileBias ?? 0.35,

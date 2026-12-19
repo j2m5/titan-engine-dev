@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { PerspectiveCamera, Scene, Vector2, WebGLRenderTarget } from 'three'
+import { Object3D, PerspectiveCamera, Scene, Vector2, Vector3, WebGLRenderTarget } from 'three'
 import { Postprocessing } from '@/core/graphic/Postprocessing'
 import { AtmosphereRegistry } from '@/core/services/AtmosphereRegistry'
+import { SpaceScale } from '@/core/constants'
 import { LensRegistry } from '@/core/services/LensRegistry'
 
 function fixture() {
@@ -89,6 +90,51 @@ describe('postprocessing cloud lifecycle', () => {
       [[960, 540], 2, 0]
     ])
   })
+  it('keeps local giant clouds over the lensed sky only while the whole shell is in front', () => {
+    const { pp, runtime } = fixture()
+    const object = new Object3D()
+    const registry = pp['lensRegistry']
+    const lens = { object, rsUnits: 10 * SpaceScale, simulationRadiusUnits: 500 * SpaceScale, background: () => null }
+    registry.register(lens)
+    const giantView = vi.fn().mockReturnValue({
+      nearWeight: 1,
+      black: false,
+      centerKm: new Vector3(0, 0, -1030),
+      body: {
+        datumRadiusMeters: 1000000,
+        getSurface: () => null,
+        descriptor: {
+          volume: {
+            layers: [
+              { baseAltitudeMeters: -40000, thicknessMeters: 30000 },
+              { baseAltitudeMeters: 10000, thicknessMeters: 15000 }
+            ]
+          }
+        }
+      }
+    })
+    Object.assign(runtime, { isEnabled: true, giantView })
+    const blocked = () => {
+      pp.render(0.016)
+      return runtime.beginFrame.mock.calls.at(-1)?.[5]
+    }
+    try {
+      // Range to the far edge of the shell = 1030 + 1000 + 25 km.
+      object.position.z = -2560 * SpaceScale
+      expect(blocked()).toBe(false)
+      const second = new Object3D()
+      second.position.z = -2550 * SpaceScale
+      registry.register({ ...lens, object: second })
+      expect(blocked()).toBe(true)
+      second.visible = false
+      expect(blocked()).toBe(false)
+      giantView.mockReturnValue(null)
+      expect(blocked()).toBe(true)
+    } finally {
+      pp.dispose()
+    }
+  })
+
   it('retains the shared near composer while a giant transition still needs it with clouds off', () => {
     const f = fixture()
     const giantView = vi.fn().mockReturnValue({ nearWeight: 0.5, black: false })

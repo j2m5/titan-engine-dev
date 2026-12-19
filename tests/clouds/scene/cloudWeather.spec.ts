@@ -1,5 +1,6 @@
-import { DataTexture } from 'three'
+import { DataTexture, SRGBColorSpace } from 'three'
 import { expect, it } from 'vitest'
+import { createJupiterCloudProfile } from '@/core/clouds/profiles/jupiterCloudProfile'
 import { validCloudConfig } from '../cloudFixtures'
 import { prepareCloudSource } from '@/core/clouds/appearance/prepareCloudSource'
 import { prepareCloudSourceAsync } from '@/core/clouds/appearance/prepareCloudSourceAsync'
@@ -33,6 +34,39 @@ it('packs two independent maps, never writes opacity into unused channels and pr
   a.dispose()
   b.dispose()
 })
+it('retains isolated convective cells on smooth giant belts and concentrates them at fronts', () => {
+  const width = 64,
+    height = 32
+  const config = createJupiterCloudProfile()
+  const field = (edge: boolean) => {
+    const bytes = new Uint8Array(width * height * 4).fill(128)
+    // Keep every fourth texel and its latitude constant between runs.
+    if (edge) for (let i = 0; i < width * height; i += 4) bytes.fill(255, (i + 1) * 4, (i + 2) * 4)
+    const source = new DataTexture(bytes, width, height)
+    source.colorSpace = SRGBColorSpace
+    const prepared = prepareCloudSource(config, () => source)
+    try {
+      const data = prepared.weather.mask.image.data!
+      const towers: number[] = []
+      for (let i = 0; i < width * height; i += 4) {
+        const [upper, cells, deck] = data.subarray(i * 4, i * 4 + 3)
+        const opacity = 1 - (1 - upper / 255) * (1 - cells / 255) * (1 - deck / 255)
+        expect(Math.abs(opacity - (0.1 + (0.35 * 128) / 255))).toBeLessThan(0.007)
+        towers.push(cells)
+      }
+      return towers
+    } finally {
+      prepared.dispose()
+      source.dispose()
+    }
+  }
+  const quiet = field(false)
+  const front = field(true)
+  expect(quiet.some((c) => c > 25)).toBe(true)
+  expect(quiet.some((c) => c < 5)).toBe(true)
+  expect(front.reduce((a, b) => a + b)).toBeGreaterThan(quiet.reduce((a, b) => a + b))
+})
+
 it('keeps the mapped front in the primary layer if no regional form is favoured', () => {
   expect(splitCoverage(0.75, [0, 0])).toEqual([0.75, 0])
   expect(splitCoverage(1, [0, 0, 0])).toEqual([1, 0, 0])

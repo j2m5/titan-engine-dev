@@ -23,7 +23,7 @@ export function createTitanCloudProfile(): EnabledCloudConfig {
       {
         id: 'titan-methane',
         form: 'cumulus',
-        // One visual tropospheric envelope; orange aerosol haze stays in the atmosphere.
+        // Convective columns and a sheared cap share the same methane mask.
         baseAltitudeMeters: 12000,
         thicknessMeters: 18000,
         extinctionPerMeter: 0.0007,
@@ -31,10 +31,31 @@ export function createTitanCloudProfile(): EnabledCloudConfig {
         color: map.color,
         detail: {
           seed: 0x54697461,
-          shapeScaleMeters: 76000,
+          shapeScaleMeters: 58000,
+          stretch: 1.65,
+          bearingRadians: -0.15,
           erosionScaleMeters: 1800,
           erosionStrength: 0.5,
           verticalProfileBias: 0.65
+        },
+        castsShadow: true
+      },
+      {
+        id: 'titan-cap',
+        form: 'stratocumulus',
+        baseAltitudeMeters: 23500,
+        thicknessMeters: 6500,
+        extinctionPerMeter: 0.00048,
+        pattern: structuredClone(map.pattern),
+        color: { kind: 'constant', srgb: [1, 0.96, 0.89] },
+        detail: {
+          seed: 0x77696e64,
+          shapeScaleMeters: 40000,
+          stretch: 5.2,
+          bearingRadians: -0.1,
+          erosionScaleMeters: 1950,
+          erosionStrength: 0.27,
+          verticalProfileBias: 0.72
         },
         castsShadow: true
       }

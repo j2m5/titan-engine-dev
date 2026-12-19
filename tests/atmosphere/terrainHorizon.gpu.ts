@@ -62,9 +62,9 @@ export function checkTerrainHorizon() {
             vec3 tau = vec3(0.0);
             for (int i = 0; i < 32; i++) {
               float h = length(mix(a, b, (float(i) + 0.5) / 32.0)) - atm.bottom_radius;
-              tau += atm.rayleigh_scattering * GetProfileDensity(atm.rayleigh_density, h)
-                   + atm.mie_extinction * GetProfileDensity(atm.mie_density, h)
-                   + atm.absorption_extinction * GetProfileDensity(atm.absorption_density, h);
+              tau += atm.rayleigh_scattering * GetProfileDensity(atm.rayleigh_density, h, atm.density_origin)
+                   + atm.mie_extinction * GetProfileDensity(atm.mie_density, h, atm.density_origin)
+                   + atm.absorption_extinction * GetProfileDensity(atm.absorption_density, h, atm.density_origin);
             }
             fragColor = vec4(exp(-tau * (d / 32.0)), 1.0);
           } else {

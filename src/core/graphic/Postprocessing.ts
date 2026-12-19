@@ -1,4 +1,4 @@
-import { withoutGiantSurface } from './clouds/giantView'
+import { giantInFrontOfLens, withoutGiantSurface } from './clouds/giantView'
 import { HalfFloatType, Mesh, PerspectiveCamera, Scene, Vector2, WebGLRenderer } from 'three'
 import {
   BlendFunction,
@@ -326,12 +326,12 @@ class Postprocessing {
     try {
       this.atmosphere?.setFrame(snapshot)
       this.atmosphere?.setCloudOverlay(null)
-      const lensActive = this.lensRegistry.entries().some((entry) => {
+      const lensBlocksClouds = this.lensRegistry.entries().some((entry) => {
         let visible = true
         entry.object.traverseAncestors((parent) => {
           if (!parent.visible) visible = false
         })
-        return visible && entry.object.visible
+        return visible && entry.object.visible && !giantInFrontOfLens(giant, this.camera, entry)
       })
       const plan = giant?.black
         ? null
@@ -341,7 +341,7 @@ class Postprocessing {
             this.serial,
             delta ?? 0,
             snapshot,
-            lensActive,
+            lensBlocksClouds,
             readAtmosphereDebugView(),
             cloudSampling
           )
@@ -357,7 +357,8 @@ class Postprocessing {
           ? withoutGiantSurface(giant, () => this.composition?.prepare(plan, snapshot, giant))
           : this.cloudRuntime?.deferVolume(plan)
         : null
-      const near = detail ?? (transition && blendReady ? this.composition?.prepareGiant(giant, snapshot, delta ?? 0) : null)
+      const near =
+        detail ?? (transition && blendReady ? this.composition?.prepareGiant(giant, snapshot, delta ?? 0) : null)
       const main = !giant?.black && (!near || near.weight < 1)
       const deck = giant && !near && giant.nearWeight === 1 ? giant : null
       for (const pass of this.prefix) pass.enabled = main

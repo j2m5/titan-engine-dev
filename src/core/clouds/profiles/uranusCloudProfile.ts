@@ -11,7 +11,7 @@ export function createUranusCloudProfile(): EnabledCloudConfig {
       id: 'uranus-main',
       baseAltitudeMeters: 8000,
       thicknessMeters: 12000,
-      extinctionPerMeter: 0.0006,
+      extinctionPerMeter: 0.00078,
       pattern: {
         kind: 'appearance',
         map: { resourceId: 35 },
