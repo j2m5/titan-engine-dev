@@ -12,6 +12,7 @@ describe('RingDust GLSL chunk', () => {
       'uDustCamRingPos',
       'uDustLightDirRing',
       'uDustAnglePower',
+      'uDustViewWeight',
       'uDustNearFade',
       'uDustPlanetRadius',
       'uDustRadialMap',
@@ -42,9 +43,9 @@ describe('RingDust GLSL chunk', () => {
     }
   })
 
-  it('bypasses the rock fog integral when the volume alone handles dust', () => {
+  it('bypasses rock fog for volume-only dust or a camera outside the layer', () => {
     const fog = ringDustFunctions.slice(ringDustFunctions.indexOf('vec3 ringDustApplyFog('))
-    const bypass = fog.indexOf('if (uDustDensity <= 0.0) return baseColor;')
+    const bypass = fog.indexOf('if (uDustDensity <= 0.0 || uDustViewWeight <= 0.0) return baseColor;')
     expect(bypass).toBeGreaterThan(0)
     expect(bypass).toBeLessThan(fog.indexOf('ringDustTauRay('))
   })

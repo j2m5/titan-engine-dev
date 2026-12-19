@@ -81,8 +81,8 @@ const densityAt = (p: Vector3, params: DustParams): number =>
   params.rho0 * radialMask(Math.hypot(p.x, p.z), params) * Math.exp(-Math.abs(p.y) / Math.max(params.H, 1e-6))
 
 /** Гейт по углу луча к плоскости кольца (зеркало ringDustAngleGate) */
-const angleGate = (dir: Vector3, power: number): number =>
-  Math.pow(Math.max(1 - Math.abs(dir.y), 0), power)
+const angleGate = (dir: Vector3, power: number, viewWeight = 1): number =>
+  viewWeight * Math.pow(Math.max(1 - Math.abs(dir.y), 0), power)
 
 /** Рамп ближней дистанции (зеркало ringDustNearRamp) */
 const nearRamp = (t: number, nearFade: number): number => smoothstep(0, Math.max(nearFade, 1e-6), t)

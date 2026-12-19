@@ -25,6 +25,82 @@ function setup() {
   return { pool, generator, info, update, mixes }
 }
 
+describe('Сектора в разрозненных свободных диапазонах', () => {
+  it.each([0, 20, 50])('сохраняет матрицы и порядок архетипов на дистанции %s', distance => {
+    const { pool, generator, info, update } = setup()
+    const ids = generator.archetypeAssignment(info.seed, info.instanceCount, 3)
+    const groups = generator.generateMatricesGrouped(info.seed, info.instanceCount, info.bounds, 3, ids)
+    const k = groups.findIndex(g => g.length >= 4 * 16)
+    const far = distance === 50
+    const stream = far ? pool.billboardStream : distance === 0 ? pool.nearStreamBase + k : k
+    const mesh = far ? pool.billboardMesh : distance === 0 ? pool.nearMeshes[k] : pool.geometryMeshes[k]
+    const matrices = far ? generator.generateMatrices(info.seed, info.instanceCount, info.bounds) : groups[k]
+    const n = matrices.length / 16
+    const first = pool.allocate(stream, n - 2)!
+    const busy = pool.allocate(stream, mesh.instanceMatrix.count - n)!
+    pool.release(first)
+    update(distance, 1)
+    expect(pool.getPressureInfo().totalFailures).toBe(0)
+    for (let i = 0; i < n; i++) {
+      const slot = i < first.count ? i : busy.count + i
+      expect(mesh.geometry.getAttribute('instanceFade').getX(slot)).toBe(1)
+      expect(mesh.geometry.getAttribute('instanceDetailEnd').getX(slot)).toBeCloseTo(40 - info.boundingRadius)
+      if (far) expect(mesh.geometry.getAttribute('instanceArchetype').getX(slot)).toBe(ids[i])
+      const offset = slot * 16
+      expect(mesh.instanceMatrix.array.slice(offset, offset + 16)).toEqual(matrices.slice(i * 16, i * 16 + 16))
+    }
+    update(150, 1)
+    pool.release(busy)
+    expect(pool.allocate(stream, mesh.instanceMatrix.count)).not.toBeNull()
+  })
+})
+
+describe('Непрерывность покрытия при быстрых сменах LOD', () => {
+  function scene() {
+    const { pool, info, update } = setup()
+    const coverage = () => [...pool.nearMeshes, ...pool.geometryMeshes, pool.billboardMesh]
+      .reduce((sum, mesh) => {
+        const fade = mesh.geometry.getAttribute('instanceFade')
+        for (let i = 0; i < mesh.count; i++) sum += Math.abs(fade.getX(i))
+        return sum
+      }, 0) / info.instanceCount
+    return { pool, info, update, coverage }
+  }
+
+  it.each([[0, 20, 50], [50, 20, 0]])('сохраняет силуэт на пути %s → %s → %s до окончания перехода', (a, b, c) => {
+    const { update, coverage } = scene()
+    update(a, 1)
+    update(b, 0.05)
+    expect(coverage()).toBeCloseTo(1)
+    for (let frame = 0; frame < 30; frame++) {
+      update(c, 0.01)
+      expect(coverage()).toBeCloseTo(1)
+    }
+  })
+
+  it('при развороте возвращается к уже выделенному L1 без третьей копии сектора', () => {
+    const { pool, info, update, coverage } = scene()
+    update(50, 1)
+    update(20, 0.05)
+    const reserved = pool.allocate(pool.billboardStream, pool.billboardMesh.instanceMatrix.count - info.instanceCount)!
+    update(50, 0.01)
+    expect(pool.getPressureInfo().totalFailures).toBe(0)
+    expect(coverage()).toBeCloseTo(1)
+    expect(pool.billboardMesh.geometry.getAttribute('instanceFade').getX(0)).toBeCloseTo(0.84)
+    pool.release(reserved)
+  })
+
+  it('при выходе во время перехода даёт погаснуть обоим представлениям', () => {
+    const { pool, update, coverage } = scene()
+    update(50, 1)
+    update(20, 0.01)
+    update(150, 0.02)
+    expect(coverage()).toBeGreaterThan(0.85)
+    update(150, 1)
+    expect(pool.getActiveCount().total).toBe(0)
+  })
+})
+
 describe('Детали сектора независимы от fade', () => {
   it.each([0, 20])('новый геометрический сектор на дистанции %s начинает с полными деталями', distance => {
     const { update, mixes } = setup()

@@ -1,4 +1,5 @@
 import { BoxGeometry, Matrix4, OrthographicCamera } from 'three'
+import { CascadeSet } from '@/core/renderables/DetailedRingStreamingSystem/CascadeSet'
 import { SectorManager, LODThresholds } from '@/core/renderables/DetailedRingStreamingSystem/SectorManager'
 import { SectorGrid, SectorGridConfig } from '@/core/renderables/DetailedRingStreamingSystem/SectorGrid'
 import { AsteroidGenerator } from '@/core/renderables/DetailedRingStreamingSystem/AsteroidGenerator'
@@ -61,6 +62,71 @@ function buildScene(): { grid: SectorGrid; manager: SectorManager } {
 }
 
 describe('SectorManager: запас отсечения вокруг кадра', () => {
+  it('возвращает скрытые слоты заполненной формы, даже когда в остальном пуле есть запас', () => {
+    const grid = new SectorGrid(gridConfig)
+    const a = grid.getSectorInfo(0, 0, 0)
+    const b = grid.getSectorInfo(0, 10, 0)
+    // InstancePool добавляет к каждому геометрическому стриму 50% запаса.
+    const pool = new InstancePool({ maxInstances: Math.ceil(a.instanceCount / 1.5) }, { maxInstances: 300 }, { maxInstances: 300 },
+      [new BoxGeometry()], [new BoxGeometry()], 2.5)
+    const gen = new AsteroidGenerator({ thickness: 1, minScale: 0.5, maxScale: 1 })
+    const manager = new SectorManager(grid, gen, pool, thresholds, null, 600, 4, 1)
+    const set = new CascadeSet([manager], [2])
+    for (const cell of [a, b]) {
+      const vp = buildViewProjection(cell.centerX, cell.centerZ, 1)
+      set.update(cell.centerAngle, cell.centerRadius, 0, vp, identity, 1 / 60)
+    }
+    expect(pool.getPressureInfo().totalFailures).toBe(0)
+    expect(manager.getDebugInfo()).toMatchObject({ activeSectors: 1, pendingRemoval: 0, usedInstances: b.instanceCount })
+    set.deactivateAll()
+  })
+
+  it('переиспользует скрытую ячейку пояса до заселения новой, сохраняя запас на размер камня', () => {
+    const grid = new SectorGrid(gridConfig)
+    const a = grid.getSectorInfo(0, 0, 0)
+    const b = grid.getSectorInfo(0, 10, 0)
+    const sizes = { maxInstances: 300 }
+    const pool = new InstancePool(sizes, sizes, sizes, makeGeometries(), makeGeometries(), 2.5)
+    const gen = new AsteroidGenerator({ thickness: 1, minScale: 0.5, maxScale: 1 })
+    // Бюджет ровно в один сектор. Выход из дальности в кадре всё ещё
+    // обязан пройти через fade, полностью невидимую ячейку можно освободить.
+    const manager = new SectorManager(grid, gen, pool, thresholds, null, a.instanceCount, 4, 1)
+    const set = new CascadeSet([manager], [2])
+    const view = (x: number, z: number) => buildViewProjection(x, z, 1)
+    set.update(a.centerAngle, a.centerRadius, 0, view(a.centerX, a.centerZ), identity, 1)
+    expect(manager.usedInstances).toBe(a.instanceCount)
+    const grazing = view(a.centerX + a.boundingRadius + 2, a.centerZ)
+    set.update(a.centerAngle, a.centerRadius, 0, grazing, identity, 1 / 60)
+    expect(manager.getDebugInfo().pendingRemoval).toBe(1)
+    set.update(b.centerAngle, b.centerRadius, 0, view(b.centerX, b.centerZ), identity, 1 / 60)
+    expect(manager.getDebugInfo()).toMatchObject({
+      activeSectors: 1, usedInstances: b.instanceCount, pendingRemoval: 0, capacityFailures: 0
+    })
+    set.update(b.centerAngle, b.centerRadius, 0, view(b.centerX, b.centerZ), identity, 1)
+    set.update(a.centerAngle, a.centerRadius, 0, view(b.centerX, b.centerZ), identity, 1 / 60)
+    expect(manager.getDebugInfo().pendingRemoval).toBe(1)
+    set.deactivateAll()
+    expect(manager.usedInstances).toBe(0)
+  })
+
+  it('переиспользует полностью прозрачные дальние импосторы даже в расширенном кадре', () => {
+    const grid = new SectorGrid(gridConfig)
+    const a = grid.getSectorInfo(0, 0, 0)
+    const b = grid.getSectorInfo(0, 10, 0)
+    const sizes = { maxInstances: 300 }
+    const pool = new InstancePool(sizes, sizes, sizes, makeGeometries(), makeGeometries(), 2.5)
+    const gen = new AsteroidGenerator({ thickness: 1, minScale: 0.5, maxScale: 1 })
+    const manager = new SectorManager(grid, gen, pool, { ...thresholds, l0MaxDistance: 1 }, null, a.instanceCount)
+    const set = new CascadeSet([manager], [2])
+    const view = buildViewProjection(a.centerX, a.centerZ, 100)
+    set.update(a.centerAngle, a.centerRadius + 2, 0, view, identity, 1)
+    expect(manager.getDebugInfo().byLod.l1).toBe(1)
+    set.update(b.centerAngle, b.centerRadius + 2, 0, view, identity, 1 / 60)
+    expect(manager.getDebugInfo()).toMatchObject({
+      activeSectors: 1, usedInstances: b.instanceCount, pendingRemoval: 0, capacityFailures: 0
+    })
+  })
+
   it('сектор у самой границы: точный фрустум не активирует, расширенный — активирует', () => {
     const { grid, manager } = buildScene()
     const info0 = grid.getSectorInfo(0, 0, 0)

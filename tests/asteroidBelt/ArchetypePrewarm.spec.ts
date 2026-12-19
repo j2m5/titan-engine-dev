@@ -5,6 +5,9 @@ import { AtmosphereRegistry } from '@/core/services/AtmosphereRegistry'
 import { DepthVolumeRegistry } from '@/core/services/DepthVolumeRegistry'
 import { AsteroidBelt } from '@/core/renderables/AsteroidBelt'
 import { AsteroidRingSystem } from '@/core/renderables/DetailedRingStreamingSystem'
+import { getArchetypeGeometries } from '@/core/renderables/DetailedRingStreamingSystem/archetypes/ArchetypeLibrary'
+import { SeededRandom } from '@/core/renderables/DetailedRingStreamingSystem/SeededRandom'
+import { buildCloseupGeometry } from '@/core/renderables/DetailedRingStreamingSystem/AsteroidCloseupGeometry'
 import { ASTEROID_PROFILES } from '@/core/renderables/DetailedRingStreamingSystem/AsteroidProfiles'
 import { PlacedNode } from '@/core/renderables/utils/PlacedNode'
 import { resourceStorage } from '@/core/services/ResourceStorage'
@@ -132,6 +135,24 @@ describe('Пояс: формы камней печёт сборка сцены, 
 
     expect((belt as unknown as { streamer: unknown }).streamer).not.toBeNull()
     expect(buildSpy).toHaveBeenCalledTimes(baked)
+  })
+
+  it('после прогрева при подлёте собирает собственные вершины без повторной генерации осыпи', () => {
+    const actor = beltActor(BELT_DATA)
+    const overrides = { asteroidShapeNearDetail: 6 }
+    AsteroidRingSystem.prewarmArchetypes(actor, overrides)
+    const cfg = AsteroidRingSystem.resolveConfig(actor, overrides)
+    const meshes = getArchetypeGeometries(cfg.profile, cfg.archetypeCount, cfg.asteroidShapeNearDetail, 1)
+    const random = vi.spyOn(SeededRandom.prototype, 'next')
+    try {
+      const first = buildCloseupGeometry(meshes[0], 1)!
+      const second = buildCloseupGeometry(meshes[1], 1)!
+      expect(first.getAttribute('scree').count).toBeGreaterThan(500)
+      expect(first.getAttribute('position').getY(0)).not.toBe(second.getAttribute('position').getY(0))
+      expect(random).not.toHaveBeenCalled()
+    } finally {
+      random.mockRestore()
+    }
   })
 
   it('прогрев считает ключи тем же resolveConfig, что и система: оба яруса detail', () => {

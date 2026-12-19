@@ -18,6 +18,22 @@ const makeFakeActor = (): Actor =>
   }) as unknown as Actor
 
 describe('AsteroidRingSystem: профили облика', () => {
+  it.each([
+    ['stony', [0, 0, 0]],
+    ['icy', [1, 0, 0]],
+    ['carbonaceous', [0, 1, 0]],
+    ['metallic', [0, 0, 1]]
+  ] as const)('uses the %s material independently of ring tint and albedo maps', (profile, expected) => {
+    const system = new AsteroidRingSystem(makeFakeActor(), { profile })
+    try {
+      const u = poolOf(system).geometryMaterial.uniforms
+      expect(u.uRockComposition.value.toArray()).toEqual(expected)
+      expect(u.uDetailMapsEnabled.value).toBe(0)
+    } finally {
+      system.dispose()
+    }
+  })
+
   it('дефолтом применяет профиль stony к L0-материалу', () => {
     const system = new AsteroidRingSystem(makeFakeActor())
     const u = poolOf(system).geometryMaterial.uniforms

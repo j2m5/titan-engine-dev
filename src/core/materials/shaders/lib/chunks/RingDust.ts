@@ -37,6 +37,7 @@ export const ringDustUniforms = `
   uniform vec3 uDustCamRingPos;
   uniform vec3 uDustLightDirRing;
   uniform float uDustAnglePower;
+  uniform float uDustViewWeight;
   uniform float uDustNearFade;
   uniform float uDustPlanetRadius;
   uniform sampler2D uDustRadialMap;
@@ -78,10 +79,12 @@ const ringDustCoreGlsl = `
     return uDustDensity * ringDustRadialMask(length(p.xz)) * exp(-abs(p.y) / safeH);
   }
 
+  // Вес камеры общий для объёма, L0 и L1. Вне планетных колец его задаёт CPU,
+  // у звёздных поясов и автономных объёмов он всегда равен 1.
   // Гейт по углу луча к плоскости кольца: 1 на скользящем, строго 0 при 90°.
   // Нефизичный, осознанный: лечит «тусклую пелену сверху» (см. спеку v2)
   float ringDustAngleGate(vec3 dir) {
-    return pow(max(1.0 - abs(dir.y), 0.0), uDustAnglePower);
+    return uDustViewWeight * pow(max(1.0 - abs(dir.y), 0.0), uDustAnglePower);
   }
 
   // Рамп ближней дистанции: вблизи камеры пыль не проявляется
@@ -280,7 +283,7 @@ const ringDustClosedFormGlsl = `
 
   // Аэроперспектива для непрозрачной геометрии (камни L0/L1)
   vec3 ringDustApplyFog(vec3 baseColor, vec3 fragRingPos) {
-    if (uDustDensity <= 0.0) return baseColor;
+    if (uDustDensity <= 0.0 || uDustViewWeight <= 0.0) return baseColor;
     vec3 delta = fragRingPos - uDustCamRingPos;
     float dist = length(delta);
     if (dist < 1e-6) return baseColor;

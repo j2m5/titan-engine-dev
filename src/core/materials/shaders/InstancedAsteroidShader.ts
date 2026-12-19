@@ -9,6 +9,8 @@ import {
 interface InstancedAsteroidUniforms {
   lightPosition: Vector3
   uRockColor: Color
+  uRockComposition: Vector3
+  uRockShadowMap: Texture | null
   uColorJitter: number
   uMariaStrength: number
   uSpecularStrength: number
@@ -39,6 +41,7 @@ interface InstancedAsteroidUniforms {
   uDustCamRingPos: Vector3
   uDustLightDirRing: Vector3
   uDustAnglePower: number
+  uDustViewWeight: number
   uDustNearFade: number
   uDustPlanetRadius: number
   uDustRadialMap: Texture | null
@@ -79,6 +82,8 @@ class InstancedAsteroidShader extends AbstractShader<keyof InstancedAsteroidUnif
     this.uniforms = {
       lightPosition: new Uniform(new Vector3()),
       uRockColor: new Uniform(new Color(0x6b6157)),
+      uRockComposition: new Uniform(new Vector3()),
+      uRockShadowMap: new Uniform(null),
       uColorJitter: new Uniform(0.12),
       uMariaStrength: new Uniform(0.3),
       uSpecularStrength: new Uniform(0.05),
@@ -111,6 +116,7 @@ class InstancedAsteroidShader extends AbstractShader<keyof InstancedAsteroidUnif
       uDustCamRingPos: new Uniform(new Vector3()),
       uDustLightDirRing: new Uniform(new Vector3(1, 0, 0)),
       uDustAnglePower: new Uniform(2),
+      uDustViewWeight: new Uniform(1),
       uDustNearFade: new Uniform(1),
       uDustPlanetRadius: new Uniform(0),
       // Радиальный профиль пыли из альфы текстуры кольца; scale 0 — выключен

@@ -23,7 +23,10 @@ export const ringShadowFunctions = `
     // Смещение каждого тапа тоже меняется по экрану вместе с шириной полутени.
     vec2 ringDx = dFdx(vec2(u, du));
     vec2 ringDy = dFdy(vec2(u, du));
-    if (!(d > 0.0)) return lightColor;
+    // На D3D11 один ранний выход внутри группы 2×2 может обнулить градиент
+    // у соседнего освещённого пикселя. Оставляем полосу шириной в производную,
+    // маску стороны плоскости применяем после выборок.
+    if (d < -fwidth(d)) return lightColor;
     float opacity = 0.0;
     for (int k = 0; k < 5; k++) {
       float weight = k == 2 ? 3.0 : (k == 1 || k == 3 ? 2.0 : 1.0);
@@ -36,7 +39,7 @@ export const ringShadowFunctions = `
         * step(0.0, uk) * step(uk, 1.0) * ringGapMask(shadowRingsInnerRadius + uk * span);
       opacity += weight * a;
     }
-    return lightColor * (1.0 - opacity / 9.0);
+    return d > 0.0 ? lightColor * (1.0 - opacity / 9.0) : lightColor;
   }
 `
 

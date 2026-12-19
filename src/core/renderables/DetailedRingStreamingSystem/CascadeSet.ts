@@ -1,4 +1,4 @@
-import type { Matrix4, Vector3 } from 'three'
+import { type Matrix4, Vector3 } from 'three'
 import type { SectorManager } from './SectorManager'
 
 /**
@@ -10,11 +10,13 @@ import type { SectorManager } from './SectorManager'
  * совпадает с прежним прямым обращением к менеджеру.
  */
 class CascadeSet {
-  private readonly managers: SectorManager[]
+  private readonly camera = new Vector3()
+  private hasCamera = false
 
-  public constructor(managers: SectorManager[]) {
-    this.managers = managers
-  }
+  public constructor(
+    private readonly managers: SectorManager[],
+    private readonly offscreenMargins?: readonly number[]
+  ) {}
 
   /** Первый каскад — точка доступа тестов к внутренностям одиночного менеджера кольца */
   public get first(): SectorManager {
@@ -29,9 +31,36 @@ class CascadeSet {
     localToWorldMatrix: Matrix4,
     delta: number
   ): void {
-    for (const manager of this.managers) {
-      manager.update(cameraAngle, cameraRadius, cameraY, viewProjectionMatrix, localToWorldMatrix, delta)
+    // Сначала возвращаем место во всех каскадах. Пул общий, в том числе
+    // для дальних импосторов, которых особенно много при развороте.
+    let travel = 0
+    if (this.offscreenMargins) {
+      const x = Math.cos(cameraAngle) * cameraRadius
+      const z = Math.sin(cameraAngle) * cameraRadius
+      const reclaim = this.needsRoom()
+      if (this.hasCamera && reclaim) travel = Math.hypot(x - this.camera.x, cameraY - this.camera.y, z - this.camera.z)
+      this.camera.set(x, cameraY, z)
+      this.hasCamera = true
+      if (reclaim) {
+        for (let i = 0; i < this.managers.length; i++) {
+          this.managers[i].releaseOutsideView(viewProjectionMatrix, localToWorldMatrix, this.camera, this.offscreenMargins[i])
+        }
+      }
     }
+    for (const manager of this.managers) {
+      const dt = travel > 0 ? manager.transitionDelta(delta, travel) : delta
+      manager.update(cameraAngle, cameraRadius, cameraY, viewProjectionMatrix, localToWorldMatrix, dt)
+    }
+  }
+
+  private needsRoom(): boolean {
+    // За время fade при резком развороте могут одновременно жить два поля.
+    let used = 0, capacity = 0
+    for (const manager of this.managers) {
+      used += manager.usedInstances
+      capacity += manager.capacityShare
+    }
+    return 2 * used > capacity || this.first.hasPoolPressure
   }
 
   public rebaseOrigins(shift: Vector3): void {
@@ -39,6 +68,7 @@ class CascadeSet {
   }
 
   public deactivateAll(): void {
+    this.hasCamera = false
     for (const manager of this.managers) manager.deactivateAll()
   }
 

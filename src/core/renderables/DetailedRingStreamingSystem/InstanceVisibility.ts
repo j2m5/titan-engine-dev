@@ -1,5 +1,6 @@
 import { BufferAttribute, Camera, Frustum, InstancedBufferAttribute, InstancedMesh, Matrix4 } from 'three'
 import { IMPOSTOR_SLOT_CAPACITY } from './impostors/impostorLayout'
+import { AsteroidCloseups } from './AsteroidCloseups'
 
 /** Stable CPU allocation slots, compacted into the mesh's existing GPU buffers. */
 export class InstanceVisibility {
@@ -13,8 +14,10 @@ export class InstanceVisibility {
   private positionVersion = -1
   private radius = 0
   private visibleCount = -1
+  public readonly closeups?: AsteroidCloseups
 
-  public constructor(private readonly mesh: InstancedMesh) {
+  public constructor(private readonly mesh: InstancedMesh, closeupRadius = 0) {
+    if (closeupRadius > 0) this.closeups = new AsteroidCloseups(mesh, closeupRadius)
     // These clones stay on the CPU. The original render attributes retain their
     // identity, geometry-swap behavior and scene-owned GPU disposal lifecycle.
     this.matrix = new InstancedBufferAttribute(mesh.instanceMatrix.array.slice(), 16)
@@ -42,7 +45,7 @@ export class InstanceVisibility {
     // is 42*(0.6-r*r)^4*dot(p,x), |p| <= 1.001. Four corners bound snoiseGrad
     // by 3.52; octave weights 0.5+0.25 bound fbm by 2.64. Use 4 for margin.
     // An origin-centered sphere also encloses off-center models at every spin.
-    const radius = this.radius * (1 + 4 * Math.abs(shapeAmplitude))
+    const radius = this.radius * (1 + 4 * Math.abs(shapeAmplitude)) + (this.closeups?.padding ?? 0)
     this.updateFrustum(camera)
     const matrices = this.matrix.array, origins = this.attributes.get('instanceOrigin')!.array
     let visibleCount = 0, changed = false
@@ -68,9 +71,14 @@ export class InstanceVisibility {
         if (distance < -extent - epsilon) { visible = false; break }
       }
       if (!visible) continue
-      if (this.slots[visibleCount] !== slot) changed = true
-      this.slots[visibleCount++] = slot
+      const regular = this.closeups
+        ? this.closeups.select(slot, x, y, z, (a*a + b*b + c*c + d*d + e*e + f*f + g*g + h*h + i*i) / 3)
+        : slot
+      if (regular < 0) continue
+      if (this.slots[visibleCount] !== regular) changed = true
+      this.slots[visibleCount++] = regular
     }
+    this.closeups?.commit(this.matrix, this.attributes)
     this.commitVisible(visibleCount, changed)
   }
 
@@ -129,6 +137,7 @@ export class InstanceVisibility {
   private updateFrustum(camera: Camera): void {
     this.mesh.updateWorldMatrix(true, false)
     this.projection.multiplyMatrices(camera.matrixWorldInverse, this.mesh.matrixWorld)
+    this.closeups?.begin(camera, this.projection)
     this.projection.premultiply(camera.projectionMatrix)
     this.frustum.setFromProjectionMatrix(this.projection, camera.coordinateSystem)
   }

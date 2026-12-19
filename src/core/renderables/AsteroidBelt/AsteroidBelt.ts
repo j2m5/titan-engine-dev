@@ -1,4 +1,4 @@
-import { Color, Group, PerspectiveCamera, Vector3 } from 'three'
+import { Color, Group, PerspectiveCamera, Vector3, type WebGLRenderer } from 'three'
 import type { Actor } from '@/core/models/Actor'
 import type { UpdateContext } from '@/core/UpdateContext'
 import type { DepthVolumeRegistry } from '@/core/services/DepthVolumeRegistry'
@@ -76,7 +76,12 @@ class AsteroidBelt extends Group {
   private readonly _worldPos = new Vector3()
   private readonly _localLightDir = new Vector3()
 
-  public constructor(model: Actor, depthVolumeRegistry: DepthVolumeRegistry | null = null, impostors: AsteroidImpostorLibrary | null = null) {
+  public constructor(
+    model: Actor,
+    depthVolumeRegistry: DepthVolumeRegistry | null = null,
+    impostors: AsteroidImpostorLibrary | null = null,
+    private readonly renderer?: WebGLRenderer
+  ) {
     super()
     this.actor = model
     this.depthVolumeRegistry = depthVolumeRegistry
@@ -189,7 +194,7 @@ class AsteroidBelt extends Group {
   }
 
   private __createStreamer(): AsteroidRingSystem {
-    return new AsteroidRingSystem(this.actor, this.__streamerOverrides(), this.depthVolumeRegistry, shapeModelStorage, this.impostorRegistration)
+    return new AsteroidRingSystem(this.actor, this.__streamerOverrides(), this.depthVolumeRegistry, shapeModelStorage, this.impostorRegistration, this.renderer)
   }
 
   /** Конфиг стримера поверх данных кольца — общий для прогрева и самой постройки */

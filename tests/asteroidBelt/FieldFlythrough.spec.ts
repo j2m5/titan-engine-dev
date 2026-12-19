@@ -43,6 +43,24 @@ function beltActorFromDatabase(): Actor {
 }
 
 describe('Поле пояса на движении: пролёт сквозь плотное поле', () => {
+  it('в пике плотности успевает сменить мелкие ячейки при радиальном отлёте', () => {
+    // Сгущение на 20% ширины Ashfall, в центре первой дуги. Крупные
+    // камни проходят тот же путь, пока мелкий каскад сменяется несколько раз.
+    const azimuth = 0.12 * 2 * Math.PI
+    const radial = new Vector3(Math.cos(azimuth), 0, Math.sin(azimuth))
+    const belt = new AsteroidBelt(beltActorFromDatabase())
+    const start = radial.clone().multiplyScalar(fromAstronomicalUnits(42 + 0.2 * 16))
+    const step = radial.clone().multiplyScalar(toThreeJSUnits(120))
+    const settled = measureBeltField(belt, start, 20)
+    expect(settled.total).toBeGreaterThan(60_000)
+    const flight = measureBeltFieldFlythrough(belt, start, step, 55, 1 / 60)
+    const end = flight.samples[flight.samples.length - 1]
+    expect(end.poolFailures).toBe(0)
+    expect(end.capacityFailures).toBe(0)
+    expect(end.liveInstances).toBeGreaterThan(0.7 * settled.total)
+    belt.dispose()
+  }, 20_000)
+
   it('живые инстансы не проседают ниже ~70% осевшего значения, отказов нет, поле восстанавливается после пролёта', () => {
     // Путь — поперёк локального радиуса-вектора (тангенциально), на постоянном
     // радиусе 50 а.е.: 200 000 км — ничтожная доля ширины пояса (16 а.е. ≈

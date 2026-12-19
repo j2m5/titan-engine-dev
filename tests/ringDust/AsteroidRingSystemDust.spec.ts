@@ -55,6 +55,75 @@ describe('AsteroidRingSystem dust integration', () => {
     expect(registry.volumes()).toHaveLength(0)
   })
 
+  it.each([39, 40, 41, 45, 79, 92, 125, 132])('fades planetary dust outside ring %i in its own frame', (id) => {
+    const system = new AsteroidRingSystem(Actor.find(id)!, { densityPerUnit: 1 }, new DepthVolumeRegistry())
+    const parent = new Group()
+    parent.add(system)
+    parent.position.set(12345, -54321, 43210)
+    parent.rotation.set(1.2, 0.3, -0.5)
+    const camera = new PerspectiveCamera()
+    try {
+      const { dustVolume, pool } = internalsOf(system)
+      const u = dustVolume!.dustMaterial.uniforms
+      const { value: h } = u.uDustScaleHeight
+      const { value: inner } = u.uDustRingInner
+      const { value: outer } = u.uDustRingOuter
+      const middle = (inner + outer) / 2
+      const density = u.uDustDensity.value
+      const sample = (r: number, y: number) => {
+        camera.position.copy(system.localToWorld(new Vector3(0, y, -r)))
+        system.updateView(camera)
+        const weight = u.uDustViewWeight.value
+        expect(dustVolume!.dustMaterial.visible).toBe(weight > 0)
+        for (const { uniforms } of [pool.geometryMaterial, pool.billboardMaterial]) {
+          expect(uniforms.uDustViewWeight.value).toBe(weight)
+        }
+        expect(u.uDustDensity.value).toBe(density)
+        return weight
+      }
+      // A low-angle ray from the Neptune screenshot used to see a full-strength second ring.
+      expect(sample(middle, -42 * h)).toBe(0)
+      expect(sample(middle, 6 * h)).toBe(0)
+      expect(sample(inner - 5 * h, 0)).toBe(0)
+      expect(sample(outer + 5 * h, 0)).toBe(0)
+      expect(sample(middle, 0)).toBe(1)
+      expect(sample(outer, h)).toBeCloseTo(1)
+      const near = sample(middle, 2 * h)
+      expect(near).toBeGreaterThan(0)
+      expect(near).toBeLessThan(1)
+      expect(sample(middle, -2 * h)).toBeCloseTo(near)
+      expect(sample(middle, 3 * h)).toBeLessThan(near)
+      expect(sample(inner - h, 0)).toBeCloseTo(near)
+      expect(sample(outer + h, 0)).toBeCloseTo(near)
+      expect(sample(outer + h, 2 * h)).toBeLessThan(near)
+      // Debug toggles and tuning must survive exits and re-entry.
+      window.__titanRingDust!.setVolumeEnabled(false)
+      window.__titanRingDust!.set({ density: 1.5 })
+      camera.position.copy(system.localToWorld(new Vector3(middle, 0, 0)))
+      system.updateView(camera)
+      expect(dustVolume!.visible).toBe(false)
+      expect(u.uDustDensity.value).toBe(1.5)
+      expect(u.uDustViewWeight.value).toBe(1)
+    } finally {
+      disposeSceneTree(system)
+    }
+  })
+
+  it('leaves dust in a system belt independent of the camera distance to the midplane', () => {
+    const system = new AsteroidRingSystem(makeFakeActor(), { frame: 'system' })
+    try {
+      const { dustVolume, pool } = internalsOf(system)
+      const camera = new PerspectiveCamera()
+      camera.position.set(123, 123, 123)
+      system.updateView(camera)
+      for (const { uniforms } of [dustVolume!.dustMaterial, pool.geometryMaterial, pool.billboardMaterial]) {
+        expect(uniforms.uDustViewWeight.value).toBe(1)
+      }
+    } finally {
+      disposeSceneTree(system)
+    }
+  })
+
   it('keeps the original Saturn and the standalone rock fog paths', () => {
     const saturn = new AsteroidRingSystem(Actor.find(39)!, {}, new DepthVolumeRegistry())
     const standalone = new AsteroidRingSystem(Actor.find(40)!)

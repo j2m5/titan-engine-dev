@@ -1,4 +1,5 @@
 import { BoxGeometry, Float32BufferAttribute } from 'three'
+import { AsteroidGenerator } from '@/core/renderables/DetailedRingStreamingSystem/AsteroidGenerator'
 import { InstancePool } from '@/core/renderables/DetailedRingStreamingSystem/InstancePool'
 
 const K = 4
@@ -13,6 +14,22 @@ const makeGeometries = (): BoxGeometry[] =>
   })
 
 describe('InstancePool: K инстанс-стримов (архетипы)', () => {
+  it.each(['stony', 'carbonaceous'] as const)('раскладка Near пояса вмещает смесь %s в исходный бюджет', profile => {
+    const count = 14
+    const models = () => Array.from({ length: count }, () => new BoxGeometry())
+    const pool = new InstancePool({ maxInstances: 100 }, { maxInstances: 20_000, profile }, { maxInstances: 100 },
+      models(), models(), 2.5)
+    const generator = new AsteroidGenerator({ thickness: 1, minScale: 0.1, maxScale: 1, profile })
+    const ids = generator.archetypeAssignment(777, 20_000, count)
+    const used = new Uint32Array(count)
+    for (const id of ids) used[id]++
+    expect(pool.getPressureInfo().near.capacity).toBe(count * Math.ceil(20_000 / count * 1.5))
+    for (let k = 0; k < count; k++) {
+      expect(pool.nearMeshes[k].instanceMatrix.count).toBeGreaterThanOrEqual(used[k])
+      expect(pool.allocate(pool.nearStreamBase + k, used[k])).not.toBeNull()
+    }
+  })
+
   it('K геометрий → K+1 рендер-объектов; все Geometry-меши делят ОДИН InstancedAsteroidMaterial', () => {
     const pool = new InstancePool(
       { maxInstances: 400 },

@@ -4,14 +4,33 @@ import type { Actor } from '@/core/models/Actor'
 import { BillboardAsteroidMaterial } from './BillboardAsteroidMaterial'
 import type { PreparedImpostorUpdate } from './impostors/impostorTypes'
 import { trackImpostorGeometry } from './impostors/impostorGeometry'
+import type { AsteroidProfileName } from './AsteroidProfiles'
+import { archetypeWeights } from './AsteroidGenerator'
 import { InstanceVisibility } from './InstanceVisibility'
 
 /** Фактические ёмкости, включая запас и округление каждого архетипа. */
-export function instancePoolCapacities(l0Max: number, nearMax: number, l1Max: number, archetypeCount: number): readonly number[] {
+export function instancePoolCapacities(l0Max: number, nearMax: number, l1Max: number,
+  archetypeCount: number, nearProfile?: AsteroidProfileName): readonly number[] {
   if (!Number.isInteger(archetypeCount) || archetypeCount < 1) throw new RangeError('Нужен хотя бы один архетип')
+  const near = new Array<number>(archetypeCount).fill(Math.ceil(nearMax / archetypeCount * 1.5))
+  if (nearProfile && nearMax > 0) {
+    // Малые обломки встречаются чаще слипшихся тел. Распределяем тот же
+    // бюджет по весам генератора. Округление накопленной суммы сохраняет
+    // общий объём, минимум один слот остаётся даже у редких форм.
+    const extra = (near[0] - 1) * archetypeCount
+    const weights = archetypeWeights(nearProfile, archetypeCount)
+    const total = weights.reduce((sum, w) => sum + w, 0)
+    let sum = 0, used = 0
+    for (let k = 0; k < near.length; k++) {
+      sum += weights[k]
+      const end = Math.round(extra * sum / total)
+      near[k] = 1 + end - used
+      used = end
+    }
+  }
   return [
     ...new Array<number>(archetypeCount).fill(Math.ceil(l0Max / archetypeCount * 1.5)),
-    ...new Array<number>(archetypeCount).fill(Math.ceil(nearMax / archetypeCount * 1.5)),
+    ...near,
     l1Max
   ]
 }
@@ -53,6 +72,8 @@ interface FreeRange {
 /** Конфигурация пула для одного LOD-уровня */
 interface PoolLayerConfig {
   maxInstances: number
+  closeupRadius?: number
+  profile?: AsteroidProfileName
 }
 
 /** Внутреннее состояние одного инстанс-стрима (Geometry-архетип или billboard) */
@@ -99,6 +120,7 @@ class InstancePool {
    * Map<LODLevel,...>.
    */
   private readonly streams: Stream[]
+  private readonly closeupRadius: number
 
   /** Dirty-флаги для отложенного commit матриц, по стримам */
   private dirtyStreams: Set<number> = new Set()
@@ -153,12 +175,12 @@ class InstancePool {
     }
 
     const streamCount = l0Geometries.length
+    this.closeupRadius = nearConfig.closeupRadius ?? 0
     // Ёмкость КАЖДОГО Geometry-стрима больше "справедливой" доли maxInstances/K:
     // страховка от локальной фрагментации (сектор с архетипом-меньшинством не
     // должен упираться в потолок раньше, чем исчерпан суммарный бюджет).
-    const capacities = instancePoolCapacities(l0Config.maxInstances, nearConfig.maxInstances, l1Config.maxInstances, streamCount)
+    const capacities = instancePoolCapacities(l0Config.maxInstances, nearConfig.maxInstances, l1Config.maxInstances, streamCount, nearConfig.profile)
     const streamCapacity = capacities[0]
-    const nearStreamCapacity = capacities[streamCount]
 
     this.geometryMaterial = new InstancedAsteroidMaterial(model, undefined, useIceVariety)
     this.geometryMeshes = []
@@ -179,7 +201,7 @@ class InstancePool {
     for (let k = 0; k < streamCount; k++) {
       const { mesh, stream } = this.__buildArchetypeStream(
         nearGeometries[k],
-        nearStreamCapacity,
+        capacities[streamCount + k],
         this.geometryMaterial,
         `AsteroidPool_Near_${k}`
       )
@@ -329,6 +351,7 @@ class InstancePool {
   /** Только после потери контекста, пока новые VBO ещё не созданы. */
   public dropImpostorAttributes(): void {
     this.atlasAttributes = false
+    this.releaseCloseups()
     for (const stream of this.streams) for (const name of ['instanceArchetype', 'instanceDetailEnd', 'instanceDetailMix']) {
       stream.mesh.geometry.deleteAttribute(name)
       stream.visibility?.attributes.delete(name)
@@ -378,31 +401,54 @@ class InstancePool {
    */
   public allocate(stream: number, count: number): Allocation | null {
     const s = this.streams[stream]
-    const freeList = s.freeList
-
-    for (let i = 0; i < freeList.length; i++) {
-      const range = freeList[i]
-      if (range.count >= count) {
-        const offset = range.offset
-
-        if (range.count === count) {
-          freeList.splice(i, 1)
-        } else {
-          range.offset += count
-          range.count -= count
-        }
-
-        const newEnd = offset + count
-        if (newEnd > s.hwm) {
-          s.hwm = newEnd
-        }
-
-        return { stream, offset, count }
-      }
+    for (let i = 0; i < s.freeList.length; i++) {
+      if (s.freeList[i].count >= count) return this.takeRange(stream, i, count)
     }
-
     s.failures++
     return null
+  }
+
+  /**
+   * Предпочитаем один диапазон. При фрагментации размещаем всю группу
+   * частями, сохраняя порядок матриц и не перемещая остальные сектора.
+   * Отказ не меняет ни список свободных мест, ни результат вызывающего.
+   */
+  public allocateGroup(stream: number, count: number, result: Allocation[]): boolean {
+    const s = this.streams[stream]
+    let available = 0
+    for (let i = 0; i < s.freeList.length; i++) {
+      const size = s.freeList[i].count
+      if (size >= count) {
+        result.push(this.takeRange(stream, i, count))
+        return true
+      }
+      available += size
+    }
+    if (available < count) {
+      s.failures++
+      return false
+    }
+
+    while (count > 0) {
+      const part = Math.min(count, s.freeList[0].count)
+      result.push(this.takeRange(stream, 0, part))
+      count -= part
+    }
+    return true
+  }
+
+  private takeRange(stream: number, index: number, count: number): Allocation {
+    const s = this.streams[stream]
+    const range = s.freeList[index]
+    const offset = range.offset
+    if (range.count === count) {
+      s.freeList.splice(index, 1)
+    } else {
+      range.offset += count
+      range.count -= count
+    }
+    s.hwm = Math.max(s.hwm, offset + count)
+    return { stream, offset, count }
   }
 
   /**
@@ -559,6 +605,10 @@ class InstancePool {
     }
   }
 
+  public releaseCloseups(): void {
+    for (const stream of this.streams) stream.visibility?.closeups?.clear()
+  }
+
   /** Use the render camera, independently of the wider sector-prewarm frustum. */
   public updateVisibility(camera: Camera): void {
     const uniforms = this.geometryMaterial.uniforms
@@ -566,7 +616,7 @@ class InstancePool {
     for (let i = 0; i < this.billboardStream; i++) {
       const stream = this.streams[i]
       if (!stream.visibility && stream.hwm === 0) continue
-      stream.visibility ??= new InstanceVisibility(stream.mesh)
+      stream.visibility ??= new InstanceVisibility(stream.mesh, i >= this.nearStreamBase ? this.closeupRadius : 0)
       stream.visibility.update(camera, stream.hwm, amplitude)
     }
     const billboard = this.streams[this.billboardStream], atlas = this.billboardMaterial.uniforms
@@ -601,6 +651,21 @@ class InstancePool {
     }
     const l1 = this.streams[this.billboardStream].hwm
     return { l0, near, l1, total: l0 + near + l1 }
+  }
+
+  public get billboardLoad(): number {
+    const { used, capacity } = this.streamPressure(this.billboardStream)
+    return capacity > 0 ? used / capacity : 0
+  }
+
+  /** Частые формы могут заполнить свой буфер, пока в остальных ещё много места. */
+  public hasBusyStream(): boolean {
+    for (let i = 0; i < this.streams.length; i++) {
+      const s = this.streams[i]
+      const threshold = s.capacity * (i === this.billboardStream ? 0.7 : 0.9)
+      if (threshold > 0 && s.hwm >= threshold && this.streamPressure(i).used >= threshold) return true
+    }
+    return false
   }
 
   /** Занятость и отказы одного стрима (диагностика переполнения) */
@@ -738,6 +803,7 @@ class InstancePool {
    * Полный сброс всех буферов и free-lists (всех стримов, включая billboard).
    */
   public reset(): void {
+    this.releaseCloseups()
     for (const [stream, s] of this.streams.entries()) {
       for (const name of ['instanceArchetype', 'instanceDetailEnd', 'instanceDetailMix']) {
         this.writeImpostorScalar({ stream, offset: 0, count: s.capacity }, name, 0)

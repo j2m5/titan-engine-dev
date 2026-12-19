@@ -150,15 +150,12 @@ class RingDustRaymarchMaterial extends ShaderMaterial {
             #endif`
       : ''
 
-    // Clumpy system belts normally have neither shadow. Guard both calls before
-    // entering their helpers; even disabled uniform branches cost GPU time in
-    // this loop. Keep live uniform switching and the plain ring program intact.
+    // Skip disabled shadow calls in clumpy belts. Keep the two factors in
+    // the same order as the full path, including on GPUs that fuse mul/add.
     const densityShadowChunk = options.clumps
-      ? `if (uDustPlanetRadius <= 0.0 && uRingBandEnabled < 0.5) {
-              litTau += contrib;
-            } else {
-              litTau += contrib * ringDustPlanetShadow(p) * ringLayerShadow(p);
-            }`
+      ? `float planetShadow = uDustPlanetRadius > 0.0 ? ringDustPlanetShadow(p) : 1.0;
+            float layerShadow = uRingBandEnabled >= 0.5 ? ringLayerShadow(p) : 1.0;
+            litTau += contrib * planetShadow * layerShadow;`
       : 'litTau += contrib * ringDustPlanetShadow(p) * ringLayerShadow(p);'
 
     // У плотных колец вес шага равен приросту непрозрачности. Так ближний
@@ -295,6 +292,7 @@ class RingDustRaymarchMaterial extends ShaderMaterial {
         uDustLightDirRing: { value: new Vector3(1, 0, 0) },
         /** Крутизна гейта по углу обзора (спека: дефолт 2) */
         uDustAnglePower: { value: 2.0 },
+        uDustViewWeight: { value: 1 },
         /** Дистанция полного проявления пыли, three-units */
         uDustNearFade: { value: 20.0 },
         /** Бюджет шагов марша */

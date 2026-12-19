@@ -10,9 +10,10 @@ import {
   SRGBColorSpace,
   Vector3,
   type IUniform,
+  type WebGLRenderer,
   type Texture
 } from 'three'
-import { degToRad } from 'three/src/math/MathUtils'
+import { degToRad, smoothstep } from 'three/src/math/MathUtils'
 import { Actor } from '@/core/models/Actor'
 import type { IRingRenderingObject, RingMoonlet } from '@/core/models/types'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
@@ -27,7 +28,9 @@ import { AngularDensityProfile } from './AngularDensityProfile'
 import { ringLightDirection } from './ringLightDirection'
 import { SectorGrid, SectorGridConfig } from './SectorGrid'
 import { AsteroidGenerator, GeneratorConfig } from './AsteroidGenerator'
+import { prewarmCloseupLayout } from './AsteroidCloseupGeometry'
 import { InstancePool, PoolLayerConfig, instancePoolCapacities } from './InstancePool'
+import { AsteroidShadows } from './AsteroidShadows'
 import { SectorManager, LODThresholds } from './SectorManager'
 import { CascadeSet } from './CascadeSet'
 import type { CascadeSpec } from './cascadeScale'
@@ -447,6 +450,7 @@ class AsteroidRingSystem extends Group {
    * view-projection при cullFovScale (см. updateView); никогда не рендерит.
    */
   private readonly _cullCamera = new PerspectiveCamera()
+  private preloadFraction = 1
 
   /** Флаг: система была деактивирована (parent invisible) */
   private wasDeactivated = false
@@ -480,6 +484,15 @@ class AsteroidRingSystem extends Group {
   /** Система разобрана: асинхронные приходы (модели форм, лунки) ничего не делают */
   private disposed = false
   private impostorBinding: AsteroidImpostorBinding | null = null
+  private readonly shadows?: AsteroidShadows
+
+  // После восстановления Three заново подписывается на dispose. Старые
+  // буферы и карту глубины освобождаем, пока они принадлежат текущему
+  // контексту. Базовые инстансы остаются у пула, Near восстановится из них.
+  private readonly releaseCloseups = (): void => {
+    this.pool.releaseCloseups()
+    this.shadows?.dispose()
+  }
 
   /** Сигмы размытия кромок (units сцены): из bleedFraction × ширина или из ringGapBleedKm/dustBleedKm — см. __setup */
   private bleedSigmaTu: { rocks: number; dust: number } = { rocks: 0, dust: 0 }
@@ -489,7 +502,8 @@ class AsteroidRingSystem extends Group {
     configOverrides: Partial<AsteroidRingConfig> = {},
     dustRegistry: DepthVolumeRegistry | null = null,
     shapeModels: ShapeModelStorage | null = null,
-    private readonly impostorRegistration: RingImpostorRegistration | null = null
+    private readonly impostorRegistration: RingImpostorRegistration | null = null,
+    private readonly renderer?: WebGLRenderer
   ) {
     super()
     this.model = model
@@ -503,6 +517,8 @@ class AsteroidRingSystem extends Group {
     this.ringGapsTu = ringGapsOf(this.moonlets, toThreeJSUnits)
 
     this.__setup()
+    if (renderer && renderer.capabilities?.maxTextureSize >= 1024) this.shadows = new AsteroidShadows(renderer, this.pool)
+    renderer?.domElement?.addEventListener?.('webglcontextlost', this.releaseCloseups)
   }
 
   /**
@@ -547,7 +563,8 @@ class AsteroidRingSystem extends Group {
     const asteroidSize = toThreeJSUnits(cfg.asteroidSizeKm)
 
     getArchetypeGeometries(cfg.profile, cfg.archetypeCount, cfg.asteroidShapeDetail, asteroidSize)
-    getArchetypeGeometries(cfg.profile, cfg.archetypeCount, cfg.asteroidShapeNearDetail, asteroidSize)
+    const near = getArchetypeGeometries(cfg.profile, cfg.archetypeCount, cfg.asteroidShapeNearDetail, asteroidSize)
+    if (near[0]) prewarmCloseupLayout(near[0])
   }
 
   public static describeImpostors(model: Actor, overrides: Partial<AsteroidRingConfig> = {}): { source: ImpostorSourceDescriptor; instanceBytes: number } {
@@ -556,7 +573,9 @@ class AsteroidRingSystem extends Group {
     return {
       source: { profile: cfg.profile, count: cfg.archetypeCount, detailL0: cfg.asteroidShapeDetail, detailNear: cfg.asteroidShapeNearDetail,
         realModels, sourceFingerprint: impostorSourceFingerprint(realModels), bakeVersion: appConfig('asteroidImpostor.bakeVersion') },
-      instanceBytes: instanceAttributeBytes(instancePoolCapacities(cfg.maxL0Instances, cfg.maxL0NearInstances, cfg.maxL1Instances, cfg.archetypeCount))
+      instanceBytes: instanceAttributeBytes(instancePoolCapacities(
+        cfg.maxL0Instances, cfg.maxL0NearInstances, cfg.maxL1Instances, cfg.archetypeCount, cfg.cascades ? cfg.profile : undefined
+      ))
     }
   }
 
@@ -681,19 +700,24 @@ class AsteroidRingSystem extends Group {
 
     // --- InstancePool ---
     const l0PoolConfig: PoolLayerConfig = { maxInstances: cfg.maxL0Instances }
-    const nearPoolConfig: PoolLayerConfig = { maxInstances: cfg.maxL0NearInstances }
+    const nearPoolConfig: PoolLayerConfig = {
+      maxInstances: cfg.maxL0NearInstances,
+      closeupRadius: asteroidSize,
+      profile: cfg.cascades ? cfg.profile : undefined
+    }
     const l1PoolConfig: PoolLayerConfig = { maxInstances: cfg.maxL1Instances }
     // Библиотека запечённых архетипов-осколков. Сид каждого детерминирован
     // профилем и индексом → форма стабильна между сессиями и кольцами
     const l0Geometries = getArchetypeGeometries(cfg.profile, cfg.archetypeCount, cfg.asteroidShapeDetail, asteroidSize)
     // Та же библиотека (профиль/сид), повышенный detail — ближний тир
-    // (выбор Near менеджером ещё не реализован).
     const nearGeometries = getArchetypeGeometries(
       cfg.profile,
       cfg.archetypeCount,
       cfg.asteroidShapeNearDetail,
       asteroidSize
     )
+
+    if (nearGeometries[0]) prewarmCloseupLayout(nearGeometries[0])
 
     this.pool = new InstancePool(
       l0PoolConfig,
@@ -730,6 +754,9 @@ class AsteroidRingSystem extends Group {
     // Макро-облик — профиль, тоже только L0
     const profile = ASTEROID_PROFILES[cfg.profile]
     l0ShapeMaterial.uniforms.uRockColor.value.set(profile.baseColor)
+    l0ShapeMaterial.uniforms.uRockComposition.value.set(
+      Number(cfg.profile === 'icy'), Number(cfg.profile === 'carbonaceous'), Number(cfg.profile === 'metallic')
+    )
     l0ShapeMaterial.uniforms.uColorJitter.value = profile.colorJitter
     l0ShapeMaterial.uniforms.uTintStrength.value = profile.tintStrength
     l0ShapeMaterial.uniforms.uMariaStrength.value = profile.mariaStrength
@@ -853,7 +880,11 @@ class AsteroidRingSystem extends Group {
     this.generator = generators[0]
     this.cascadeGrids = grids
     this.cascadeGenerators = generators
-    this.cascades = new CascadeSet(managers)
+    // Выступающие за границу ячейки камни и их билборды сохраняют запас.
+    const offscreenMargins = cfg.cascades && (cfg.cullFovScale ?? 1) > 1
+      ? specs.map(spec => toThreeJSUnits(spec.sizeRangeKm[1]) * 2.5)
+      : undefined
+    this.cascades = new CascadeSet(managers, offscreenMargins)
     l0ShapeMaterial.uniforms.uLodVolumetric.value = grids[0].volumetric ? 1 : 0
     l0ShapeMaterial.uniforms.uDetailStartFraction.value = appConfig('asteroidImpostor.detailStartFraction')
 
@@ -916,6 +947,12 @@ class AsteroidRingSystem extends Group {
         registry: this.dustRegistry ?? undefined
       })
       this.add(this.dustVolume)
+
+      // Камера одна для объёма, геометрии и импосторов. Общий вес применяется
+      // после интегрирования, чтобы даже оптически плотная полоса уходила плавно.
+      const viewWeight = this.dustVolume.dustMaterial.uniforms.uDustViewWeight
+      l0Mat.uniforms.uDustViewWeight = viewWeight
+      this.pool.billboardMaterial.uniforms.uDustViewWeight = viewWeight
 
       // DepthVolumePass интегрирует дымку до глубины камня. Второй слой на
       // самом камне удвоил бы гашение и добавил бы свет с другой фазой.
@@ -1067,8 +1104,10 @@ class AsteroidRingSystem extends Group {
     if (!this.isEffectivelyVisible()) {
       if (!this.wasDeactivated) {
         this.cascades.deactivateAll()
+        this.releaseCloseups()
         this.pool.commitUpdates()
         this.wasDeactivated = true
+        this.preloadFraction = 1
       }
       return
     }
@@ -1124,6 +1163,18 @@ class AsteroidRingSystem extends Group {
     // обновления луч шёл бы от центра кольца сквозь всю ленту
     if (this.dustVolume) {
       this.dustVolume.updatePerFrame(this._localCamPos, this._localLightDir)
+      if (this.config.frame !== 'system') {
+        // Расстояние до ближайшей точки слоя, включая отверстие и обе кромки.
+        // Внутри сохраняем калибровку, снаружи гасим свет и поглощение за 3H.
+        const material = this.dustVolume.dustMaterial
+        const u = material.uniforms
+        const dr = Math.max(u.uDustRingInner.value - cameraRadius, cameraRadius - u.uDustRingOuter.value, 0)
+        const dy = Math.max(Math.abs(this._localCamPos.y) - u.uLayerHalfThickness.value, 0)
+        const range = 3 * Math.max(u.uDustScaleHeight.value, 1e-6)
+        const weight = 1 - smoothstep(Math.hypot(dr, dy), 0, range)
+        u.uDustViewWeight.value = weight
+        material.visible = weight > 0 || u.uDustDebugMode.value !== 0
+      }
     }
     if (this.dustVolume || this.config.rockFog) {
       l0Material.uniforms.uDustCamRingPos.value.copy(this._localCamPos)
@@ -1136,7 +1187,16 @@ class AsteroidRingSystem extends Group {
     const cullFovScale = this.config.cullFovScale
     if (cullFovScale !== undefined && cullFovScale !== 1) {
       const cull = this._cullCamera
-      cull.fov = Math.min(camera.fov * cullFovScale, 179)
+      // В сгущениях уступаем часть запаса за краем кадра, оставляя место
+      // для следующих групп. Реальный угол зрения сохраняется. Гистерезис
+      // не даёт колебаться на границе одного сектора.
+      if (this.config.cascades && cullFovScale > 1) {
+        const load = this.pool.billboardLoad
+        if (load > 0.75) this.preloadFraction = Math.max(0, this.preloadFraction - 0.2)
+        else if (load < 0.6) this.preloadFraction = Math.min(1, this.preloadFraction + 0.05)
+      }
+      const scale = 1 + (cullFovScale - 1) * this.preloadFraction
+      cull.fov = Math.min(camera.fov * scale, 179)
       cull.aspect = camera.aspect
       cull.near = camera.near
       cull.far = camera.far
@@ -1158,6 +1218,7 @@ class AsteroidRingSystem extends Group {
     // Коммит изменений в GPU
     this.pool.commitUpdates()
     this.pool.updateVisibility(camera)
+    this.shadows?.update(camera)
 
     // Диагностика: молчаливые отказы аллокации = сектора пропадают из рендера
     // (дырки в L0 при заполненном пуле). Подсвечиваем в dev, не чаще раза в 5с.
@@ -1330,6 +1391,8 @@ class AsteroidRingSystem extends Group {
   public dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.renderer?.domElement?.removeEventListener?.('webglcontextlost', this.releaseCloseups)
+    this.shadows?.dispose()
     this.impostorBinding?.dispose()
     this.impostorBinding = null
     if (this.impostorRegistration?.releaseOnDispose) this.impostorRegistration.lease.release()
@@ -1474,6 +1537,7 @@ class AsteroidRingSystem extends Group {
   public reset(): void {
     this.cascades.deactivateAll()
     this.pool.reset()
+    this.shadows?.dispose()
   }
 }
 

@@ -135,6 +135,17 @@ function pickArchetype(u1: number, u2: number, sizeT: number, ranges: readonly M
  */
 const ASTEROID_WEIGHT_EPS = 1e-6
 
+/** Пропорции для резервирования слотов. Размер в archetypeAssignment —
+ * произведение двух равномерных чисел, его среднее 1/4. Этой оценки
+ * достаточно для бюджета, сами экземпляры разыгрываются как прежде. */
+export function archetypeWeights(profile: AsteroidProfileName, count: number): number[] {
+  const weights = new Array<number>(count)
+  for (const range of morphologyRanges(profile, count)) {
+    weights.fill(sizeTilt(range.morphology, 0.25), range.start, range.start + range.count)
+  }
+  return weights
+}
+
 /** Равномерная величина [0, 1) из хеша — вторая перемешка fmix32 поверх ключа */
 function hashUnit(seed: number, index: number, salt: number): number {
   return (fmix32(hashSectorKey(seed, index, salt)) >>> 0) / 4294967296

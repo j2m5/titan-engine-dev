@@ -44,6 +44,9 @@ export const asteroidAppearanceFunctions = /* glsl */`
       albedo *= 1.0 + uFreshnessBrighten * vSurfaceData.x;
       specStrength *= 1.0 + 0.5 * vSurfaceData.x;
       surfAO *= 1.0 - uCavityShade * vSurfaceData.y;
+      #ifdef ASTEROID_CLOSEUP
+        weatherRock(vDomainOffset, normalize(vObjectNormal), vSurfaceData, albedo, objN, surfAO, specStrength, specPower);
+      #endif
       vec3 normal = normalize(vObjToView * objN);
       if (!gl_FrontFacing) normal = -normal;
       vec3 lightDirection = normalize(vViewLightDirection);
@@ -54,6 +57,9 @@ export const asteroidAppearanceFunctions = /* glsl */`
       float lightIntensity = asteroidRegolithDiffuse(NdotL, NdotV, cosPhase, profile.lunarMix, uOppositionSurge);
       float planetShadow = ringDustPlanetShadow(vRingPos);
       float direct = planetShadow * ringLayerShadow(vRingPos);
+      #ifdef ASTEROID_CLOSEUP
+        direct *= rockShadowVisibility();
+      #endif
       float shine = asteroidPlanetshine(normal, normalize(vPlanetDirView), vRingPos, uDustLightDirRing, uDustPlanetRadius);
       #ifdef USE_LIGHT_TINT
         vec3 finalColor = albedo * (lightIntensity * surfAO * direct * uLightColor + profile.surfaceAmbient);

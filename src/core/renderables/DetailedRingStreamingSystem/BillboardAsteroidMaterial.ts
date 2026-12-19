@@ -245,6 +245,7 @@ class BillboardAsteroidMaterial extends ShaderMaterial {
         uDustCamRingPos: { value: new Vector3() },
         uDustLightDirRing: { value: new Vector3(1, 0, 0) },
         uDustAnglePower: { value: 2.0 },
+        uDustViewWeight: { value: 1 },
         uDustNearFade: { value: 1.0 },
         uDustPlanetRadius: { value: 0.0 },
         // Радиальный профиль пыли из альфы текстуры кольца; scale 0 — выключен

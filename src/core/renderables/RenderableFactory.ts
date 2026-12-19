@@ -633,7 +633,7 @@ class RenderableFactory {
     const registration = this.asteroidImpostors
       ? AsteroidRingSystem.registerImpostors(actor, {}, this.asteroidImpostors, true)
       : null
-    detailed.add(new AsteroidRingSystem(actor, {}, this.depthVolumeRegistry, shapeModelStorage, registration))
+    detailed.add(new AsteroidRingSystem(actor, {}, this.depthVolumeRegistry, shapeModelStorage, registration, this.renderer))
 
     const distanceLod = toThreeJSUnits(ringData.outerRadius * 2)
 
@@ -675,7 +675,7 @@ class RenderableFactory {
     node.name = actor.getAttribute('name', '')
     // renderable намеренно null: как у туманности, пояс — Group-контейнер без
     // собственных geometry/material, маркера и прицела у него нет
-    node.add(new AsteroidBelt(actor, this.depthVolumeRegistry, this.asteroidImpostors))
+    node.add(new AsteroidBelt(actor, this.depthVolumeRegistry, this.asteroidImpostors, this.renderer))
 
     return node
   }

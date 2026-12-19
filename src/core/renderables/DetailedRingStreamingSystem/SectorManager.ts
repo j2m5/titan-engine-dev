@@ -33,7 +33,7 @@ interface LODThresholds {
  */
 interface OutgoingLOD {
   lodLevel: LODLevel
-  /** Geometry: до K суб-аллокаций (по одной на непустой архетип-стрим); Billboard: одна. */
+  /** Диапазоны сектора. При фрагментации один стрим занимает несколько диапазонов. */
   allocations: Allocation[]
   /** Число инстансов тира — снимок state.instanceCount на момент ухода в fade-out, для вычитания из used */
   instanceCount: number
@@ -47,7 +47,7 @@ interface SectorState {
   key: string
   info: SectorInfo
   lodLevel: LODLevel
-  /** Geometry: до K суб-аллокаций (по одной на непустой архетип-стрим); Billboard: одна. */
+  /** Диапазоны сектора. При фрагментации один стрим занимает несколько диапазонов. */
   allocations: Allocation[]
   /** Число инстансов ТЕКУЩЕГО тира (state.allocations) — снимок для точного вычитания из used */
   instanceCount: number
@@ -87,7 +87,7 @@ class SectorManager {
   private readonly activationBudget: number
 
   /** Максимум живых экземпляров каскада; Infinity — без ограничения (кольца) */
-  private readonly capacityShare: number
+  public readonly capacityShare: number
   /** Сумма занятых экземпляров по активным секторам каскада (включая уходящий тир кросс-фейда) */
   private used: number = 0
   /** Счётчик отказов активации/смены LOD из-за упора в capacityShare */
@@ -150,6 +150,10 @@ class SectorManager {
     this.capacityShare = capacityShare
     this.activationBudget = activationBudget
     this.fadeSpeed = 1 / fadeSeconds
+  }
+
+  public get hasPoolPressure(): boolean {
+    return this.pool.hasBusyStream()
   }
 
   /** Сумма занятых экземпляров активных секторов каскада (для capacityShare) */
@@ -238,26 +242,36 @@ class SectorManager {
     for (let k = 0; k < archetypeCount; k++) {
       if (groupCounts[k] === 0) continue
 
-      const allocation = this.pool.allocate(streamBase + k, groupCounts[k])
-      if (!allocation) {
+      if (!this.pool.allocateGroup(streamBase + k, groupCounts[k], allocations)) {
         for (const a of allocations) this.pool.release(a)
         return null
       }
-      allocations.push(allocation)
     }
 
     // Повторно используем раскладку, по которой только что выделили группы.
     const groups = this.generator.generateMatricesGrouped(seed, count, bounds, archetypeCount, assignment)
+    groupCounts.fill(0) // Теперь это курсоры в соответствующих группах матриц.
     for (const allocation of allocations) {
       const k = allocation.stream - streamBase
-      this.pool.writeMatrices(allocation.stream, allocation.offset, groups[k])
-      // Стартуем невидимым — updateFades плавно поднимет fade к 1.
-      this.pool.writeFade(allocation.stream, allocation.offset, allocation.count, 0.0)
+      this.writeGroup(allocation, groups[k], groupCounts[k])
+      groupCounts[k] += allocation.count
     }
 
     this.writeSectorOrigins(allocations, bounds)
 
     return allocations
+  }
+
+  /**
+   * Один и тот же срез матриц и ID на каждом фрагменте. При обычном
+   * размещении целиком не создаём дополнительных представлений массива.
+   */
+  private writeGroup(a: Allocation, data: Float32Array, start: number, ids?: Int32Array): void {
+    const end = start + a.count
+    const whole = data.length === a.count * 16
+    this.pool.writeMatrices(a.stream, a.offset, whole ? data : data.subarray(start * 16, end * 16))
+    if (ids) this.pool.writeArchetypes(a, whole ? ids : ids.subarray(start, end))
+    this.pool.writeFade(a.stream, a.offset, a.count, 0)
   }
 
   /**
@@ -274,19 +288,47 @@ class SectorManager {
       return this.allocateGeometryGroups(this.pool.nearStreamBase, seed, count, bounds)
     }
 
-    const stream = this.pool.billboardStream
-    const allocation = this.pool.allocate(stream, count)
-    if (!allocation) return null
+    const allocations: Allocation[] = []
+    if (!this.pool.allocateGroup(this.pool.billboardStream, count, allocations)) return null
 
     const data = this.generator.generateMatrices(seed, count, bounds)
-    this.pool.writeMatrices(stream, allocation.offset, data)
-    if (this.pool.impostorAttributes) {
-      this.pool.writeArchetypes(allocation, this.generator.archetypeAssignment(seed, count, this.pool.geometryStreamCount))
+    const ids = this.pool.impostorAttributes
+      ? this.generator.archetypeAssignment(seed, count, this.pool.geometryStreamCount)
+      : undefined
+    let start = 0
+    for (const allocation of allocations) {
+      this.writeGroup(allocation, data, start, ids)
+      start += allocation.count
     }
-    this.pool.writeFade(stream, allocation.offset, allocation.count, 0.0)
-    this.writeSectorOrigins([allocation], bounds)
+    this.writeSectorOrigins(allocations, bounds)
 
-    return [allocation]
+    return allocations
+  }
+
+  private releaseSector(state: SectorState): void {
+    for (const a of state.allocations) this.pool.release(a)
+    this.used -= state.instanceCount
+    if (state.outgoing) {
+      for (const a of state.outgoing.allocations) this.pool.release(a)
+      this.used -= state.outgoing.instanceCount
+    }
+  }
+
+  /** За расширенным фрустумом пояса оба уровня сектора уже невидимы. */
+  public releaseOutsideView(viewProjection: Matrix4, localToWorld: Matrix4, camera: Vector3, padding: number): void {
+    this._frustum.setFromProjectionMatrix(viewProjection)
+    for (const [key, state] of this.activeSectors) {
+      const info = state.info
+      this._sphere.center.set(info.centerX, info.centerY, info.centerZ)
+      this._sphere.radius = info.boundingRadius + padding
+      // Дальний слой за пределом L1 уже прозрачен по vDistanceFade.
+      // Учитываем всю ячейку, не снимаем геометрию во время кросс-фейда.
+      const transparent = state.lodLevel === LODLevel.Billboard && !state.outgoing &&
+        this._sphere.center.distanceToSquared(camera) > (this.thresholds.l1MaxDistance + this._sphere.radius) ** 2
+      if (!transparent && this._frustum.intersectsSphere(this._sphere.applyMatrix4(localToWorld))) continue
+      this.releaseSector(state)
+      this.activeSectors.delete(key)
+    }
   }
 
   /**
@@ -446,6 +488,16 @@ class SectorManager {
   }
 
   /**
+   * На большой скорости камера за время одного fade пересекает несколько
+   * ячеек мелкого каскада. Привязываем переход к ширине зоны гистерезиса,
+   * но даже при телепортации не прибавляем больше половины за кадр.
+   */
+  public transitionDelta(delta: number, travel: number): number {
+    const band = this.thresholds.nearExitDistance - this.thresholds.nearEnterDistance
+    return Math.max(delta, Math.min(0.5, travel / band) / this.fadeSpeed)
+  }
+
+  /**
    * Активировать новый сектор.
    */
   private activateSector(info: SectorInfo, lodLevel: LODLevel): boolean {
@@ -492,26 +544,25 @@ class SectorManager {
   private changeSectorLOD(state: SectorState, newLOD: LODLevel, info: SectorInfo): boolean {
     const instanceCount = Math.max(1, Math.round(info.instanceCount * this.lodDensityMultiplier[newLOD]))
 
-    // Доля пула по УСТАНОВИВШЕЙСЯ стоимости: на время кросс-фейда сектор держит
-    // оба тира, но проверять сумму нельзя — понижение тира, которое ёмкость
-    // освобождает, само себя бы и запретило
-    if (this.used - state.instanceCount + instanceCount > this.capacityShare) {
+    // При развороте предыдущий уровень уже в памяти. Сохраняем обе доли
+    // покрытия и меняем направление перехода без ещё одной аллокации.
+    const previous = state.outgoing
+    const returning = previous?.lodLevel === newLOD
+    const settled = this.used - state.instanceCount - (previous?.instanceCount ?? 0) + instanceCount
+    if (!returning && settled > this.capacityShare) {
       this.capacityFailures++
       return false
     }
 
-    const allocations = this.allocateForLOD(newLOD, info.seed, instanceCount, info.bounds)
+    const allocations = returning ? previous.allocations : this.allocateForLOD(newLOD, info.seed, instanceCount, info.bounds)
+    if (!allocations) return false
 
-    if (!allocations) {
-      // Нет места под новый тир — оставляем текущий как есть (сектор не теряем).
-      return false
-    }
-
-    // Текущий тир уводим в кросс-фейд-аут. Если предыдущий outgoing ещё жив
-    // (быстрый повторный свитч) — освобождаем его целиком: держим максимум 2 тира.
-    if (state.outgoing) {
-      for (const a of state.outgoing.allocations) this.pool.release(a)
-      this.used -= state.outgoing.instanceCount
+    if (previous && !returning) {
+      // Третий LOD во время перехода. Оставляем два представления, передав
+      // остаток покрытия уходящего тому, которое его заменило.
+      state.fade = Math.min(1, state.fade + previous.fade)
+      for (const a of previous.allocations) this.pool.release(a)
+      this.used -= previous.instanceCount
     }
     state.outgoing = {
       lodLevel: state.lodLevel,
@@ -520,17 +571,17 @@ class SectorManager {
       fade: state.fade
     }
 
-    // used держит ОБА тира на время кросс-фейда: старый (перешёл в outgoing,
-    // уже учтён) не вычитается, новый прибавляется — снимется при release() outgoing.
-    this.used += instanceCount
+    if (!returning) this.used += instanceCount
     state.lodLevel = newLOD
     state.allocations = allocations
     state.instanceCount = instanceCount
-    // Новый тир проявляется с нуля — встречно уходящему (сумма покрытия ≈ 1).
-    // fade=0 уже записан в буфер внутри allocateForLOD — повторной записи не требуется.
-    state.fade = 0.0
+    state.fade = returning ? previous.fade : 0
     state.fadeTarget = 1.0
-    this.writeSectorDetails(state, allocations)
+    if (returning) {
+      for (const a of allocations) this.pool.writeFade(a.stream, a.offset, a.count, state.fade)
+    } else {
+      this.writeSectorDetails(state, allocations)
+    }
 
     return true
   }
@@ -586,13 +637,8 @@ class SectorManager {
         }
       }
 
-      if (state.pendingRemoval && state.fade <= 0.001) {
-        for (const a of state.allocations) this.pool.release(a)
-        this.used -= state.instanceCount
-        if (state.outgoing) {
-          for (const a of state.outgoing.allocations) this.pool.release(a)
-          this.used -= state.outgoing.instanceCount
-        }
+      if (state.pendingRemoval && state.fade <= 0.001 && !state.outgoing) {
+        this.releaseSector(state)
         toRemove.push(key)
       }
     }
@@ -606,12 +652,7 @@ class SectorManager {
    * Принудительно деактивировать все секторы.
    */
   public deactivateAll(): void {
-    for (const [, state] of this.activeSectors) {
-      for (const a of state.allocations) this.pool.release(a)
-      if (state.outgoing) {
-        for (const a of state.outgoing.allocations) this.pool.release(a)
-      }
-    }
+    for (const state of this.activeSectors.values()) this.releaseSector(state)
     this.activeSectors.clear()
     // Живых секторов не осталось — счётчик обнуляется, а не сводится вычитанием:
     // так расхождение, если оно где-то возникнет, не переживёт сброс

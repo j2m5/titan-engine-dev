@@ -1,4 +1,6 @@
 import { ShaderProps } from '@/core/materials/shaders/AbstractShader'
+import { asteroidReliefFragment, asteroidReliefVertex } from './chunks/AsteroidRelief'
+import { asteroidShadowFragment, asteroidShadowVertex } from './chunks/AsteroidShadow'
 import { ShaderChunk, Uniform, Vector3, Color } from 'three'
 import {
   asteroidIceFragmentDecl,
@@ -42,6 +44,8 @@ export const InstancedAsteroidShaderTemplate: ShaderProps = {
     uLightColor: new Uniform(new Color(1, 1, 1)),
     // Макро-облик — профиль (см. чанк AsteroidSurface / AsteroidProfiles)
     uRockColor: new Uniform(new Color(0x6b6157)),
+    uRockComposition: new Uniform(new Vector3()),
+    uRockShadowMap: new Uniform(null),
     uColorJitter: new Uniform(0.12),
     uTintStrength: new Uniform(0.25),
     uMariaStrength: new Uniform(0.3),
@@ -73,6 +77,7 @@ export const InstancedAsteroidShaderTemplate: ShaderProps = {
     uDustCamRingPos: new Uniform(new Vector3()),
     uDustLightDirRing: new Uniform(new Vector3(1, 0, 0)),
     uDustAnglePower: new Uniform(2),
+    uDustViewWeight: new Uniform(1),
     uDustNearFade: new Uniform(1),
     uDustPlanetRadius: new Uniform(0),
     // Модель освещения камня (см. чанк AsteroidBrdf): реголит + planetshine
@@ -169,7 +174,7 @@ ${iceVertexDecl}
     attribute vec3 instanceOrigin;
     // Запечённые атрибуты породы из библиотеки архетипов (см. ArchetypeGeometry,
     // ArchetypeShape.surfaceAt): xy = freshness (скол разлома), cavity (кратерная
-    // чаша); zw — резервные каналы, не прокидываются во фрагмент. Геометрии без
+    // чаша), z — масштаб детального рельефа только у крупных камней. Геометрии без
     // этого атрибута (WebGL default) дают (0,0,0,0) → модуляция ниже тихо нейтральна.
     attribute vec4 surfaceData;
 
@@ -195,6 +200,8 @@ ${iceVertexDecl}
     #include <noiseFunctions>
     #include <asteroidShapeFunctions>
 #include <asteroidPoseFunctions>
+${asteroidReliefVertex}
+${asteroidShadowVertex}
 
     void main() {
       // Деформация силуэта: сид рисунка контура — хеш от МЕСТНОЙ позиции
@@ -204,6 +211,9 @@ ${iceVertexDecl}
       // выражение то же, что было.
       // Амплитуда — второй, декоррелированный хеш той же позиции → каждый
       // камень получает свою «изрезанность» из диапазона [min,max].
+      #ifdef ASTEROID_CAST_SHADOW
+        if (instanceRelief.y < 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+      #endif
       if (abs(determinant(mat3(instanceMatrix))) < 1e-20) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
       vAsteroidDetailWeight = 1.0;
       if (uImpostorReady > 0.5 && instanceDetailEnd > 0.0) {
@@ -214,11 +224,24 @@ ${iceVertexDecl}
         vAsteroidDetailWeight = q * instanceDetailMix;
       }
       float shapeSeed = hash13(instanceMatrix[3].xyz);
+      vDomainOffset = vec3(
+        hashSurface11(shapeSeed + 1.1),
+        hashSurface11(shapeSeed + 2.2),
+        hashSurface11(shapeSeed + 3.3)
+      ) * 40.0;
       float ampSeed = hash13(instanceMatrix[3].xyz * 1.37 + 11.7);
       float shapeAmp = mix(uShapeAmpMin, uShapeAmpMax, ampSeed) * vAsteroidDetailWeight;
       vec3 shapedPos;
       vec3 shapedNormal;
       deformAsteroid(position, normal, shapeSeed, shapeAmp, shapedPos, shapedNormal);
+      vec2 deposits = vec2(0.0);
+      vRockRelief = vec4(0.0);
+      if (surfaceData.z > 0.0 && instanceRelief.x > 0.0) {
+        float strength = instanceRelief.x * vAsteroidDetailWeight;
+        vRockRelief = vec4(shapedPos / surfaceData.z, strength);
+        sculptAsteroid(shapedPos, shapedNormal, surfaceData.z, shapeSeed, vDomainOffset, strength, deposits);
+        deposits *= strength;
+      }
 
       // Вращение вокруг оси из того же хеша, что форма (shapeSeed — значение
       // вершинника, НЕ варьинг: ULP-джиттер интерполяции сюда не попадает).
@@ -232,6 +255,14 @@ ${iceVertexDecl}
       vec3 restPos = shapedPos;
       vec3 restNormal = shapedNormal;
       mat3 spin = asteroidSpinMatrix(shapeSeed);
+      vRockShadow = vec4(0.0);
+      if (surfaceData.z > 0.0 && instanceRelief.y > 0.5) {
+        vRockShadow = rockShadowProjection(restPos / surfaceData.z,
+          asteroidNormalMatrix(mat3(instanceMatrix), spin), instanceRelief.yz);
+      }
+      #ifdef ASTEROID_CAST_SHADOW
+        gl_Position = vec4(vRockShadow.xyz * 2.0 - 1.0, 1.0);
+      #else
       shapedPos = spin * restPos;
 
       vec4 worldPosition = instanceMatrix * vec4(shapedPos, 1.0);
@@ -267,21 +298,18 @@ ${iceVertexDecl}
       // Freshness фасет разлома + cavity кратерных чаш из запекания (см. attribute
       // выше); резервные каналы zw не прокидываем
       vSurfaceData = surfaceData.xy;
+      vSurfaceData = max(vSurfaceData, deposits);
 
       // Пер-инстансные хеши (см. комментарий у varyings): тинт, сдвиг домена
       // макро-шумов, сдвиг трипланарной проекции — из сида формы
       vTintSeed = hashSurface11(shapeSeed + 3.17);
-      vDomainOffset = vec3(
-        hashSurface11(shapeSeed + 1.1),
-        hashSurface11(shapeSeed + 2.2),
-        hashSurface11(shapeSeed + 3.3)
-      ) * 40.0;
       vTriOffset = vec2(
         hashSurface11(shapeSeed + 7.7),
         hashSurface11(shapeSeed + 9.9)
       ) * 8.0;${iceVertexSelect}
 
       ${ShaderChunk['logdepthbuf_vertex']}
+      #endif
     }
   `,
   fragmentShader: `
@@ -332,6 +360,8 @@ ${iceVertexDecl}
     #include <triplanarDetailFunctions>
     #include <ringDustUniforms>
     #include <ringDustFunctions>
+${asteroidReliefFragment}
+${asteroidShadowFragment}
 #include <asteroidAppearanceFunctions>
 
     // Interleaved gradient noise (Jimenez) — экранный дизер для fade-переходов.

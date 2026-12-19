@@ -112,6 +112,7 @@ float F_Schlick( const in float f0, const in float f90, const in float dotVH ) {
   uniform vec3 uDustCamRingPos;
   uniform vec3 uDustLightDirRing;
   uniform float uDustAnglePower;
+  uniform float uDustViewWeight;
   uniform float uDustNearFade;
   uniform float uDustPlanetRadius;
   uniform sampler2D uDustRadialMap;
@@ -150,10 +151,12 @@ float F_Schlick( const in float f0, const in float f90, const in float dotVH ) {
     return uDustDensity * ringDustRadialMask(length(p.xz)) * exp(-abs(p.y) / safeH);
   }
 
+  // Вес камеры общий для объёма, L0 и L1. Вне планетных колец его задаёт CPU,
+  // у звёздных поясов и автономных объёмов он всегда равен 1.
   // Гейт по углу луча к плоскости кольца: 1 на скользящем, строго 0 при 90°.
   // Нефизичный, осознанный: лечит «тусклую пелену сверху» (см. спеку v2)
   float ringDustAngleGate(vec3 dir) {
-    return pow(max(1.0 - abs(dir.y), 0.0), uDustAnglePower);
+    return uDustViewWeight * pow(max(1.0 - abs(dir.y), 0.0), uDustAnglePower);
   }
 
   // Рамп ближней дистанции: вблизи камеры пыль не проявляется
@@ -348,7 +351,7 @@ float F_Schlick( const in float f0, const in float f90, const in float dotVH ) {
 
   // Аэроперспектива для непрозрачной геометрии (камни L0/L1)
   vec3 ringDustApplyFog(vec3 baseColor, vec3 fragRingPos) {
-    if (uDustDensity <= 0.0) return baseColor;
+    if (uDustDensity <= 0.0 || uDustViewWeight <= 0.0) return baseColor;
     vec3 delta = fragRingPos - uDustCamRingPos;
     float dist = length(delta);
     if (dist < 1e-6) return baseColor;
@@ -1391,6 +1394,7 @@ float F_Schlick( const in float f0, const in float f90, const in float dotVH ) {
   uniform vec3 uDustCamRingPos;
   uniform vec3 uDustLightDirRing;
   uniform float uDustAnglePower;
+  uniform float uDustViewWeight;
   uniform float uDustNearFade;
   uniform float uDustPlanetRadius;
   uniform sampler2D uDustRadialMap;
@@ -1429,10 +1433,12 @@ float F_Schlick( const in float f0, const in float f90, const in float dotVH ) {
     return uDustDensity * ringDustRadialMask(length(p.xz)) * exp(-abs(p.y) / safeH);
   }
 
+  // Вес камеры общий для объёма, L0 и L1. Вне планетных колец его задаёт CPU,
+  // у звёздных поясов и автономных объёмов он всегда равен 1.
   // Гейт по углу луча к плоскости кольца: 1 на скользящем, строго 0 при 90°.
   // Нефизичный, осознанный: лечит «тусклую пелену сверху» (см. спеку v2)
   float ringDustAngleGate(vec3 dir) {
-    return pow(max(1.0 - abs(dir.y), 0.0), uDustAnglePower);
+    return uDustViewWeight * pow(max(1.0 - abs(dir.y), 0.0), uDustAnglePower);
   }
 
   // Рамп ближней дистанции: вблизи камеры пыль не проявляется
@@ -1627,7 +1633,7 @@ float F_Schlick( const in float f0, const in float f90, const in float dotVH ) {
 
   // Аэроперспектива для непрозрачной геометрии (камни L0/L1)
   vec3 ringDustApplyFog(vec3 baseColor, vec3 fragRingPos) {
-    if (uDustDensity <= 0.0) return baseColor;
+    if (uDustDensity <= 0.0 || uDustViewWeight <= 0.0) return baseColor;
     vec3 delta = fragRingPos - uDustCamRingPos;
     float dist = length(delta);
     if (dist < 1e-6) return baseColor;
@@ -1639,6 +1645,136 @@ float F_Schlick( const in float f0, const in float f90, const in float dotVH ) {
     // Тень планеты затемняет дымку в позиции камня (совпадает с тенью 2D-кольца)
     vec3 haze = ringDustHaze(rayDir) * ringDustPlanetShadow(fragRingPos);
     return mix(baseColor, haze, fogAmount);
+  }
+
+
+  #define ASTEROID_CLOSEUP
+  varying vec4 vRockRelief;
+
+  vec3 rockPlanes(vec3 q, vec3 offset, float bed, out mat3 axes) {
+    vec3 n = normalize(offset - vec3(21.3, 17.4, 22.8));
+    axes = mat3(n, normalize(vec3(0.35, -0.5, 0.22) + n.zxy),
+      normalize(vec3(-0.2, 0.32, 0.57) - n.yzx));
+    vec3 centers = (offset.yzx - 20.0) * vec3(0.024, -0.03, 0.035);
+    return q * axes - centers + 0.022 * bed;
+  }
+
+  uniform vec3 uRockComposition; // лёд, углистое вещество, металл
+
+  // Осколки с плоскими срезами в объёме. След каждого обрывается до
+  // границы ячейки, поэтому при вращении не видно проекционных швов.
+  vec4 rockScree(vec3 p, float pixel, out float edge) {
+    vec3 id = floor(p);
+    vec3 key = fract(id * vec3(0.1031, 0.1137, 0.0973));
+    key += dot(key, key.yzx + 33.33);
+    vec3 rnd = fract((key.xxy + key.yzz) * key.zyx);
+    vec3 d = fract(p) - 0.5 + (rnd - 0.5) * 0.30;
+    vec3 axis = normalize(rnd.yzx - vec3(0.46, 0.53, 0.41));
+    float plane = dot(d, axis);
+    float r = max(length(d), 1e-5);
+    float cut = abs(plane) * 1.65;
+    vec3 n = mix(d / r, sign(plane) * axis, smoothstep(-0.035, 0.035, cut - r));
+    float width = mix(0.14, 0.30, rnd.x);
+    float margin = width - max(cut, r);
+    float aa = clamp(0.6 * pixel, 0.015, 0.07);
+    float body = smoothstep(-aa, aa, margin);
+    edge = 1.0 - smoothstep(0.0, 0.055 + aa, abs(margin + 0.015));
+    return vec4(n * body, body * (0.25 + rnd.z));
+  }
+
+  void weatherRock(vec3 offset, vec3 baseN, vec2 deposits, inout vec3 albedo, inout vec3 n,
+    inout float ao, inout float spec, inout float power) {
+    float w = vRockRelief.w;
+    if (w <= 0.0) return;
+    vec3 mixRock = uRockComposition;
+    #ifdef USE_ICE_VARIETY
+      mixRock = mix(mixRock, vec3(1.0, 0.0, 0.0), vIce);
+    #endif
+    float ice = mixRock.x, carbon = mixRock.y, metal = mixRock.z;
+    vec3 p = vRockRelief.xyz;
+    float pixel = max(length(dFdx(p)), length(dFdy(p)));
+    float medium = 1.0 - smoothstep(0.012, 0.045, pixel);
+    float fine = 1.0 - smoothstep(0.003, 0.015, pixel);
+
+    // Свежий излом рядом с потемневшими плитами. Одним и тем же
+    // рельефом модулируются оттенок, крутизна и шероховатость.
+    vec4 bed = snoiseGrad(p * 4.1 + offset);
+    vec4 blocks = snoiseGrad(p * 13.7 + offset.zxy);
+    vec4 gravel = snoiseGrad(p * 37.3 + offset.yzx);
+    float dust = smoothstep(-0.4, 0.6, bed.x + 0.33 * blocks.x + deposits.y);
+    float debris = mix(1.0, 0.33, dust) * (1.0 + 0.42 * carbon);
+    // Угловатые кромки, тёмные раскрытые щели и короткие сколы вдоль них.
+    mat3 axes;
+    vec3 faults = rockPlanes(p, offset, bed.x, axes);
+    float split = 0.0065 * blocks.x + 0.0025 * gravel.x;
+    vec3 joint = faults + vec3(split, -split, split);
+    float width = max(pixel, 0.0015);
+    float opening = 0.0045 + 0.0075 * (1.0 - dust);
+    vec3 cracks = (1.0 - smoothstep(vec3(0.0), vec3(opening + width), abs(joint))) *
+      smoothstep(-0.40, 0.34, blocks.x - bed.x) * (opening / (opening + width)) * medium;
+    float vein = max(cracks.x, max(cracks.y, cracks.z));
+    float terrace = 1.0 - smoothstep(0.012, 0.083, min(abs(faults.x), min(abs(faults.y), abs(faults.z))));
+    vec3 gradient = 0.045 * bed.yzw + medium * (0.081 * blocks.yzw + 0.072 * gravel.yzw);
+    gradient += axes * (sign(joint) * cracks) * 1.34;
+    float edge, smallEdge;
+    vec4 coarse = rockScree(p * 18.7 + offset, pixel * 18.7, edge);
+    vec4 small = rockScree(p * 48.9 + offset.yzx, pixel * 48.9, smallEdge);
+    float field = medium * debris * (1.0 + 0.45 * terrace);
+    float grains = fine * debris;
+    vec3 slope = field * (1.36 * coarse.xyz - gradient) + grains * 0.96 * small.xyz;
+    slope -= baseN * dot(slope, baseN);
+    n = normalize(n + w * slope / sqrt(1.0 + 0.53 * dot(slope, slope)));
+
+    float chip = field * coarse.w + grains * small.w;
+    float crevice = clamp(0.72 * vein + 0.25 * field * edge + 0.18 * grains * smallEdge, 0.0, 0.83);
+    float fresh = smoothstep(0.1, 0.7, -bed.x + 0.31 * blocks.x + 0.25 * chip + 0.38 * terrace);
+    float facies = offset.z * 0.025;
+    vec3 crust = mix(vec3(0.95, 0.75, 0.64), vec3(0.85, 0.91, 1.0), facies);
+    vec3 mineral = mix(crust, vec3(1.30, 1.37, 1.42), fresh);
+    vec3 blueIce = mix(vec3(0.26, 0.50, 0.71), vec3(0.55, 0.77, 0.92), facies);
+    mineral = mix(mineral, mix(vec3(1.05, 1.07, 1.10), blueIce, fresh), ice);
+    mineral *= 1.0 + 0.48 * chip + medium * (0.22 * blocks.x + 0.14 * gravel.x);
+    mineral *= 1.0 + carbon * (0.93 + 1.24 * fresh + 1.1 * facies);
+    albedo *= mix(vec3(1.0), mineral, w);
+    ao *= 1.0 - w * crevice;
+    spec *= mix(1.0, (0.32 + fresh + chip) * (1.0 - crevice), w);
+    power *= 1.0 + w * (ice * (1.0 + 3.2 * fresh) + metal * 0.8);
+  }
+
+
+  uniform sampler2D uRockShadowMap;
+  varying vec4 vRockShadow;
+
+  // На скользящем свете одному текселю отвечает длинный участок склона.
+  // Усредняем покрытие с непрерывными весами, ограничиваем поправку
+  // по плоскости грани и смягчаем тест глубины у локального горизонта.
+  float rockShadowVisibility() {
+    if (vRockShadow.w <= 0.0) return 1.0;
+    vec3 n = normalize(vObjToView * vObjectNormal);
+    float incidence = dot(n, normalize(vViewLightDirection));
+    float horizon = smoothstep(-0.15, 0.22, incidence);
+    float grazing = 1.0 - smoothstep(-0.08, 0.44, incidence);
+    vec3 plane = cross(dFdx(vRockShadow.xyz), dFdy(vRockShadow.xyz));
+    vec2 gradient = abs(plane.z) > 1e-12 ? clamp(-plane.xy / plane.z, -12.0, 12.0) : vec2(0.0);
+    vec2 size = vec2(textureSize(uRockShadowMap, 0));
+    vec2 p = vRockShadow.xy * size - 0.5;
+    ivec2 origin = ivec2(floor(p));
+    vec2 w = fract(p);
+    vec2 bias = vec2(0.0004, 0.002) + vec2(0.003, 0.026) * grazing;
+    float sum = 0.0;
+    for (int y = -1; y <= 2; y++) {
+      for (int x = -1; x <= 2; x++) {
+        ivec2 tap = ivec2(x, y);
+        vec2 delta = vec2(tap) - w;
+        vec2 weight = 2.0 - abs(delta);
+        float blocker = texelFetch(uRockShadowMap, origin + tap, 0).r;
+        float z = vRockShadow.z + min(dot(gradient, delta / size), 0.0);
+        sum += weight.x * weight.y * smoothstep(bias.x, bias.y, z - blocker);
+      }
+    }
+    // Сумма весов по каждой оси равна четырём.
+    float lit = smoothstep(0.13, 0.96, 1.0 - sum / 16.0);
+    return mix(1.0, lit * horizon, vRockShadow.w);
   }
 
 
@@ -1686,6 +1822,9 @@ float F_Schlick( const in float f0, const in float f90, const in float dotVH ) {
       albedo *= 1.0 + uFreshnessBrighten * vSurfaceData.x;
       specStrength *= 1.0 + 0.5 * vSurfaceData.x;
       surfAO *= 1.0 - uCavityShade * vSurfaceData.y;
+      #ifdef ASTEROID_CLOSEUP
+        weatherRock(vDomainOffset, normalize(vObjectNormal), vSurfaceData, albedo, objN, surfAO, specStrength, specPower);
+      #endif
       vec3 normal = normalize(vObjToView * objN);
       if (!gl_FrontFacing) normal = -normal;
       vec3 lightDirection = normalize(vViewLightDirection);
@@ -1696,6 +1835,9 @@ float F_Schlick( const in float f0, const in float f90, const in float dotVH ) {
       float lightIntensity = asteroidRegolithDiffuse(NdotL, NdotV, cosPhase, profile.lunarMix, uOppositionSurge);
       float planetShadow = ringDustPlanetShadow(vRingPos);
       float direct = planetShadow * ringLayerShadow(vRingPos);
+      #ifdef ASTEROID_CLOSEUP
+        direct *= rockShadowVisibility();
+      #endif
       float shine = asteroidPlanetshine(normal, normalize(vPlanetDirView), vRingPos, uDustLightDirRing, uDustPlanetRadius);
       #ifdef USE_LIGHT_TINT
         vec3 finalColor = albedo * (lightIntensity * surfAO * direct * uLightColor + profile.surfaceAmbient);
@@ -1868,7 +2010,7 @@ float F_Schlick( const in float f0, const in float f90, const in float dotVH ) {
     attribute vec3 instanceOrigin;
     // Запечённые атрибуты породы из библиотеки архетипов (см. ArchetypeGeometry,
     // ArchetypeShape.surfaceAt): xy = freshness (скол разлома), cavity (кратерная
-    // чаша); zw — резервные каналы, не прокидываются во фрагмент. Геометрии без
+    // чаша), z — масштаб детального рельефа только у крупных камней. Геометрии без
     // этого атрибута (WebGL default) дают (0,0,0,0) → модуляция ниже тихо нейтральна.
     attribute vec4 surfaceData;
 
@@ -2384,6 +2526,117 @@ float F_Schlick( const in float f0, const in float f90, const in float dotVH ) {
   }
 
 
+  attribute vec4 instanceRelief;
+  attribute vec4 scree;
+  varying vec4 vRockRelief;
+
+  vec3 rockPlanes(vec3 q, vec3 offset, float bed, out mat3 axes) {
+    vec3 n = normalize(offset - vec3(21.3, 17.4, 22.8));
+    axes = mat3(n, normalize(vec3(0.35, -0.5, 0.22) + n.zxy),
+      normalize(vec3(-0.2, 0.32, 0.57) - n.yzx));
+    vec3 centers = (offset.yzx - 20.0) * vec3(0.024, -0.03, 0.035);
+    return q * axes - centers + 0.022 * bed;
+  }
+
+
+  // Производная вместе с высотой. Излом вдоль нуля даёт острые, местами
+  // выкрошенные кромки, широкие участки между ними остаются пологими.
+  vec4 rockRidge(vec4 field, float freq) {
+    float a = sqrt(field.x * field.x + 0.0025);
+    return vec4(0.35 - a, -freq * field.x / a * field.yzw);
+  }
+
+  // Кратеры размещаются по направлениям из центра тела, без шва на долготе.
+  // Все хеши от постоянного сида считаются до интерполяции и вращения.
+  void excavateRock(vec3 dir, float r, float seed, float wear, inout vec4 relief, inout vec2 deposits) {
+    for (int i = 0; i < 6; i++) {
+      float s = seed + float(i) * 7.31;
+      vec3 axis = normalize(vec3(hashSurface11(s + 0.23), hashSurface11(s + 2.55), hashSurface11(s + 5.19))
+        * 2.0 - 1.0 + vec3(0.00001));
+      vec3 delta = dir - axis;
+      float size = mix(0.145, 0.36, hashSurface11(s + 3.73));
+      if (i == 0) size *= 1.38;
+      if (dot(delta, delta) > 2.25 * size * size) continue;
+      float d = max(length(delta), 1e-5);
+      float u = d / size * (1.0 + 0.08 * wear);
+      float age = hashSurface11(s + 1.7);
+      float depth = size * mix(0.23, 0.42, age);
+      float bowl = max(1.0 - u * u, 0.0);
+      float rim = exp(-24.0 * (u - 0.99) * (u - 0.99));
+      float h = -bowl * bowl + 0.28 * rim;
+      float slope = 4.0 * u * bowl - 13.44 * rim * (u - 0.99);
+      vec3 gradient = (delta - dir * dot(dir, delta)) / (d * r * size);
+      relief += depth * vec4(h, slope * gradient);
+      deposits = max(deposits, vec2(rim * age, bowl));
+    }
+  }
+
+  // Соседние блоки по разные стороны шва смещены друг относительно друга.
+  vec4 rockFault(float d, vec3 axis) {
+    float t = clamp(0.5 + d * 10.0, 0.0, 1.0);
+    return vec4(t * t * (3.0 - 2.0 * t) - 0.5, 60.0 * t * (1.0 - t) * axis);
+  }
+
+  void sculptAsteroid(inout vec3 p, inout vec3 n, float radius, float seed, vec3 offset, float weight, out vec2 deposits) {
+    vec3 q = p / radius;
+    float r = max(length(q), 1e-4);
+    vec3 dir = q / r;
+    vec4 plates = snoiseGrad(q * 2.15 + offset.zxy);
+    vec4 chips = snoiseGrad(q * 4.1 + offset);
+    vec4 fragments = snoiseGrad(q * 10.1 + offset.yzx);
+    mat3 axes;
+    vec3 seams = rockPlanes(q, offset, chips.x, axes);
+    vec3 warp = 0.022 * 4.1 * chips.yzw;
+    float broken = smoothstep(-0.45, 0.42, plates.x + 0.4 * chips.x);
+    float stress = 0.70 + offset.x * 0.015;
+    vec4 relief = stress * (0.062 * rockFault(seams.x, axes[0] + warp)
+      - 0.043 * rockFault(seams.y, axes[1] + warp)
+      + 0.032 * rockFault(seams.z, axes[2] + warp))
+      + 0.039 * rockRidge(plates, 2.15)
+      + (0.27 + broken) * (0.019 * rockRidge(chips, 4.1)
+        + 0.0083 * vec4(fragments.x, 10.1 * fragments.yzw));
+    deposits = vec2(0.0);
+    vec4 impacts = vec4(0.0);
+    excavateRock(dir, r, seed, chips.x, impacts, deposits);
+    relief = relief * (1.0 - 0.82 * deposits.y) + impacts;
+    float strength = weight * min(1.0, 1.8 * r);
+    p += dir * radius * clamp(relief.x, -0.15, 0.10) * strength;
+    vec3 tangent = relief.yzw - n * dot(relief.yzw, n);
+    n = normalize(n - tangent * (strength * max(dot(dir, n), 0.0) / sqrt(1.0 + dot(tangent, tangent))));
+
+    // Осыпь опирается на смещённую вершину. Общий для всех углов
+    // базис поворачивает её вместе с поверхностью, включая склоны чаш.
+    if (scree.w > 0.0) {
+      vec3 pole = abs(normal.z) > 0.93 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
+      vec3 side = normalize(cross(pole, n));
+      mat3 frame = mat3(side, cross(n, side), n);
+      float loose = smoothstep(-0.74, 0.42, plates.x - 0.42 * chips.x + 0.58 * deposits.x);
+      float size = scree.w * (0.25 + 1.15 * loose) * (1.0 - 0.82 * deposits.y);
+      vec3 block = frame * scree.xyz;
+      vec3 lift = block * size * smoothstep(0.1, 0.92, strength);
+      p += radius * lift;
+      vRockRelief.xyz += lift;
+      n = normalize(block + n * 0.12);
+      deposits = vec2(0.15 + 0.85 * loose, 1.0 - smoothstep(-0.1, 0.35, scree.z));
+    }
+  }
+
+
+  uniform vec3 uDustLightDirRing;
+  varying vec4 vRockShadow;
+
+  vec4 rockShadowProjection(vec3 p, mat3 pose, vec2 tile) {
+    vec3 sun = normalize(transpose(pose) * uDustLightDirRing);
+    vec3 pole = abs(sun.y) > 0.95 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+    vec3 right = normalize(cross(pole, sun));
+    vec3 up = cross(sun, right);
+    vec3 local = vec3(dot(right, p), dot(up, p), -dot(sun, p)) / 2.8 + 0.5;
+    float i = tile.x - 1.0;
+    vec2 origin = vec2(mod(i, 2.0), floor(i * 0.5));
+    return vec4((local.xy + origin) * 0.5, local.z, tile.y);
+  }
+
+
     void main() {
       // Деформация силуэта: сид рисунка контура — хеш от МЕСТНОЙ позиции
       // инстанса (в своём секторе): она у камня не меняется при переезде
@@ -2392,6 +2645,9 @@ float F_Schlick( const in float f0, const in float f90, const in float dotVH ) {
       // выражение то же, что было.
       // Амплитуда — второй, декоррелированный хеш той же позиции → каждый
       // камень получает свою «изрезанность» из диапазона [min,max].
+      #ifdef ASTEROID_CAST_SHADOW
+        if (instanceRelief.y < 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+      #endif
       if (abs(determinant(mat3(instanceMatrix))) < 1e-20) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
       vAsteroidDetailWeight = 1.0;
       if (uImpostorReady > 0.5 && instanceDetailEnd > 0.0) {
@@ -2402,11 +2658,24 @@ float F_Schlick( const in float f0, const in float f90, const in float dotVH ) {
         vAsteroidDetailWeight = q * instanceDetailMix;
       }
       float shapeSeed = hash13(instanceMatrix[3].xyz);
+      vDomainOffset = vec3(
+        hashSurface11(shapeSeed + 1.1),
+        hashSurface11(shapeSeed + 2.2),
+        hashSurface11(shapeSeed + 3.3)
+      ) * 40.0;
       float ampSeed = hash13(instanceMatrix[3].xyz * 1.37 + 11.7);
       float shapeAmp = mix(uShapeAmpMin, uShapeAmpMax, ampSeed) * vAsteroidDetailWeight;
       vec3 shapedPos;
       vec3 shapedNormal;
       deformAsteroid(position, normal, shapeSeed, shapeAmp, shapedPos, shapedNormal);
+      vec2 deposits = vec2(0.0);
+      vRockRelief = vec4(0.0);
+      if (surfaceData.z > 0.0 && instanceRelief.x > 0.0) {
+        float strength = instanceRelief.x * vAsteroidDetailWeight;
+        vRockRelief = vec4(shapedPos / surfaceData.z, strength);
+        sculptAsteroid(shapedPos, shapedNormal, surfaceData.z, shapeSeed, vDomainOffset, strength, deposits);
+        deposits *= strength;
+      }
 
       // Вращение вокруг оси из того же хеша, что форма (shapeSeed — значение
       // вершинника, НЕ варьинг: ULP-джиттер интерполяции сюда не попадает).
@@ -2420,6 +2689,14 @@ float F_Schlick( const in float f0, const in float f90, const in float dotVH ) {
       vec3 restPos = shapedPos;
       vec3 restNormal = shapedNormal;
       mat3 spin = asteroidSpinMatrix(shapeSeed);
+      vRockShadow = vec4(0.0);
+      if (surfaceData.z > 0.0 && instanceRelief.y > 0.5) {
+        vRockShadow = rockShadowProjection(restPos / surfaceData.z,
+          asteroidNormalMatrix(mat3(instanceMatrix), spin), instanceRelief.yz);
+      }
+      #ifdef ASTEROID_CAST_SHADOW
+        gl_Position = vec4(vRockShadow.xyz * 2.0 - 1.0, 1.0);
+      #else
       shapedPos = spin * restPos;
 
       vec4 worldPosition = instanceMatrix * vec4(shapedPos, 1.0);
@@ -2455,15 +2732,11 @@ float F_Schlick( const in float f0, const in float f90, const in float dotVH ) {
       // Freshness фасет разлома + cavity кратерных чаш из запекания (см. attribute
       // выше); резервные каналы zw не прокидываем
       vSurfaceData = surfaceData.xy;
+      vSurfaceData = max(vSurfaceData, deposits);
 
       // Пер-инстансные хеши (см. комментарий у varyings): тинт, сдвиг домена
       // макро-шумов, сдвиг трипланарной проекции — из сида формы
       vTintSeed = hashSurface11(shapeSeed + 3.17);
-      vDomainOffset = vec3(
-        hashSurface11(shapeSeed + 1.1),
-        hashSurface11(shapeSeed + 2.2),
-        hashSurface11(shapeSeed + 3.3)
-      ) * 40.0;
       vTriOffset = vec2(
         hashSurface11(shapeSeed + 7.7),
         hashSurface11(shapeSeed + 9.9)
@@ -2473,6 +2746,7 @@ float F_Schlick( const in float f0, const in float f90, const in float dotVH ) {
 	vFragDepth = 1.0 + gl_Position.w;
 	vIsPerspective = float( isPerspectiveMatrix( projectionMatrix ) );
 #endif
+      #endif
     }
   "
 `;
