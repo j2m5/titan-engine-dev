@@ -1,3 +1,4 @@
+import { waterRegion } from './waterRegions'
 import {
   type Camera,
   DynamicDrawUsage,
@@ -397,7 +398,8 @@ export class TerrainBoulders {
     )
     this.dir.copy(this.point).normalize()
     const up = this.normal.dot(this.dir)
-    const water = this.field.midbandParams.waterLevelMeters
+    const params = this.field.midbandParams
+    const water = waterRegion(params.waterCaps, this.dir) > 0 ? params.waterLevelMeters : null
     if (water !== null && this.point.length() <= this.field.waterSurfaceRadiusUnits(water)) return
     if (
       up > 0.34 &&

@@ -48,6 +48,9 @@ export const bedrockTalusFunctions = `
     float coverage = smoothstep(0.25, 0.65, slopeTan) *
       (1.0 - smoothstep(${gl(MIDBAND_NYQUIST_LO)}, ${gl(MIDBAND_NYQUIST_HI)}, stepMeters / wavelength));
     coverage *= smoothstep(0.0, ${gl(MIDBAND_POLAR_COS)}, length(dir.xz));
+    #ifdef WATER_REGION_COUNT
+      if (terrainInsideBasin)
+    #endif
     coverage *= mix(1.0, smoothstep(0.0, uBedrockShape.y, abs(mapMeters - uBedrockWater.x)), uBedrockWater.y);
     coverage *= (1.0 - smoothstep(uBedrockFade.x, uBedrockFade.y, viewDistance));
     coverage *= (1.0 - smoothstep(0.06, 0.18, footprint));

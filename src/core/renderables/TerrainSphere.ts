@@ -93,7 +93,8 @@ class TerrainSphere extends TerrainPatchGroup {
     }
 
     const sharedMaterial = new TerrainMaterial(model, atmosphereRegistry)
-    const waterLevelMeters = readWaterLevelMeters(model)
+    // Ограничение LOD дна во всём мире безопасно только для глобального океана.
+    const waterLevelMeters = field.midbandParams.waterCaps ? undefined : readWaterLevelMeters(model)
     const detailWrap = detailWrapFor(readRenderingData<IPlanetRenderingObject>(model))
     super(field, sharedMaterial, renderer, undefined, waterLevelMeters, detailWrap, nowMs, builder, true)
     this.model = model

@@ -62,12 +62,13 @@ export function glintAlpha2(
   baseRoughness: number,
   rippleWeights: readonly number[],
   bigWeights: readonly number[],
-  rippleStrength: number
+  rippleStrength: number,
+  swell = 1
 ): number {
   const amp = rippleStrength * WATER_RIPPLE_OCTAVE_GAIN
   let faded = 0
   for (const w of rippleWeights) faded += (1 - w) * amp * amp * WATER_OCTAVE_SLOPE_VARIANCE
-  for (const w of bigWeights) faded += ((1 - w) * WATER_OCTAVE_SLOPE_VARIANCE) / 16
+  for (const w of bigWeights) faded += ((1 - w) * WATER_OCTAVE_SLOPE_VARIANCE * swell * swell) / 16
   const alpha2 = baseRoughness * baseRoughness + WATER_TRIPLANAR_SLOPE_GAIN2 * faded
   return Math.min(Math.max(alpha2, WATER_MIN_ALPHA2), WATER_MAX_ALPHA2)
 }
@@ -103,12 +104,13 @@ export function absorptionLayer(transmittance: Vec3, deepColor: Vec3): { color: 
 }
 
 /** α² блика, когда все октавы погасли (вид с орбиты): та же формула glintAlpha2 при нулевых весах. */
-export function farGlintAlpha2(roughness: number, rippleStrength: number): number {
+export function farGlintAlpha2(roughness: number, rippleStrength: number, swell = 1): number {
   return glintAlpha2(
     roughness,
     WATER_RIPPLE_PERIODS_METERS.map(() => 0),
     WATER_WAVE_PERIODS_METERS.map(() => 0),
-    rippleStrength
+    rippleStrength,
+    swell
   )
 }
 

@@ -100,6 +100,9 @@ export const terrainIceFunctions = /* glsl */ `
     float missing = 1.0 - terrainTiltWeight(up);
     float fade = uImpactGain * (1.0 - smoothstep(0.11, 0.44, viewDistance / uBodyRadiusUnits));
     #ifdef USE_WATER_EDGE
+    #ifdef WATER_REGION_COUNT
+      if (terrainInsideBasin)
+    #endif
       fade *= smoothstep(0.0, 65.0, vHeightMeters - uWaterLevelMeters);
     #endif
     if (fade <= 0.0) return;

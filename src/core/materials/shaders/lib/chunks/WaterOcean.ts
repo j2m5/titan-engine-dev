@@ -36,7 +36,7 @@ const waves = OCEAN_PACKET_BANDS.map(wave => {
     ${wave.seed}u, ${glslFloat(wave.frequency)}, ${glslFloat(wave.amplitude)}, ${glslFloat(wave.phase)}, surface, amplitude);`
 }).join('\n')
 
-export const waterOceanFunctions = /* glsl */ `
+export const waterPacketFunctions = /* glsl */ `
   struct WaterOceanSurface {
     float height;
     vec3 gradient;
@@ -123,19 +123,27 @@ export const waterOceanFunctions = /* glsl */ `
     return surface;
   }
 
-  // Two bounded height queries add local relief without moving the coarse
-  // planetary shell. Fade the offset at the horizon where height mapping folds.
+`
+
+export const waterOceanFunctions = /* glsl */ `
+  ${waterPacketFunctions}
+  // The near grid displaces the mesh. Its remote LOD is already too far
+  // to resolve parallax. Only the flat fallback needs height queries.
   WaterOceanSurface waterOceanRelief(vec3 p, vec3 up, vec3 toEye, float time, vec3 pixelDx, vec3 pixelDy, float strength) {
-    float mu = max(dot(up, toEye), 0.0);
-    vec3 tangentView = toEye - up * dot(up, toEye);
-    float relief = smoothstep(0.08, 0.35, mu);
-    if (relief == 0.0 || strength <= 0.0) return waterOceanSurface(p, up, time, pixelDx, pixelDy, strength);
-    // Only the last query needs the packet gradients and unresolved slope energy.
-    float height = waterOceanSurface(p, up, time, pixelDx, pixelDy, strength).height;
-    float distanceAlongRay = clamp(height / max(mu, 0.15), -8.0, 8.0) * relief;
-    height = waterOceanSurface(p + tangentView * distanceAlongRay, up, time, pixelDx, pixelDy, strength).height;
-    distanceAlongRay = clamp(height / max(mu, 0.15), -8.0, 8.0) * relief;
-    return waterOceanSurface(p + tangentView * distanceAlongRay, up, time, pixelDx, pixelDy, strength);
+    #ifdef USE_WATER_GRID
+      return waterOceanSurface(p, up, time, pixelDx, pixelDy, strength);
+    #else
+      float mu = max(dot(up, toEye), 0.0);
+      vec3 tangentView = toEye - up * dot(up, toEye);
+      float relief = smoothstep(0.08, 0.35, mu);
+      if (relief == 0.0 || strength <= 0.0) return waterOceanSurface(p, up, time, pixelDx, pixelDy, strength);
+      // Only the last query needs the packet gradients and unresolved slope energy.
+      float height = waterOceanSurface(p, up, time, pixelDx, pixelDy, strength).height;
+      float distanceAlongRay = clamp(height / max(mu, 0.15), -8.0, 8.0) * relief;
+      height = waterOceanSurface(p + tangentView * distanceAlongRay, up, time, pixelDx, pixelDy, strength).height;
+      distanceAlongRay = clamp(height / max(mu, 0.15), -8.0, 8.0) * relief;
+      return waterOceanSurface(p + tangentView * distanceAlongRay, up, time, pixelDx, pixelDy, strength);
+    #endif
   }
 
   float waterOceanFresnel(float mu) {
@@ -173,24 +181,49 @@ export const waterOceanFunctions = /* glsl */ `
 
 /** Runs after the distant material/glint and before the shared cloud overlay. */
 export const waterOceanShading = /* glsl */ `
-  // Differentiate the unwrapped position before the divergent near-water branch.
-  // Project each wave onto both pixel axes; grazing pixels are highly elongated.
-  vec3 oceanPixelDx = dFdx(posM);
-  vec3 oceanPixelDy = dFdy(posM);
-  float oceanBlend = 1.0 - smoothstep(8.0, 32.0, waveFootprint);
+  #ifdef USE_WATER_GRID
+    // Keep a single optical model all the way to orbit. Resolution only
+    // controls how much wave slope goes into normals versus roughness.
+    const float oceanBlend = 1.0;
+  #else
+    float oceanBlend = 1.0 - smoothstep(8.0, 32.0, waveFootprint);
+  #endif
   if (oceanBlend > 0.0) {
     vec3 oceanUp = waveDirLocal;
     vec3 oceanView = -normalize(vLocalViewDir);
     vec3 oceanSun = -normalize(vLocalLightDirection);
-    WaterOceanSurface ocean = waterOceanRelief(posM, oceanUp, oceanView,
-      uTime * uWaterWaveSpeed, oceanPixelDx, oceanPixelDy, uWaterRippleStrength);
-    // Wind ripples break up reflections between the swell crests. Transfer the
-    // unresolved part of the sun normal to roughness with the same slope gain.
-    const float sunRippleGain = 0.68;
+    float time = uTime * uWaterWaveSpeed;
+    float swell = uWaterSwell;
+    #ifdef USE_WATER_HEIGHT
+      swell *= mix(0.35, 1.0, smoothstep(0.0, 8.0, depthMeters));
+    #endif
+    WaterOceanSurface ocean = WaterOceanSurface(0.0, vec3(0.0), 0.0, 0.0);
+    float resolved = 1.0 - smoothstep(7.0, 30.0, waveFootprint);
+    if (resolved > 0.0) {
+      ocean = waterOceanRelief(posM, oceanUp, oceanView, time, oceanPixelDx, oceanPixelDy, swell);
+      ocean.gradient *= resolved;
+      ocean.crest *= resolved;
+    }
+    float chop = 1.0;
+    if (waveFootprint < 14.0) {
+      float gust = waterPattern(posM + time * vec3(2.2, 0.83, -1.7), 512u);
+      chop += 0.35 * gust * waterOctaveWeight(32.0, waveFootprint);
+      fineRipple += waterShortSlopes(posM, oceanUp, time, oceanPixelDx, oceanPixelDy,
+        uWaterRippleStrength * chop, ocean.variance);
+    }
+    const float sunRippleGain = 0.88;
     float oceanAlpha2 = clamp(uWaterRoughness * uWaterRoughness + ocean.variance
       + WATER_TRIPLANAR_SLOPE_GAIN2 * rippleVariance * (sunRippleGain * sunRippleGain), WATER_MIN_ALPHA2, 1.0);
-    vec3 oceanNormal = waterOceanReflectionNormal(oceanUp, oceanView, -ocean.gradient + fineRipple * 0.60, oceanAlpha2);
-    vec3 oceanSpecNormal = normalize(oceanUp - ocean.gradient + fineRipple * sunRippleGain);
+    oceanAlpha2 = mix(uWaterFarAlpha2, oceanAlpha2, resolved);
+    vec3 screenSlope = -ocean.gradient;
+    #ifdef USE_WATER_GRID
+      // Only a broad wind pattern survives at high altitude. Its slope fades
+      // with the same pixel footprint as the large triplanar wave bands.
+      vec3 broadSlope = waveLocalNormal - oceanUp * dot(oceanUp, waveLocalNormal);
+      screenSlope += broadSlope * (1.0 - resolved) * 0.26 * min(1.0, swell);
+    #endif
+    vec3 oceanNormal = waterOceanReflectionNormal(oceanUp, oceanView, screenSlope + fineRipple * (0.90 * resolved), oceanAlpha2);
+    vec3 oceanSpecNormal = normalize(oceanUp + screenSlope + fineRipple * (sunRippleGain * resolved));
     float oceanMu = max(dot(oceanNormal, oceanView), 0.0);
     float oceanF = waterOceanFresnel(oceanMu);
     vec3 oceanRay = reflect(-oceanView, oceanNormal);
@@ -211,27 +244,58 @@ export const waterOceanShading = /* glsl */ `
       oceanSky = mix(uWaterFresnelTint, uWaterFresnelTint * ZENITH_DARKEN, sqrt(skyZenith));
       oceanSky *= mix(vec3(uWaterNightFloor), oceanSunTint, oceanDay * eclipse);
     #endif
+    float coastOcclusion = 0.0;
+    #ifdef USE_WATER_GRID
+      #ifdef SCENE_CLOUD_NEAR
+        oceanSky = waterCloudSky(oceanSky, oceanUp, oceanRay, distMeters, sqrt(oceanAlpha2));
+      #endif
+      coastOcclusion = waterReflectTerrain(oceanSky, oceanUp, oceanRay, oceanSun, oceanDirect, oceanAmbient,
+        depthMeters, sqrt(oceanAlpha2), distMeters);
+    #endif
     float oceanDiffuse = max(dot(oceanNormal, oceanSun), 0.0);
     vec3 oceanScatter = baseColor * (oceanAmbient + oceanDirect * (0.25 + 0.65 * oceanDiffuse));
-    // Thin, sunlit crests transmit more blue-green light towards the observer.
-    float backlight = pow(max(dot(oceanView, -oceanSun), 0.0), 4.0) * ocean.crest;
-    oceanScatter += uWaterShallowColor * oceanDirect * backlight * 0.35;
+    // Sunlight crosses a shorter column through the upwind lip. Folded
+    // troughs receive less direct light, without attenuating ambient sky.
+    float litFace = max(0.0, dot(ocean.gradient, oceanSun));
+    float crestLight = smoothstep(0.24, 1.0, ocean.crest) * (0.2 + 0.8 * smoothstep(0.03, 0.22, litFace));
+    float backlight = pow(max(dot(oceanView, -oceanSun), 0.0), 4.0);
+    oceanScatter += uWaterShallowColor * oceanDirect * crestLight * (0.075 + 0.49 * backlight);
 
     vec3 oceanHighlight = oceanDirect * waterOceanGlint(oceanSpecNormal, oceanSun, oceanView, oceanAlpha2)
-      * uWaterGlintGain;
+      * uWaterGlintGain * (1.0 - coastOcclusion);
     // Compose reflection plus the absorbing layer in premultiplied space.
     // At depth zero reflection remains present (F0=0.02), without opaque water.
     float oceanAlpha = oceanF + (1.0 - oceanF) * depthAlpha;
     vec3 oceanPremul = (1.0 - oceanF) * oceanScatter * depthAlpha + oceanF * oceanSky + oceanHighlight;
 
-    float crestFoam = smoothstep(0.82, 1.0, ocean.crest)
-      * smoothstep(0.06, 0.13, length(fineRipple)) * 0.28 * uFoamStrength * waterOctaveWeight(4.0, waveFootprint);
+    #ifdef USE_WATER_GRID
+      vec3 causticLight = waterCaustics(posM, oceanUp, oceanNormal, oceanView, oceanSun, depthMeters, time, waveFootprint);
+      oceanPremul += causticLight * oceanDirect * (1.0 - oceanF) * (1.0 - coastOcclusion);
+    #endif
+
+    float crestFoam = 0.0;
+    // A spilling crest persists across its top where the slope itself
+    // passes through zero. Retain the strongest froth on its steep lips.
+    float breakage = smoothstep(0.055, 0.50, ocean.crest) * smoothstep(0.31, 0.99, swell)
+                   * (0.48 + 0.52 * smoothstep(0.042, 0.145, length(ocean.gradient)));
+    if (breakage > 0.0 && uFoamStrength > 0.0) {
+      vec3 drift = posM + vec3(0.35, -0.5, 0.27) * time;
+      float spume = 0.72 * waterPattern(drift, 4096u) + waterPattern(drift, 16384u)
+                  + 0.72 * waterPattern(drift, 65536u) * waterOctaveWeight(1.4, waveFootprint);
+      float bubbles = smoothstep(-0.24, 0.75, spume + 0.19 * chop);
+      crestFoam = breakage * bubbles * 0.79 * uFoamStrength * waterOctaveWeight(7.5, waveFootprint);
+    }
     float oceanFoam = clamp(foam + crestFoam * (1.0 - foam), 0.0, 1.0);
     vec3 oceanFoamLit = waterFoamLight(oceanSunHeight, oceanSunTint, eclipse, cloudShadow);
     oceanPremul = mix(oceanPremul, oceanFoamLit, oceanFoam);
     oceanAlpha = mix(oceanAlpha, 1.0, oceanFoam);
-    vec3 blendedPremul = mix(color * alpha, oceanPremul, oceanBlend);
-    alpha = mix(alpha, oceanAlpha, oceanBlend);
-    color = blendedPremul / max(alpha, 1e-4);
+    #ifdef USE_WATER_GRID
+      alpha = oceanAlpha;
+      color = oceanPremul / max(alpha, 1e-4);
+    #else
+      vec3 blendedPremul = mix(color * alpha, oceanPremul, oceanBlend);
+      alpha = mix(alpha, oceanAlpha, oceanBlend);
+      color = blendedPremul / max(alpha, 1e-4);
+    #endif
   }
 `

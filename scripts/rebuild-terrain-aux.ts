@@ -2,6 +2,7 @@ import process from 'node:process'
 import { existsSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { globalWaterLevelMeters } from '@/core/terrain/waterLevel'
 import { parseHeightMap } from '@/core/terrain/heightMapFormat'
 import { TerrainHeightField } from '@/core/terrain/TerrainHeightField'
 import { MIDBAND_DEFAULTS } from '@/core/terrain/midbandParams'
@@ -104,9 +105,9 @@ function checkTerrainFloors(job: Job, minMeters: number): void {
       | { terrainFloorMeters?: unknown }
       | undefined
 
-    // Уровень воды тела-владельца: под водой дно атмосфере не видно, пол поднимается до уровня.
-    const ownerData = RenderingObjects.find((r) => r.actorId === ownerId)?.data as { waterLevelMeters?: unknown } | undefined
-    const check = terrainFloorStatus(data?.terrainFloorMeters, minMeters, ownerData?.waterLevelMeters)
+    // Сухие впадины вне отдельных озёр остаются видны вплоть до минимума карты.
+    const ownerData = RenderingObjects.find((r) => r.actorId === ownerId)?.data
+    const check = terrainFloorStatus(data?.terrainFloorMeters, minMeters, globalWaterLevelMeters(ownerData))
 
     if (check.status === 'missing') {
       floorReport.push(`[НЕТ]  ${bodyName}: поставить terrainFloorMeters = ${check.expected}`)

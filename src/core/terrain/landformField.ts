@@ -1,3 +1,4 @@
+import { waterRegion, type WaterCaps } from './waterRegions'
 import { Vector3 } from 'three'
 import { boulderRandom as random } from './boulderScatter'
 import { IMPACT_BAND_CELLS, IMPACT_DENSITY, impactCraters } from './impactCraters'
@@ -53,6 +54,7 @@ export class LandformField {
   private readonly provinceSeed: number
   private readonly bands: readonly Band[]
   private readonly water: number | null
+  private readonly caps?: WaterCaps
   private readonly coastWidth: number
   private readonly slopeStart: number
   private readonly slopeWidth: number
@@ -73,6 +75,7 @@ export class LandformField {
     this.provinceSeed = provinceSeed(params.landformSeed)
     this.gain = landformGain(params)
     this.water = params.waterLevelMeters
+    this.caps = params.waterCaps
     const impact = this.profile === 'impact'
     this.ice = isIceLandform(this.profile) ? new IceRelief(this.profile, params.landformSeed) : null
     this.selectionWeight = this.ice?.selectionWeight ?? (impact ? 0.36 : 0.89)
@@ -104,8 +107,8 @@ export class LandformField {
     return residual
   }
 
-  private coverage(map: number): number {
-    return this.water === null ? 1 : smooth(clamp((map - this.water) / this.coastWidth))
+  private coverage(map: number, region: number): number {
+    return region < 0 || this.water === null ? 1 : smooth(clamp((map - this.water) / this.coastWidth))
   }
 
   private slopeWeight(slope: number): number {
@@ -198,13 +201,13 @@ export class LandformField {
   }
 
   public heightMeters(dir: Vector3, map: number, slope: number): number {
-    return this.coverage(map) * this.evaluate(dir, slope, 0)
+    return this.coverage(map, waterRegion(this.caps, dir)) * this.evaluate(dir, slope, 0)
   }
 
   /** Broken rock collects on flow fronts and ejecta. The mesh supplies the
    * local slope so even relief smaller than a DEM texel can expose stones. */
   public debrisCoverage(dir: Vector3, map: number, slope: number): number {
-    const cover = this.coverage(map)
+    const cover = this.coverage(map, waterRegion(this.caps, dir))
     if (!cover) return 0
     const k = this.radius / (this.step * 5)
     const n = fieldNoise(dir.x * k, dir.y * k, dir.z * k, this.bands[0].seed + 239, this.noise)
@@ -246,7 +249,8 @@ export class LandformField {
     slopeE: number,
     slopeN: number
   ): void {
-    const cover = this.coverage(map)
+    const region = waterRegion(this.caps, dir)
+    const cover = this.coverage(map, region)
     if (!cover || stepMeters >= this.bands[0].wavelength) return
     const height = this.evaluate(dir, slope, stepMeters)
     target.heightMeters += cover * height
@@ -256,7 +260,7 @@ export class LandformField {
     const g = this.sum
     const east = (g.x * dir.z - g.z * dir.x) / c
     const north = c * g.y - (dir.y * (dir.x * g.x + dir.z * g.z)) / c
-    const coast = this.water === null ? 0 : derivative(clamp((map - this.water) / this.coastWidth)) / this.coastWidth
+    const coast = region < 0 || this.water === null ? 0 : derivative(clamp((map - this.water) / this.coastWidth)) / this.coastWidth
     target.tiltE += cover * (east + this.slopeDerivative * slopeE) + height * coast * mapE
     target.tiltN += cover * (north + this.slopeDerivative * slopeN) + height * coast * mapN
   }
@@ -275,10 +279,14 @@ export class LandformField {
     // band of tilted slabs has a smaller gradient at its .55 frequency.
     const onlyBowls = this.profile === 'impact' && slope.max <= this.slopeStart
     const delta = chord * this.radius * this.gain * (onlyBowls ? 2.4 : 14)
-    if (delta >= 2 * this.maxAmplitudeMeters) return this.maxAmplitudeMeters * this.coverage(map.max)
+    const region = waterRegion(this.caps, dir, chord)
+    if (delta >= 2 * this.maxAmplitudeMeters) return region > 0
+      ? this.maxAmplitudeMeters * this.coverage(map.max, region)
+      : this.maxAmplitudeMeters
     const low = this.evaluate(dir, slope.min, 0)
     const high = this.slopeWeight(slope.min) === this.slopeWeight(slope.max) ? low : this.evaluate(dir, slope.max, 0)
     const upper = Math.min(this.maxAmplitudeMeters, Math.max(low, high) + delta)
-    return upper * this.coverage(upper >= 0 ? map.max : map.min)
+    if (region === 0 && upper >= 0) return upper
+    return upper * this.coverage(upper >= 0 ? map.max : map.min, region)
   }
 }

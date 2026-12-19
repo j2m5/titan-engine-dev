@@ -1,3 +1,8 @@
+import { waterWindFunctions } from './chunks/WaterWind'
+import { waterBreakerFunctions, waterPatternFunctions, waterSurfFunctions } from './chunks/WaterSurf'
+import { waterCoastReflection } from './chunks/WaterCoastReflection'
+import { waterGridColumn, waterGridUniforms, waterGridVertex } from './chunks/WaterGrid'
+import { waterRegionFunctions } from './chunks/WaterRegions'
 import { ShaderProps } from '@/core/materials/shaders/AbstractShader'
 import { Color, ShaderChunk, Uniform, UniformsUtils, Vector2, Vector3, Vector4 } from 'three'
 import { createSkyboxSampleUniforms } from '@/core/materials/shaders/lib/chunks/SkyboxSample'
@@ -50,6 +55,13 @@ const defaultUniforms = {
   // множитель блика; 1 — одобренный ближний вид бит-в-бит
   uWaterGlintGain: new Uniform(1),
   uWaterAbsorption: new Uniform(new Vector3(0.45, 0.07, 0.03)),
+  uWaterGrid: new Uniform(new Vector4(0, 0, 0, 0)),
+  uWaterGridEast: new Uniform(new Vector3()),
+  uWaterGridOrigin: new Uniform(new Vector3()),
+  uWaterTerrainMap: new Uniform(null),
+  uWaterBankColor: new Uniform(new Vector4(0, 0, 0, 0)),
+  uWaterGridCell: new Uniform(new Vector4()),
+  uWaterSwell: new Uniform(1),
   uWaterRippleStrength: new Uniform(1),
   uWaterDepthRangeMeters: new Uniform(200),
   uWaterPixelAngle: new Uniform(WATER_DEFAULT_PIXEL_ANGLE),
@@ -59,6 +71,7 @@ const defaultUniforms = {
   // сэмплер null, uTime/scale нулевые заглушки — реальные значения
   // приходят из WaterShader (per-body) и WaterMaterial (per-frame uTime).
   uWaterNormalMap: new Uniform(null),
+  uWaterMappedWaves: new Uniform(false),
   uTime: new Uniform(0),
   uWaterWaveScale: new Uniform(0),
   uWaterWaveSpeed: new Uniform(1),
@@ -115,16 +128,30 @@ export const WaterShaderTemplate: ShaderProps = {
     varying vec3 vLocalViewDir;
     varying vec3 vDetailPos;
 
-    // Водная оболочка — всегда патчи кубосферы (тот же TerrainPatchPool, что и
-    // у рельефа): атрибут normal снят, центр патча приходит инстансным
-    // атрибутом (один элемент на патч), гейта не нужно.
+    // Удалённые патчи кубосферы передают центр и обёрнутый домен ряби атрибутами.
     attribute vec3 patchCenter;
     // Смещение патча center − k·W (WATER_DETAIL_WRAP), юниты сцены: домен мелкой ряби — position + detailOrigin.
     attribute vec3 detailOrigin;
 
+    #ifdef USE_WATER_GRID
+      const float WATER_METERS_PER_UNIT = ${WATER_METERS_PER_UNIT};
+      ${waterGridVertex}
+    #endif
+
     void main() {
-      vec4 worldPosition = modelMatrix * vec4(position, 1.0);
-      vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+      vec3 localPosition = position;
+      vec3 vertexDir = normalize(position + patchCenter);
+      vDetailPos = position + detailOrigin;
+      #ifdef USE_WATER_GRID
+        vWaterRunup = 0.0;
+        if (uWaterGrid.w > 0.0) {
+          vec3 detail;
+          localPosition = waterGridPosition(position, vertexDir, detail) / WATER_METERS_PER_UNIT;
+          vDetailPos = detail / WATER_METERS_PER_UNIT;
+        }
+      #endif
+      vec4 worldPosition = modelMatrix * vec4(localPosition, 1.0);
+      vec4 mvPosition = modelViewMatrix * vec4(localPosition, 1.0);
       gl_Position = projectionMatrix * mvPosition;
 
       // Направление ОТ солнца к фрагменту в body-локальных осях — вход μ_s
@@ -134,21 +161,9 @@ export const WaterShaderTemplate: ShaderProps = {
       vec3 localLightDirection = transpose(mat3(modelMatrix)) * worldLightDirection;
       vec4 viewLightDirection = viewMatrix * vec4(lightPosition, 1.0);
 
-      // Нормаль воды = dir̂ (аналитическая, не из карты): патчи водной
-      // оболочки строит то же ядро buildTerrainPatchArrays, что и рельеф —
-      // направление вершины радиально всегда и восстанавливается из
-      // RTC-позиции и центра патча (см. terrainPatchGeometry.ts), волны
-      // и рябь наклоняют нормаль во фрагментнике (waveNormal), не здесь.
-      // vNormal — уже готовый view-space dir̂ для Френеля во фрагментнике.
-      //
-      // Body-локальное радиальное направление — отдельно, для терраформного
-      // UV (канал A той же slope-карты, что и суша): та же конвенция vLocalDir,
-      // что у TerrainShaderTemplate — без матриц, тот же vertexDir.
-      vec3 vertexDir = normalize(position + patchCenter);
-
+      // Радиальное направление для UV и угла наблюдения. Наклон волн вычисляется попиксельно.
       vNormal = normalize(normalMatrix * vertexDir);
       vLocalDir = vertexDir;
-      vDetailPos = position + detailOrigin;
       vViewLightDirection = normalize(viewLightDirection.xyz - mvPosition.xyz);
       vLocalLightDirection = localLightDirection;
       // Взгляд в системе тела нужен для отражения неба на ближнем океане.
@@ -212,11 +227,12 @@ export const WaterShaderTemplate: ShaderProps = {
       uniform vec3 uWaterAbsorption;
       uniform float uWaterDepthRangeMeters;
       #ifdef USE_WATER_HEIGHT
-        #ifdef USE_WATER_WAVES
+        #if defined(USE_WATER_WAVES) && !(defined(USE_WATER_GRID) && defined(SCENE_CLOUD_WATER_DEPTH))
           #define WATER_FOAM_SLOPE (uFoamStrength > 0.0)
         #else
           #define WATER_FOAM_SLOPE false
         #endif
+        ${waterRegionFunctions}
         ${waterBathymetryFunctions}
       #endif
     #endif
@@ -233,6 +249,13 @@ export const WaterShaderTemplate: ShaderProps = {
       uniform float uWaterWaveScale;
       uniform float uWaterWaveSpeed;
       uniform float uWaterRoughness;
+      uniform float uWaterSwell;
+      uniform float uFoamRadiusMeters;
+      #ifdef USE_WATER_GRID
+        uniform bool uWaterMappedWaves;
+        ${waterGridUniforms}
+        ${waterGridColumn}
+      #endif
       uniform float uWaterRippleStrength;
       // угол пикселя, рад (2·tan(fov/2)/высота кадра) — вход футпринта весов октав
       uniform float uWaterPixelAngle;
@@ -245,17 +268,11 @@ export const WaterShaderTemplate: ShaderProps = {
       uniform float uFoamPeriod;
       uniform float uFoamNoiseScale;
       uniform vec3 uFoamColor;
-      uniform float uFoamRadiusMeters;
       uniform vec2 uSlopeTexel;
       uniform vec2 uSlopeTexelMeters;
       // Смещение уреза в текселях: суша клампит канал A в 0, билинейный скат
       // начинается на полтекселя раньше берега — на урезе оценка dist = texel/3
       #define FOAM_SHORE_BIAS 0.3333333
-      // Контраст шума рвани: канал .x нормалей волн узкий вокруг 0.5
-      #define FOAM_NOISE_CONTRAST 1.5
-      // Рвань — модуляция плотности каймы в [1 − FOAM_TEAR, 1], не вырезание до нуля:
-      // на текселе 5–9 км дыры в каймe читались как клочья, а не как пена
-      #define FOAM_TEAR 0.5
       // three не биндит normalMatrix во фрагментник автоматически (см. тот же
       // приём в TerrainShaderTemplate) — юниформ общий на программу, объявление
       // здесь просто делает его видимым этому шейдеру.
@@ -287,6 +304,7 @@ export const WaterShaderTemplate: ShaderProps = {
       // Мелкие октавы ряби (2560…10 м) и веса октав по футпринту пикселя
       #include <waterOctavesFunctions>
       ${waterLightingFunctions}
+      ${waterCoastReflection}
       ${waterOceanFunctions}
       ${waterSkyFunctions}
 
@@ -391,6 +409,13 @@ export const WaterShaderTemplate: ShaderProps = {
       // однородный поток; rippleVariance — Σ(1 − wᵢ)·(s·gain)²·V погасших мелких октав. waveWeights —
       // веса крупных октав (3, 9, 27, 90 км), fade — вес октавы 3 км.
       vec3 waterWaveNormal(vec3 dirLocal, vec3 posM, float footprint, vec4 waveWeights, float fade, out float rippleVariance, out vec3 ripple) {
+        #ifdef USE_WATER_GRID
+          if (!uWaterMappedWaves) {
+            ripple = vec3(0.0);
+            rippleVariance = 0.0;
+            return dirLocal;
+          }
+        #endif
         ripple = waterRippleDeviation(posM, dirLocal, footprint, rippleVariance);
 
         vec3 eastRaw = cross(vec3(0.0, 1.0, 0.0), dirLocal);
@@ -413,17 +438,12 @@ export const WaterShaderTemplate: ShaderProps = {
         return normalize(mix(dirLocal, perturbed, fade));
       }
 
-      // Скаляр рваности пены: трипланар по осям тела в домене p (dir·R/period,
-      // как у волн; домен считает вызывающий — ему нужен его экранный след),
-      // канал .x текстуры нормалей волн — новых сэмплеров нет.
-      float foamNoise(vec3 dirLocal, vec3 p) {
-        vec3 w = abs(dirLocal);
-        w /= max(w.x + w.y + w.z, 1e-6);
-        float nx = texture2D(uWaterNormalMap, p.zy).x;
-        float ny = texture2D(uWaterNormalMap, p.xz).x;
-        float nz = texture2D(uWaterNormalMap, p.xy).x;
-        return nx * w.x + ny * w.y + nz * w.z;
-      }
+      ${waterPatternFunctions}
+      ${waterWindFunctions}
+      #ifdef USE_WATER_DEPTH
+        ${waterBreakerFunctions}
+        ${waterSurfFunctions}
+      #endif
 
       // Отражение фоновой кубмапы (арка water-shader, Task 2) —
       // ЗАКОНСЕРВИРОВАНО решением владельца (2026-08-19, приёмочная волна
@@ -457,7 +477,15 @@ export const WaterShaderTemplate: ShaderProps = {
         #ifdef USE_WATER_HEIGHT
           // Сначала восстанавливаем дно, затем ограничиваем оптическую глубину.
           float minCellDepth;
-          vec3 column = waterColumnAndSlope(uv, WATER_FOAM_SLOPE, minCellDepth);
+          vec3 column;
+          #ifdef USE_WATER_GRID
+            if (uWaterGrid.w > 0.0) column = waterGridSample(vDetailPos * WATER_METERS_PER_UNIT, WATER_FOAM_SLOPE, minCellDepth);
+            else
+          #endif
+          column = waterColumnAndSlope(uv, WATER_FOAM_SLOPE, minCellDepth);
+          #ifdef USE_WATER_GRID
+            column.x += vWaterRunup;
+          #endif
           float depthMeters = clamp(column.x, 0.0, uWaterDepthRangeMeters);
         #else
           float depthA = texture2D(uSlopeMap, uv).a;
@@ -466,6 +494,11 @@ export const WaterShaderTemplate: ShaderProps = {
         // Бер–Ламберт по каналам: путь вниз и обратно вверх по столбу;
         // μv — по аналитической нормали: длину пути задаёт геометрия, не рябь.
         float muV = max(dot(viewDir, normal), 0.1);
+        #ifdef USE_WATER_HEIGHT
+          // The submerged ray bends towards the normal. Its optical path stays
+          // finite even at grazing incidence (relative index close to 1.33).
+          muV = sqrt(1.0 - 0.565 * (1.0 - muV * muV));
+        #endif
         vec3 transmittance = exp(-uWaterAbsorption * depthMeters * (1.0 + 1.0 / muV));
         // Пропускание одно на все каналы (одно альфа-смешивание): альфа по
         // яркости 1 − T (Rec.709), цвет делён на неё — вклад слоя (до клампа)
@@ -474,6 +507,13 @@ export const WaterShaderTemplate: ShaderProps = {
         // Финальная alpha (ниже) поднимает этот пол к 1.0 по Френелю.
         float depthAlpha = 1.0 - dot(transmittance, vec3(0.2126, 0.7152, 0.0722));
         vec3 baseColor = min(uWaterColor * (1.0 - transmittance) / max(depthAlpha, 1e-3), vec3(1.0));
+        #ifdef USE_WATER_HEIGHT
+          // Scatter from the illuminated shelf fades on the clearest channel's
+          // attenuation scale. Preserve transmission of the actual seabed.
+          float clarity = min(uWaterAbsorption.r, min(uWaterAbsorption.g, uWaterAbsorption.b));
+          float shelf = 0.91 * exp(-depthMeters * (1.55 * clarity + 0.014));
+          baseColor = mix(baseColor, uWaterShallowColor, shelf);
+        #endif
       #else
         // Без запечённой глубины (карты нет / тело не готово Task 6) —
         // константный режим: единая непрозрачность, единый глубокий цвет.
@@ -548,6 +588,9 @@ export const WaterShaderTemplate: ShaderProps = {
         // Веса октав 9–90 км равны 1, пока waveFade > 0, — их затухание по
         // октавам неактивно; взвешивание оставлено для общности и защиты от NaN.
         vec3 posM = vDetailPos * WATER_METERS_PER_UNIT;
+        #ifdef USE_WATER_GRID
+          if (uWaterGrid.w > 0.0) posM += uWaterGridOrigin;
+        #endif
         float waveDist = length(vViewPosition);
         float waveFootprint = waterFootprintMeters(waveDist * WATER_METERS_PER_UNIT, uWaterPixelAngle, max(dot(viewDir, normal), 0.0));
         vec4 waveWeights = vec4(waterOctaveWeight(WATER_WAVE_PERIOD_0, waveFootprint), waterOctaveWeight(WATER_WAVE_PERIOD_1, waveFootprint), waterOctaveWeight(WATER_WAVE_PERIOD_2, waveFootprint), waterOctaveWeight(WATER_WAVE_PERIOD_3, waveFootprint));
@@ -557,6 +600,9 @@ export const WaterShaderTemplate: ShaderProps = {
         vec3 waveDirLocal = normalize(vLocalDir);
         vec3 fineRipple;
         vec3 waveLocalNormal = waterWaveNormal(waveDirLocal, posM, waveFootprint, waveWeights, waveFade, rippleVariance, fineRipple);
+        float distMeters = waveDist * WATER_METERS_PER_UNIT;
+
+        #ifndef USE_WATER_GRID
         // СВОЙ вектор waveNormal, не общий normal (приёмочный фикс —
         // владелец: молочный океан по всему диску + яркое пятно в центре +
         // голубое гало за лимбом на скрине из космоса, см. докблок ниже).
@@ -617,13 +663,6 @@ export const WaterShaderTemplate: ShaderProps = {
         // безусловен.
         vec3 worldNormal = normalize(mat3(modelMatrix) * waveLocalNormal);
         vec3 worldViewDir = transpose(mat3(viewMatrix)) * viewDir;
-
-        // dist — уже посчитанный waveDist (length(vViewPosition), тоже
-        // camera-relative), переведённый в метры: формула дисторсии
-        // Water.js писана для сцены В МЕТРАХ (находка ревью фикс-раунда 1
-        // №1) — без перевода добавка была на 4-5 порядков больше единичного
-        // reflectDir, отражение переставало зависеть от взгляда.
-        float distMeters = waveDist * WATER_METERS_PER_UNIT;
 
         // Дисторсия — тангенциальное отклонение волны от базового
         // радиального направления, а НЕ произвольный срез мировой нормали по
@@ -734,6 +773,7 @@ export const WaterShaderTemplate: ShaderProps = {
         // (не сумма) двух самодостаточных цветов; фундаментный Френель-тинт
         // в wavesColor не входит вовсе.
         color = mix(color, wavesColor, waveFade);
+        #endif
 
         #ifdef USE_WATER_DEPTH
           // Гейт юниформный (однородный поток: fwidth и выборки ниже определены);
@@ -742,7 +782,18 @@ export const WaterShaderTemplate: ShaderProps = {
             #ifdef USE_WATER_HEIGHT
               vec2 texelMeters = uSlopeTexelMeters * vec2(length(dirLocal.xz), 1.0);
               float foamRange = max(1.15 * uFoamShoreMeters, uFoamSurfStrength > 0.0 ? uFoamSurfMeters : 0.0);
-              float dist = waterShoreDistance(uv, column, minCellDepth, texelMeters, foamRange);
+              float dist;
+              #ifdef USE_WATER_GRID
+                // The local bilinear slope and signed depth retain sub-texel
+                // precision. Use the transect for coasts beyond the current cell.
+                float grade = length(column.yz / max(texelMeters, vec2(1e-5)));
+                if (depthMeters > 16.0) {
+                  dist = foamRange;
+                } else if (uWaterGrid.w > 0.0 && minCellDepth <= 0.0 && grade > 1e-6) {
+                  dist = clamp(column.x / grade, 0.0, foamRange);
+                } else
+              #endif
+              dist = waterShoreDistance(uv, column, minCellDepth, texelMeters, foamRange);
             #else
             // Резервный расчёт для материала только с запечённой глубиной.
             // Расстояние до уреза — из глубины и её градиента по метру:
@@ -764,45 +815,34 @@ export const WaterShaderTemplate: ShaderProps = {
             float distFootprint = fwidth(dist);
             float foamWeight = (1.0 - smoothstep(0.5, 1.0, distFootprint / uFoamShoreMeters)) * waveFade;
             float t = uTime / uFoamPeriod;
-            float shore = 1.0 - smoothstep(0.0, uFoamShoreMeters * (1.0 + 0.15 * sin(6.2832 * t)), dist);
-            float phase = dist / uFoamWavelengthMeters + t;   // гребни (фаза = const) бегут к берегу: dist = λ(n − t)
-            float crest = pow(1.0 - abs(fract(phase) * 2.0 - 1.0), 6.0);
-            float surfEnv = smoothstep(uFoamShoreMeters * 0.5, uFoamShoreMeters, dist)
-                          * (1.0 - smoothstep(uFoamSurfMeters * 0.6, uFoamSurfMeters, dist));
-            float surf = crest * surfEnv * uFoamSurfStrength;
-            // Домен шума: период вдвое шире каймы, медленный дрейф по t. Вдали
-            // (период тоньше ~2 px) шум стягивается к среднему — крупы и мерцания нет
-            vec3 pNoise = dirLocal * (uFoamRadiusMeters / max(2.0 * uFoamShoreMeters * uFoamNoiseScale, 1e-3)) + vec3(0.05 * t);
-            float noiseWeight = 1.0 - smoothstep(0.5, 1.0, length(fwidth(pNoise)));
-            float noise = mix(0.5, foamNoise(dirLocal, pNoise), noiseWeight);
-            noise = clamp((noise - 0.5) * FOAM_NOISE_CONTRAST + 0.5, 0.0, 1.0); // канал .x нормалей узкий вокруг 0.5
-            foam = clamp(shore + surf, 0.0, 1.0);
-            // рвань: плотность каймы гуляет в [1 − FOAM_TEAR, 1]; сплошная кайма рвётся меньше гребней
-            foam *= mix(1.0 - FOAM_TEAR, 1.0, smoothstep(0.3, 0.7, noise + 0.3 * foam));
-            // Strength controls coverage, whose physical bounds also protect alpha and glint.
+            foam = waterSurf(posM, dist, depthMeters, waveFootprint, distFootprint, t);
             foam = clamp(foam * uFoamStrength * foamWeight, 0.0, 1.0);
-            // Match near-water lighting: clouds attenuate direct sunlight, ambient retains its floor.
-            vec3 foamSunTint = vec3(1.0);
-            #ifdef USE_SUN_TINT
-              foamSunTint = sunTintFactor;
+            #ifndef USE_WATER_GRID
+              // Match near-water lighting: clouds attenuate direct sunlight, ambient retains its floor.
+              vec3 foamSunTint = vec3(1.0);
+              #ifdef USE_SUN_TINT
+                foamSunTint = sunTintFactor;
+              #endif
+              vec3 foamLit = waterFoamLight(NdotL, foamSunTint, eclipse, cloudShadow);
+              // после готового цвета волн: отражение под пеной гаснет самим mix, блик — множителем (1 − foam) ниже
+              color = mix(color, foamLit, foam);
+              alpha = max(alpha, foam);
             #endif
-            vec3 foamLit = waterFoamLight(NdotL, foamSunTint, eclipse, cloudShadow);
-            // после готового цвета волн: отражение под пеной гаснет самим mix, блик — множителем (1 − foam) ниже
-            color = mix(color, foamLit, foam);
-            alpha = max(alpha, foam);
           }
         #endif
 
-        // Блик по шероховатости: α² = r² + 1.5²·Σ(1 − wᵢ)·σ² погасших октав (Токсвиг) —
-        // вблизи искры на гребнях видимой ряби, издалека широкая тусклая дорожка.
-        // Крупная октава — 1/4 доля среднего getNoiseWeighted: V/16.
-        // Октава «погасла», если вышла из нормали: либо упал её вес, либо вся волновая
-        // нормаль растворилась по waveFade (при 1 как раньше, при 0 α² = uWaterFarAlpha2).
-        float bigVariance = dot(1.0 - waveWeights * waveFade, vec4(WATER_OCTAVE_SLOPE_VARIANCE / 16.0));
-        float alpha2 = clamp(uWaterRoughness * uWaterRoughness + WATER_TRIPLANAR_SLOPE_GAIN2 * (rippleVariance + bigVariance), WATER_MIN_ALPHA2, WATER_MAX_ALPHA2);
-        glintNormal = waveNormal;
-        glintAlpha2 = alpha2;
-        glintDayFactor = waveDayFactor;
+        #ifndef USE_WATER_GRID
+          // Блик по шероховатости: α² = r² + 1.5²·Σ(1 − wᵢ)·σ² погасших октав (Токсвиг) —
+          // вблизи искры на гребнях видимой ряби, издалека широкая тусклая дорожка.
+          // Крупная октава — 1/4 доля среднего getNoiseWeighted: V/16.
+          // Октава «погасла», если вышла из нормали: либо упал её вес, либо вся волновая
+          // нормаль растворилась по waveFade (при 1 как раньше, при 0 α² = uWaterFarAlpha2).
+          float bigVariance = dot(1.0 - waveWeights * waveFade, vec4(WATER_OCTAVE_SLOPE_VARIANCE / 16.0));
+          float alpha2 = clamp(uWaterRoughness * uWaterRoughness + WATER_TRIPLANAR_SLOPE_GAIN2 * (rippleVariance + bigVariance), WATER_MIN_ALPHA2, WATER_MAX_ALPHA2);
+          glintNormal = waveNormal;
+          glintAlpha2 = alpha2;
+          glintDayFactor = waveDayFactor;
+        #endif
       #endif
 
       // waterSunColor под USE_LIGHT_TINT — uLightColor; dayFactor — терминатор аналитической нормали
@@ -816,17 +856,48 @@ export const WaterShaderTemplate: ShaderProps = {
       // потолок: искры блумят, кляксы — нет; под пеной блика нет; gain 1 — прежний ближний вид
       color += min(glint, WATER_GLINT_CEILING) * uWaterGlintGain * (1.0 - foam);
 
+      // Measure the full pixel quad before discarding dry fragments.
+      // Keep the expensive wave and reflection search on covered pixels.
+      #ifdef USE_WATER_WAVES
+        vec3 oceanPixelDx = dFdx(posM);
+        vec3 oceanPixelDy = dFdy(posM);
+      #endif
+      #ifdef USE_WATER_HEIGHT
+        float coverage = waterCoastCoverage(column.x, fwidth(column.x));
+        #ifdef WATER_REGION_COUNT
+          if (!inWaterRegion(dirLocal)) discard;
+        #endif
+        if (coverage <= 0.0) discard;
+      #endif
+
       #ifdef USE_WATER_WAVES
         ${waterOceanShading}
       #endif
 
       #ifdef USE_WATER_HEIGHT
-        float coverage = waterCoastCoverage(column.x, fwidth(column.x));
-        if (coverage <= 0.0) discard;
         alpha *= coverage;
+        #if defined(USE_WATER_GRID) && defined(USE_LOGARITHMIC_DEPTH_BUFFER)
+          float pixel = distMeters * uWaterPixelAngle;
+          if (vIsPerspective > 0.0 && uWaterGrid.w > 0.0 && column.x > 0.0 && column.x < 2.0) {
+            // Interpolating 1 + clip.w loses ~24 cm per float step at sea
+            // level. Recover clip.w before adding 1 and reserve two such
+            // steps for the submerged bed. Dry samples retain their depth.
+            float rounding = (2.0 / 8388608.0) * (1.0 - smoothstep(0.5, 2.0, column.x));
+            gl_FragDepth = log2(1.0 + max(0.0, vViewPosition.z - rounding)) * logDepthBufFC * 0.5;
+          } else if (vIsPerspective > 0.0 && uWaterGrid.w == 0.0 && pixel > 10.0 && column.x > 0.0) {
+            // Remote terrain triangles and the shell have different chord errors.
+            // Favour wet samples by at most 1/10 px along the camera axis.
+            float lift = min(125.0, 0.1 * (pixel - 10.0)) * smoothstep(0.0, 0.08, dot(viewDir, normal));
+            gl_FragDepth = log2(max(1.0, vFragDepth - lift / WATER_METERS_PER_UNIT)) * logDepthBufFC * 0.5;
+          }
+        #endif
       #endif
       #ifdef SCENE_CLOUD_WATER_DEPTH
-        if (alpha <= 0.0) discard;
+        // On the grid, Fresnel >= 0.02 and coverage already rejected dry
+        // samples. Keeping alpha out of this pass drops all lighting work.
+        #ifndef USE_WATER_GRID
+          if (alpha <= 0.0) discard;
+        #endif
         float opaqueDepth = texture2D(sceneCloudOpaqueDepth, gl_FragCoord.xy / sceneCloudViewport).r;
         if (gl_FragDepth > opaqueDepth) discard;
         gl_FragColor = vec4(0.0);

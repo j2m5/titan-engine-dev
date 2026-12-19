@@ -1,3 +1,5 @@
+import { terrainCoastFunctions } from './chunks/TerrainCoast'
+import { waterRegionFunctions } from './chunks/WaterRegions'
 import { ShaderProps } from '@/core/materials/shaders/AbstractShader'
 import { TERRAIN_PATCH_SEGMENTS } from '@/core/terrain/cubeSphere'
 import { ShaderChunk, Uniform, UniformsUtils, Vector2, Vector3 } from 'three'
@@ -179,6 +181,10 @@ export const TerrainShaderTemplate: ShaderProps = {
 
     // Развёртка из направления: рельеф и облачный слой
     #include <terrainUvFunctions>
+    ${waterRegionFunctions}
+    #ifdef WATER_REGION_COUNT
+      bool terrainInsideBasin;
+    #endif
 
     // Тень рельефа: та же карта высот, читает uBodyRadiusUnits выше
     #ifdef USE_TERRAIN_SHADOW
@@ -229,6 +235,9 @@ export const TerrainShaderTemplate: ShaderProps = {
       #include <noiseFunctions>
       #include <terrainMacroDetailUniforms>
       #include <terrainMacroDetailFunctions>
+      #ifdef USE_WATER_EDGE
+        ${terrainCoastFunctions}
+      #endif
       #ifdef USE_TERRAIN_ICE
         ${terrainLandformShared}
         ${terrainIceFunctions}
@@ -285,6 +294,9 @@ export const TerrainShaderTemplate: ShaderProps = {
       // текстуры на кубосфере вырождается у полюсов. Чанк общий с водой —
       // береговая линия совпадает тексель-в-тексель (см. докблок terrainUvFunctions).
       vec3 dirLocal = normalize(vLocalDir);
+      #ifdef WATER_REGION_COUNT
+        terrainInsideBasin = inWaterRegion(dirLocal);
+      #endif
       vec2 uv = terrainUv(dirLocal);
       ${planetSurfaceDiffuse}
       // Пертурбация нормали — в системе тела; normalMatrix применяется ровно
@@ -382,6 +394,16 @@ export const TerrainShaderTemplate: ShaderProps = {
         // Мокрая кромка: полоса над уровнем воды темнеет (ниже уреза — дно под
         // мелкой водой, тоже мокрое); гейт по дистанции — тот же fade полосы
         float hAbove = vHeightMeters - uWaterLevelMeters;
+        #ifdef WATER_REGION_COUNT
+          if (!terrainInsideBasin) hAbove = uWetBandMeters;
+        #endif
+        #ifdef USE_TERRAIN_MACRO_DETAIL
+          #ifdef WATER_REGION_COUNT
+            if (terrainInsideBasin)
+          #endif
+          diffuseSample = terrainCoast(diffuseSample, dirLocal, hAbove, terrainSlopeTan,
+                                       length(vViewPosition), clamp(dot(normalize(vNormal), normalize(vViewPosition)), 0.1, 1.0));
+        #endif
         wetEdge = (1.0 - smoothstep(0.0, uWetBandMeters, hAbove)) * (1.0 - smoothstep(uMacroFadeRange.x, uMacroFadeRange.y, length(vViewPosition)));
         albedoMul *= 1.0 - uWetDarken * wetEdge;
         // глинт только в полосе ±W у уреза: глубже блик суши под водой давал бы второй белый блик

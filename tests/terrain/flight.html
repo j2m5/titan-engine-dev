@@ -115,14 +115,16 @@
       #sites a { font-size: 13px }
     }
     @media (max-width: 535px) {
-      #worlds { row-gap: 4px; max-width: 326px }
-      #worlds a { padding: 6px 9px }
-      #ice { padding: 6px 9px; width: 100%; max-width: none }
+      #worlds { display: grid; width: min(100%, 356px); grid-template-columns: repeat(12, 1fr); row-gap: 4px }
+      #worlds a { padding: 6px 0; grid-column: span 3 }
+      #worlds a:nth-child(n+5) { grid-column: span 4 }
+      #ice { grid-column: 1 / -1; padding: 6px 9px; width: 100%; max-width: none }
       #sites:has(a:nth-child(6):last-child) { grid-template-columns: repeat(2, 1fr) }
       #sites:has(a:nth-child(6):last-child) a { grid-column: span 1 }
       #sites { display: grid; width: 100%; grid-template-columns: repeat(4, 1fr) }
       #sites:has(a:nth-child(9)) { grid-template-columns: repeat(6, 1fr) }
       #sites a:first-child { grid-column: span 2 }
+      #sites:has(a:nth-child(5):last-child) a:last-child { grid-column: 1 / -1 }
     }
     @media (max-width: 359px) {
       #home { display: none }
@@ -154,7 +156,7 @@
       <a id="home" href="/" aria-label="Главное меню Titan Engine"><svg viewBox="0 0 52 42"><use href="#planet" /></svg><span>TITAN ENGINE</span></a>
       <nav class="panel" id="worlds" aria-label="Небесное тело"></nav>
       <div class="metrics">
-        <div><small>Над грунтом</small><strong id="height">—</strong></div>
+        <div><small>Высота</small><strong id="height">—</strong></div>
         <div><small id="speedLabel">Скорость</small><strong id="speed">—</strong></div>
         <button id="hide" class="panel">Скрыть · H</button>
       </div>

@@ -6,14 +6,14 @@ import sharp from 'sharp'
 import { parseHeightMap } from '@/core/terrain/heightMapFormat'
 import { buildSlopeMap, countClampedTexels } from './lib/slopeMapEncode'
 import { slopeStatistics } from './lib/slopeStats'
-import { resolveSlopeRanges } from './lib/slopeRangeFromDb'
+import { assertSlopeCoverage, resolveSlopeRanges, type SlopeInput, uniqueSlopeJobs } from './lib/slopeRangeFromDb'
 import { recommendSlopeRange } from '@/core/terrain/slopeMapFormat'
 import { Resources } from '@storage/database/resources'
 import { ActorResource } from '@storage/database/actorResource'
 import { PhysicalObjects } from '@storage/database/physicalObjects'
 import { Actors } from '@storage/database/actors'
 import { RenderingObjects } from '@storage/database/renderingObjects'
-import { WATER_SHALLOW_RANGE_METERS } from '@/core/terrain/waterLevel'
+import { globalWaterLevelMeters, WATER_SHALLOW_RANGE_METERS } from '@/core/terrain/waterLevel'
 
 /**
  * Пересборка slope-карт терраформного охвата: канал B (cavity) появился в
@@ -53,19 +53,12 @@ import { WATER_SHALLOW_RANGE_METERS } from '@/core/terrain/waterLevel'
  */
 const NO_CAVITY_ACTOR_IDS: readonly number[] = [5, 6, 7, 8, 19]
 
-const EXPECTED_COVERAGE_COUNT = 55
 const TEXTURES_ROOT = 'storage/images/textures'
 const RECOMMEND_MODE = process.argv.includes('--recommend')
 
-interface Job {
-  readonly actorId: number
+interface Job extends SlopeInput {
   readonly name: string
-  readonly heightPath: string
-  readonly slopePath: string
   readonly slopeResourceId: number
-  readonly radiusMeters: number
-  /** Уровень воды тела из renderingObjects; undefined — тело без воды, выход 3-канальный. */
-  readonly waterLevelMeters: number | undefined
 }
 
 const heightPathByActor = new Map<number, string>()
@@ -83,7 +76,7 @@ for (const link of ActorResource) {
   }
 }
 
-const coverage: Job[] = []
+const owners: Job[] = []
 const skippedNoSlopeResource: number[] = []
 const skippedNoPhysicalObject: number[] = []
 
@@ -104,16 +97,16 @@ for (const [actorId, heightPath] of heightPathByActor) {
 
   const name = Actors.find((a) => a.id === actorId)?.name ?? `actor ${actorId}`
 
-  const data = RenderingObjects.find((r) => r.actorId === actorId)?.data as { waterLevelMeters?: unknown } | undefined
-  const level = data?.waterLevelMeters
-  const waterLevelMeters = typeof level === 'number' && Number.isFinite(level) ? level : undefined
+  const data = RenderingObjects.find((r) => r.actorId === actorId)?.data
+  const waterLevelMeters = globalWaterLevelMeters(data)
 
-  coverage.push({
+  owners.push({
     actorId,
     name,
     heightPath,
     slopePath: slopeResource.path,
     slopeResourceId: slopeResource.id,
+    cavity: !NO_CAVITY_ACTOR_IDS.includes(actorId),
     radiusMeters: physicalObject.radius * 1000,
     waterLevelMeters
   })
@@ -125,14 +118,10 @@ if (skippedNoSlopeResource.length > 0) {
 if (skippedNoPhysicalObject.length > 0) {
   console.log(`Без physicalObject, пропущены (${skippedNoPhysicalObject.length}): [${skippedNoPhysicalObject.join(', ')}]`)
 }
-console.log(`Охват (терраформные тела): ${coverage.length}`)
+const coverage = uniqueSlopeJobs(owners)
+console.log(`Карт уклонов в БД: ${coverage.length} (тел-владельцев: ${owners.length})`)
 
-if (coverage.length !== EXPECTED_COVERAGE_COUNT) {
-  console.error(
-    `СТОП: ожидалось ровно ${EXPECTED_COVERAGE_COUNT} тел охвата, получено ${coverage.length} — проверить БД, не подгонять`
-  )
-  process.exit(1)
-}
+assertSlopeCoverage(coverage, Resources)
 
 if (RECOMMEND_MODE) {
   const recommendations: { job: Job; slopeRange: number }[] = []
@@ -187,11 +176,10 @@ for (const job of coverage) {
   const map = parseHeightMap(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer)
   const slopeRange = rangeByPath.get(job.slopePath)
   if (slopeRange === undefined) throw new Error(`внутренняя ошибка: нет диапазона для ${job.slopePath} после пред-пасса`)
-  // Вода и cavity — из данных тела, а не безусловно: прогон без уровня снял бы
-  // канал A у Земли и Явина IV (мелководье и урез исчезли бы, а USE_WATER_DEPTH
-  // остался бы взведён), а cavity у Земли противоречит её же команде сборки.
+  // Сохраняем канал A для глобальных океанов. Вне озёр даже глубокие впадины
+  // остаются сухими, единственная глубина для всего тела здесь неприменима.
   const encoded = buildSlopeMap(map, job.radiusMeters, {
-    cavity: !NO_CAVITY_ACTOR_IDS.includes(job.actorId),
+    cavity: job.cavity,
     waterLevelMeters: job.waterLevelMeters,
     shallowRangeMeters: job.waterLevelMeters !== undefined ? WATER_SHALLOW_RANGE_METERS : undefined,
     slopeRange

@@ -86,9 +86,11 @@ npm run cloud:manifest -- --check
 
 ## Terrain flights
 
-With the planetary resources available, start `npm run dev` and open [Europa](http://127.0.0.1:8085/tests/terrain/flight.html#europa/descent), [Pluto](http://127.0.0.1:8085/tests/terrain/flight.html#pluto/descent), [Olympus Mons](http://127.0.0.1:8085/tests/terrain/flight.html#mars/olympus-descent) or [Tycho](http://127.0.0.1:8085/tests/terrain/flight.html#moon/tycho-descent). Adjust the port to match Vite. The development page offers 156 views and routes across Mars, the Moon, Io, Mercury and all 31 icy bodies in four systems. Press H to hide the controls. Click the scene to take over, then use WASD, R/F, right drag and the mouse wheel to fly.
+With the planetary resources available, start `npm run dev` and open [Europa](http://127.0.0.1:8085/tests/terrain/flight.html#europa/descent), [Pluto](http://127.0.0.1:8085/tests/terrain/flight.html#pluto/descent), [Olympus Mons](http://127.0.0.1:8085/tests/terrain/flight.html#mars/olympus-descent) or [Tycho](http://127.0.0.1:8085/tests/terrain/flight.html#moon/tycho-descent). Adjust the port to match Vite. The development page offers 171 views and routes across rocky, icy and ocean worlds in four systems. Press H to hide the controls. Click the scene to take over, then use WASD, R/F, right drag and the mouse wheel to fly.
 
 The [rocky terrain guide](docs/rocky-landscapes.md) and [ice terrain guide](docs/icy-landscapes.md) cover the heightmap landmarks, procedural geology, camera clearance, GPU measurements and reproducible checks. The main simulator uses the same terrain renderer.
+
+Explore [Earth’s surf](http://127.0.0.1:8085/tests/terrain/flight.html#earth/shore), [Yavin IV’s shallows](http://127.0.0.1:8085/tests/terrain/flight.html#yavin-iv/shore) and [Titan’s methane lakes](http://127.0.0.1:8085/tests/terrain/flight.html#titan/low). The [oceans and lakes guide](docs/liquid-worlds.md) lists all 15 water routes and explains how to add a liquid surface to another planet.
 
 ## Tests and GPU checks
 

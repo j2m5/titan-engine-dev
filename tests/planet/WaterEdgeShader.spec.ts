@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { Texture } from 'three'
+import { Texture, Vector2, Vector4 } from 'three'
+import { WaterMaterial } from '@/core/renderables/Water/WaterMaterial'
+import { midbandParamsOf } from '@/core/terrain/midbandParams'
 import { TerrainShaderTemplate } from '@/core/materials/shaders/lib/TerrainShaderTemplate'
 import { TerrainMaterial } from '@/core/materials/TerrainMaterial'
 import { Actor } from '@/core/models/Actor'
@@ -98,6 +100,40 @@ describe('TerrainMaterial: дефайн USE_WATER_EDGE и юниформы кр�
     expect(material.uniforms.uWetDarken.value).toBe(0.35)
   })
 
+  it.each([7, 83, 29])('поглощение на дне и в толще совпадает у тела %i', id => {
+    const actor = Actor.find(id)!
+    seedFor(actor)
+    const land = new TerrainMaterial(actor)
+    const sea = new WaterMaterial(actor)
+    expect(land.uniforms.uWaterAbsorption.value).toEqual(sea.uniforms.uWaterAbsorption.value)
+    const bank = land.uniforms.uWaterBankColor.value
+    expect(bank).toEqual(sea.uniforms.uWaterBankColor.value)
+    expect(bank.w).toBe(id === 83 ? 1 : 0)
+    if (bank.w) expect(bank.y).toBeGreaterThan(bank.z)
+    land.dispose()
+    sea.dispose()
+  })
+
+  it('цвет наносов действует на океанских мелководьях и отключён у метановых берегов', () => {
+    const sediment = (id: number) => {
+      const actor = Actor.find(id)!
+      seedFor(actor)
+      const material = new TerrainMaterial(actor)
+      const tint: Vector4 = material.uniforms.uWaterSediment.value
+      material.dispose()
+      return tint
+    }
+    const sand = sediment(7)
+    const coral = sediment(83)
+    for (const color of [sand, coral]) {
+      expect(color.w).toBe(1)
+      expect(color.x).toBeGreaterThan(color.z)
+    }
+    expect(coral.y).toBeGreaterThan(sand.y)
+    expect(sediment(29).w).toBe(0)
+    expect(sediment(19).w).toBe(0)
+  })
+
   it('Земля: height и slope прогружены в реестре — USE_WATER_EDGE ставится вместе с USE_TERRAIN_MACRO_DETAIL', () => {
     const earth = Actor.find(7)!
     seedFor(earth)
@@ -117,6 +153,31 @@ describe('TerrainMaterial: дефайн USE_WATER_EDGE и юниформы кр�
     material.updateMaterial()
     expect(material.defines.USE_TERRAIN_MACRO_DETAIL).toBe('1')
     expect(material.defines.USE_WATER_EDGE).toBeUndefined()
+  })
+
+  it('единая граница метановых озёр у ландшафта, воды и глубины для облаков', () => {
+    const titan = Actor.find(29)!
+    seedFor(titan)
+    seedHeightFieldFor(titan)
+    const land = new TerrainMaterial(titan)
+    const sea = new WaterMaterial(titan, null, undefined, {
+      bathymetry: { map: { width: 2, height: 1, data: new Uint16Array(2), minMeters: -4000, maxMeters: 0 },
+        waterLevelMeters: -3350 }
+    })
+    land.updateMaterial()
+    sea.updateMaterial()
+    const texture = new Texture()
+    const cloud = sea.getSceneCloudDepthMaterial(texture, new Vector2(32, 32))
+    const { waterCaps, waterLevelMeters } = midbandParamsOf(titan)
+    expect(land.uniforms.uWaterLevelMeters.value).toBe(waterLevelMeters)
+    expect(land.uniforms.uWetBandMeters.value).toBeLessThan(1)
+    for (const material of [land, sea, cloud]) {
+      expect(material.defines.WATER_REGION_COUNT).toBe('2')
+      expect(material.uniforms.uWaterCaps.value).toEqual(waterCaps!.map(c => new Vector4(...c)))
+    }
+    sea.dispose()
+    land.dispose()
+    texture.dispose()
   })
 
   it('Явин IV: уровень −667.2 доезжает до юниформа', () => {

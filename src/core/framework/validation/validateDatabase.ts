@@ -15,6 +15,10 @@ import { isBrownDwarfSpectralType } from '@/core/models/brownDwarfSpectrum'
 import { ringMoonletProblems } from '@/core/renderables/DetailedRingStreamingSystem/ringMoonlets'
 import { LinearSRGBColorSpace, NoColorSpace, SRGBColorSpace } from 'three'
 import { resolveCloudConfig } from '@/core/clouds/validateCloudConfig'
+import { resolveWaterProfile } from '@/core/terrain/waterProfile'
+import { resolveWaterCaps } from '@/core/terrain/waterRegions'
+import { resolveWaterFoamParams } from '@/core/terrain/waterFoamParams'
+import { resolveWaterSurfaceParams } from '@/core/terrain/waterSurfaceParams'
 import { CIRCLE, G, SolarMass } from '@/core/constants'
 
 /**
@@ -609,6 +613,36 @@ function checkRequiredNumbers(db: DatabaseSnapshot, issues: ValidationIssue[]): 
   }
 }
 
+/** Use the same profile defaults and constraints as terrain and water materials. */
+function checkLiquidSurfaces(rows: IRenderingObject[], bodies: IPhysicalObject[], issues: ValidationIssue[]): void {
+  const radii = new Map(bodies.map(body => [body.actorId, body.radius]))
+  for (const { id, actorId, data } of rows) {
+    const level = data.waterLevelMeters
+    if (level == null && data.waterProfile === undefined && data.waterRegions === undefined && data.waterSwell === undefined) continue
+    const context = `renderingObjects#${id} (actor ${actorId})`
+    try {
+      if (level != null) {
+        const radius = radii.get(actorId)
+        if (typeof level !== 'number' || !Number.isFinite(level)) {
+          throw new Error(`${context} data.waterLevelMeters must be a finite number`)
+        }
+        if (radius != null && radius * 1000 + level <= 0) {
+          throw new Error(`${context} data.waterLevelMeters must leave a positive liquid radius`)
+        }
+      }
+      const profile = resolveWaterProfile(data, context)
+      resolveWaterCaps(profile.waterRegions, context)
+      resolveWaterFoamParams(profile, context)
+      resolveWaterSurfaceParams(profile, context)
+    } catch (error) {
+      issues.push({
+        level: 'error', collection: 'renderingObjects', entity: id,
+        message: error instanceof Error ? error.message : String(error)
+      })
+    }
+  }
+}
+
 /** JSON.parse допускает 1e400 → Infinity, а генератор записал бы его как null. */
 function checkRenderingNumbers(rows: IRenderingObject[], issues: ValidationIssue[]): void {
   for (const row of rows) {
@@ -1074,6 +1108,7 @@ export function validateDatabase(db: DatabaseSnapshot, scenarios: ScenarioRefs[]
   checkRingMoonlets(renderingObjects, aliasByActor, issues)
 
   checkRenderingNumbers(renderingObjects, issues)
+  checkLiquidSurfaces(renderingObjects, db.physicalObjects, issues)
   for (const row of renderingObjects) {
     const ids = new Set(
       db.actorResource

@@ -111,6 +111,9 @@ export const terrainOrbitalImpactFunctions = /* glsl */ `
     float amp = uImpactGain * falloff * (1.0 - smoothstep(0.14, 0.52, mapSlope));
     amp *= smoothstep(0.014, 0.035, viewDistance / uBodyRadiusUnits);
     #ifdef USE_WATER_EDGE
+    #ifdef WATER_REGION_COUNT
+      if (terrainInsideBasin)
+    #endif
       amp *= smoothstep(0.0, 65.0, vHeightMeters - uWaterLevelMeters);
     #endif
     if (amp <= 0.0 || aperture >= IMPACT_COARSE * IMPACT_MAX_PIXEL) return;

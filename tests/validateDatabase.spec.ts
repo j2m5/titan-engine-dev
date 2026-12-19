@@ -47,6 +47,33 @@ function planet(id: number, parentId: number) {
   return { id, categoryId: 4, parentId, name: `P${id}`, description: '', color: '#fff' }
 }
 
+describe('validateDatabase — liquid surfaces', () => {
+  function errorsFor(data: Record<string, unknown>) {
+    const db = baseSnapshot()
+    db.actors.push(planet(11, 10))
+    db.physicalObjects.push({ id: 1, actorId: 11, parentId: null, radius: 800, mass: 1, axialTilt: 0, rotationPeriod: 1, temperature: 0 })
+    db.renderingObjects.push({ id: 71, actorId: 11, data: { emission: 1, waterLevelMeters: 0, ...data } })
+    return validateDatabase(db).errors.filter(e => e.collection === 'renderingObjects' && e.entity === 71)
+  }
+
+  it('accepts a default ocean and separate polar seas on an unrelated planet', () => {
+    expect(errorsFor({})).toEqual([])
+    expect(errorsFor({ waterLevelMeters: -272, waterProfile: 'methane', waterRegions: [[86, 355, 10], [-65, 12, 4]] })).toEqual([])
+  })
+
+  it.each([
+    ['waterLevelMeters', '0'],
+    ['waterLevelMeters', -800000],
+    ['waterRegions', [[100, 25, 30]]],
+    ['waterProfile', 'invalid'],
+    ['waterSwell', 4],
+    ['waterFoamSurfMeters', 2],
+    ['waterAbsorption', [0.1, 0.1, 0]]
+  ] as const)('reports invalid %s before the editor writes the database', (key, value) => {
+    expect(errorsFor({ [key]: value }).map(e => e.message).join(' ')).toContain(key)
+  })
+})
+
 describe('validateDatabase — optional enums', () => {
   it.each([null, 0, 2, '1', true])('rejects invalid direction %j', (direction) => {
     const db = baseSnapshot()

@@ -132,6 +132,95 @@ describe('WaterSphere: оболочка без смещения', { timeout: 300
     }
   })
 
+  it('ограничивает поиск отражений рельефом вокруг камеры и видит сушу за швом и на полюсе', () => {
+    const width = 1024, height = width / 2
+    const map = { width, height, minMeters: -3096, maxMeters: 1339, data: new Uint16Array(width * height) }
+    map.data[(height / 2) * width + width - 3] = 65535
+    map.data[width / 2] = 65535
+    const sphere = new WaterSphere(moon(), -667.2, makeRenderer(), null, undefined, map)
+    const limit = (x: number, y: number, z: number, altKm = 0.05) => {
+      const ctx = makeCtx(altKm - 0.6672)
+      const distance = ctx.camera.position.length()
+      ctx.camera.position.set(x, y, z).setLength(distance)
+      ctx.camera.updateMatrixWorld(true)
+      updateTerrainFrame(sphere, ctx)
+      return sphere.material.uniforms.uWaterReflectionCeiling?.value
+    }
+    try {
+      expect(limit(1, 0, 0)).toBeLessThan(0)
+      expect(limit(-1, 0, 0.001)).toBeGreaterThanOrEqual(1339 + 667.2)
+      expect(limit(-1, 0, -0.001, 2.4)).toBeGreaterThanOrEqual(1339 + 667.2)
+      expect(limit(-0.002, 1, 0)).toBeGreaterThanOrEqual(1339 + 667.2)
+      expect(limit(1, 0, 0, 4)).toBeLessThan(0)
+    } finally {
+      sphere.dispose()
+    }
+  })
+
+  it('детальная сетка закрывает горизонт, следует за камерой, переиспользуется и уступает место оболочке', () => {
+    const planet = Actor.find(7)!
+    const radius = planet.physicalObject!.getAttribute('radius')!
+    const seaRadius = toThreeJSUnits(radius)
+    const map = { width: 4, height: 2, minMeters: -4000, maxMeters: 100, data: new Uint16Array(8) }
+    const sphere = new WaterSphere(planet, 0, makeRenderer(), null, undefined, map)
+    seedTexture(planet.resources.where('resourceType', 'waterNormal').first()!.getAttribute('path')!)
+    function frame(altitudeKm: number, x = 1, y = 0, z = 0) {
+      const ctx = makeCtx(0)
+      ctx.camera.position.set(x, y, z).normalize().multiplyScalar(toThreeJSUnits(radius + altitudeKm))
+      ctx.camera.lookAt(0, 0, 0)
+      updateTerrainFrame(sphere, ctx)
+      return sphere.children.filter(m => m.visible)
+    }
+    const roots = sphere.children.length
+    const visible = frame(0.01)
+    expect(visible).toHaveLength(1)
+    const mesh = visible[0] as Mesh
+    expect(mesh.material).toBe(sphere.material)
+    expect(mesh.position.x).toBeCloseTo(seaRadius, 10)
+    expect(mesh.renderOrder).toBe(WATER_RENDER_ORDER)
+    expect(mesh.frustumCulled).toBe(false)
+    const geometry = mesh.geometry
+    const points = geometry.getAttribute('position')
+    expect(points.count).toBeLessThan(65536)
+    const outer = Math.hypot(points.getX(points.count - 1), points.getZ(points.count - 1))
+    expect(outer).toBeGreaterThan(Math.sqrt(2 * radius * 1000 * 1200))
+    expect(Math.hypot(points.getX(1), points.getZ(1))).toBeLessThan(0.75)
+    const u = sphere.material.uniforms
+    for (const [x, y, z] of [[0, 1, 0], [0, -1, 0], [1, 2, 1], [1, -3, 0]]) {
+      expect(frame(0.1, x, y, z)[0]).toBe(mesh)
+      const normal = new Vector3(x, y, z).normalize()
+      expect(mesh.position.distanceTo(normal.clone().multiplyScalar(seaRadius))).toBeLessThan(1e-10)
+      expect(u.uWaterGrid.value.w).toBeCloseTo(radius * 1000, 4)
+      expect(u.uWaterGridEast.value.dot(normal)).toBeCloseTo(0, 10)
+      expect(u.uWaterGridEast.value.length()).toBeCloseTo(1, 10)
+      // The exact poles have no preferred longitude. The DEM origin and
+      // tangent frame must choose the same meridian for neighbouring samples.
+      const cell = u.uWaterGridCell.value
+      const longitude = (cell.x + cell.z + 0.5) * 2 * Math.PI / map.width
+      expect(u.uWaterGridEast.value.x).toBeCloseTo(Math.sin(longitude), 10)
+      expect(u.uWaterGridEast.value.z).toBeCloseTo(Math.cos(longitude), 10)
+    }
+    // The local mesh is complete immediately. Don't refine a second
+    // invisible surface every frame. Rewarm it before the altitude switch.
+    for (let i = 0; i < 10; i++) frame(0.05)
+    expect(sphere.children.length).toBe(roots + 1)
+    expect(sphere.settled).toBe(true)
+    for (let i = 0; i < 16; i++) expect(frame(1.7)[0]).toBe(mesh)
+    expect(sphere.children.length).toBeGreaterThan(roots + 1)
+    expect(frame(50).length).toBeGreaterThan(1)
+    expect(mesh.visible).toBe(false)
+    expect(u.uWaterGrid.value.w).toBe(0)
+    // Even the distant shell must advance the DEM anchor for coast reflections.
+    frame(2.4, 0, 0, 1)
+    expect(u.uWaterGrid.value.z).toBeCloseTo(1, 10)
+    expect(u.uWaterGridCell.value.x + u.uWaterGridCell.value.z).toBeCloseTo(0.5, 10)
+    expect(frame(0.015)[0]).toBe(mesh)
+    const release = vi.fn()
+    geometry.addEventListener('dispose', release)
+    sphere.dispose()
+    expect(release).toHaveBeenCalledOnce()
+  })
+
   it('материал патчей: transparent, depthWrite=false, depthTest=true', () => {
     const sphere = new WaterSphere(moon(), -667.2, makeRenderer())
     const patch = sphere.children[0] as Mesh

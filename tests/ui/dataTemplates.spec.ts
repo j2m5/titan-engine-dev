@@ -52,7 +52,7 @@ function snapshotWithTemplate(alias: string, categoryId: number, data: unknown):
 describe('шаблоны data редактора', () => {
   it('покрывают все категории с конфигом рендеринга', () => {
     expect(renderingDataTemplates.map((t) => t.value).sort()).toEqual(
-      ['asteroidBelt', 'atmosphere', 'brownDwarf', 'giantStar', 'nebula', 'planet', 'pulsar', 'ring', 'whiteDwarf'].sort()
+      ['asteroidBelt', 'atmosphere', 'brownDwarf', 'giantStar', 'nebula', 'planet', 'ocean', 'pulsar', 'ring', 'whiteDwarf'].sort()
     )
   })
 
@@ -61,6 +61,16 @@ describe('шаблоны data редактора', () => {
 
     expect(dataField.kind).toBe('json')
     expect(dataField.templates).toBe(renderingDataTemplates)
+  })
+
+  it('предлагает новой планете океан с нулевой отметкой и детализацией берега, сохраняя сухой шаблон', () => {
+    const data = templateFor('ocean') as Record<string, unknown>
+    expect(data).toMatchObject({ waterLevelMeters: 0, waterProfile: 'ocean' })
+    expect(data.macroStrength).toBeGreaterThan(0)
+    expect(templateFor('planet')).not.toHaveProperty('waterLevelMeters')
+    const snapshot = snapshotWithTemplate('ring', 6, templateFor('ring'))
+    snapshot.renderingObjects.push({ id: 2, actorId: 11, data })
+    expect(validateDatabase(snapshot).errors).toEqual([])
   })
 
   it('показывает редактируемый спектральный тип у коричневого карлика', () => {

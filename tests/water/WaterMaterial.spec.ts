@@ -140,6 +140,29 @@ function seedSlopeTexture(): void {
 }
 
 describe('native water bathymetry', () => {
+  it.each([false, true])('a new ocean has waves and a shoreline before an optional normal map (linked %s)', linked => {
+    const actor = stubActor({ data: { waterLevelMeters: 10 }, slopeResource: false, waterNormalResource: linked })
+    const map = { width: 4, height: 2, minMeters: -80, maxMeters: 80, data: new Uint16Array(8) }
+    const sea = new WaterMaterial(actor, null, undefined, { bathymetry: { map, waterLevelMeters: 10 } })
+    try {
+      sea.updateMaterial(3)
+      expect(sea.defines).toMatchObject({ USE_WATER_GRID: '1', USE_WATER_WAVES: '1' })
+      expect(sea.uniforms.uWaterNormalMap.value).toBeNull()
+      expect(sea.uniforms.uWaterMappedWaves.value).toBe(false)
+      const version = sea.version
+      seedWaterNormalTexture()
+      sea.updateMaterial(4)
+      expect(sea.uniforms.uWaterMappedWaves.value).toBe(linked)
+      expect(sea.version).toBe(version)
+      sea.resetMaterial()
+      expect(sea.defines.USE_WATER_GRID).toBe('1')
+      expect(sea.uniforms.uWaterMappedWaves.value).toBe(false)
+    } finally {
+      resourceStorage.deleteAllTextures()
+      sea.dispose()
+    }
+  })
+
   it('uses the terrain samples and authored water level through streaming resets and cloud depth capture', () => {
     const map = { width: 4, height: 2, minMeters: -100, maxMeters: 300, data: new Uint16Array([0, 100, 200, 300, 400, 500, 600, 700]) }
     const material = new WaterMaterial(stubActor({ data: {}, slopeResource: false }), null, undefined, {

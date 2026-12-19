@@ -2,15 +2,39 @@ import { describe, expect, it } from 'vitest'
 import { Vector3 } from 'three'
 import { Scenarios } from '@/config/scenarios'
 import { Actor } from '@/core/models/Actor'
+import { midbandParamsOf } from '@/core/terrain/midbandParams'
 import { terrainClassOf } from '@/core/terrain/terrainClass'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
-import { coursePose, routes } from './flightCourse'
+import { coursePose, flightSurface, routes } from './flightCourse'
 
 const meter = toThreeJSUnits(0.001)
 const ground = (dir: Vector3) => (1735970 + 500 * dir.y - 20 * dir.x) * meter
 const altitude = (p: Vector3) => (p.length() - ground(p.clone().normalize())) / meter
 
 describe('Interactive terrain flight', () => {
+  it.each([
+    ['Earth', 'earth', 1], ['Yavin IV', 'yavin-iv', 80], ['Titan', 'titan', 1]
+  ] as const)('starts %s flights above the liquid surface in the correct system', (body, key, rootId) => {
+    const actor = Actor.query().where({ name: body }).first()!
+    const radiusKm = actor.physicalObject!.getAttribute('radius')!
+    const params = midbandParamsOf(actor)
+    const water = toThreeJSUnits(radiusKm + params.waterLevelMeters! / 1000)
+    const surface = (n: Vector3) => flightSurface({ radiusKm, midbandParams: params, surfaceRadiusUnits: () => water - 400 * meter }, n)
+    for (const id of ['low', 'shore', 'descent']) {
+      const route = routes.find(r => r.id === key + '/' + id)!
+      expect(route, key + '/' + id).toBeDefined()
+      expect(route.rootId ?? 1).toBe(rootId)
+      expect(route.body).toBe(body)
+      const { eye } = coursePose(route, surface, 1)
+      if (id === 'descent') expect(route.duration).toBeGreaterThan(10)
+      expect((eye.length() - water) / meter).toBeCloseTo(id === 'descent' ? 50 : route.height, 4)
+    }
+    const equator = new Vector3(1, 0, 0)
+    const land = { radiusKm, midbandParams: params, surfaceRadiusUnits: () => water + 300 * meter }
+    expect(flightSurface(land, equator)).toBe(land.surfaceRadiusUnits())
+    if (body === 'Titan') expect(surface(equator)).toBeLessThan(water)
+  })
+
   it('covers the entire icy catalog with addressable low flights and descents in their own systems', () => {
     const roots = new Set(Scenarios.map((scenario) => scenario.rootId))
     const ice = Actor.all().filter((actor) => terrainClassOf(actor)?.startsWith('ice-') === true).all()

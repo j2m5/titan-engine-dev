@@ -1,3 +1,4 @@
+import type { IPlanetRenderingObject } from '@/core/models/types'
 import { EARTH_SOLAR, EMPTY_LAYER, expLayer } from '@/core/renderables/Atmosphere/AtmosphereConfig'
 import { BROWN_DWARF_DEFAULTS } from '@/core/renderables/BrownDwarf/BrownDwarfParameters'
 
@@ -24,6 +25,18 @@ export const renderingDataTemplates: DataTemplate[] = [
     value: 'planet',
     label: 'planet',
     data: { emission: 1, bumpScale: 0 }
+  },
+  {
+    value: 'ocean',
+    label: 'planet · ocean',
+    data: {
+      emission: 1,
+      bumpScale: 1,
+      macroStrength: 0.25,
+      terrainLambert: 1,
+      waterLevelMeters: 0,
+      waterProfile: 'ocean'
+    } satisfies IPlanetRenderingObject
   },
   {
     value: 'ring',

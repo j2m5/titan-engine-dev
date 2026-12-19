@@ -660,9 +660,14 @@ describe('Парный страж терминатора: одна и та же 
   })
 })
 
-describe('Вершинник — БЕЗ волн вовсе (T/B/N считаются попиксельно в фрагментнике, см. TerrainUv/HeightNormal прецедент)', () => {
-  it('vertexShader не содержит USE_WATER_WAVES — нулевой footprint на вершинном шейдере', () => {
-    expect(vert).not.toContain('USE_WATER_WAVES')
+describe('Смещение сетки низкого полёта', () => {
+  it('применяет ту же функцию высоты в вершинах и пикселях только при наличии детальной сетки', () => {
+    expect(vert).toContain('#ifdef USE_WATER_GRID')
+    expect(vert).toContain('waterOceanSurface(')
+    expect(vert).toContain('uWaterSwell')
+    expect(frag).toContain('uWaterSwell')
+    expect(vert).not.toContain('texture2D(uWaterNormalMap')
+    expect(stripGuardedBlock(vert, 'USE_WATER_GRID')).not.toContain('waterOceanSurface(')
   })
 })
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { resolveSlopeRanges, slopeRangeForPath } from '../../scripts/lib/slopeRangeFromDb'
+import { assertSlopeCoverage, resolveSlopeRanges, slopeRangeForPath, uniqueSlopeJobs } from '../../scripts/lib/slopeRangeFromDb'
 import type { IResource } from '@/core/models/types'
 
 const rows: IResource[] = [
@@ -13,6 +13,33 @@ const rowsAllDeclared: IResource[] = [
   { id: 2, resourceType: 'slope', lifecycle: 'streamable', path: 'b/b_slope.webp', slopeRange: 1 },
   { id: 3, resourceType: 'slope', lifecycle: 'streamable', path: 'c/c_slope.webp', slopeRange: 0.25 }
 ]
+
+describe('охват пересборки склонов', () => {
+  it('собирает общую карту один раз только для совпадающих исходных данных', () => {
+    const shared = {
+      actorId: 7, slopePath: 's.webp', heightPath: 'h.raw', radiusMeters: 6360000,
+      waterLevelMeters: 0, cavity: false
+    }
+    const second = { ...shared, actorId: 407 }
+    const other = { ...second, slopePath: 'other.webp', waterLevelMeters: 130 }
+    expect(uniqueSlopeJobs([shared, second, other])).toEqual([shared, other])
+    for (const change of [
+      { radiusMeters: 5000000 }, { heightPath: 'other.raw' }, { cavity: true },
+      { waterLevelMeters: undefined }, { waterLevelMeters: 130 }
+    ]) {
+      expect(() => uniqueSlopeJobs([shared, { ...second, ...change }])).toThrow(/s\.webp.*7.*407/)
+    }
+  })
+
+  it('расширяется с каталогом и до записи отклоняет пропуски и повторную запись карты', () => {
+    const jobs = rows.map(r => ({ slopePath: r.path }))
+    expect(() => assertSlopeCoverage(jobs, rows)).not.toThrow()
+    expect(() => assertSlopeCoverage(jobs.slice(1), rows.slice(1))).not.toThrow()
+    expect(() => assertSlopeCoverage(jobs.slice(1), rows)).toThrow(/a_slope/)
+    expect(() => assertSlopeCoverage([...jobs, jobs[0]], rows)).toThrow(/a_slope/)
+    expect(() => assertSlopeCoverage([], [])).toThrow()
+  })
+})
 
 describe('slopeRangeForPath', () => {
   it('возвращает объявленный диапазон', () => {

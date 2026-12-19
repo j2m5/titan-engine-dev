@@ -1,5 +1,6 @@
+import { resolveWaterCaps, type WaterCaps } from '@/core/terrain/waterRegions'
 import { ShaderMaterialParameters } from 'three/src/materials/ShaderMaterial'
-import { Color, CubeTexture, Texture, Uniform, ShaderMaterial, Vector2, NoBlending } from 'three'
+import { Color, CubeTexture, Texture, Uniform, ShaderMaterial, Vector2, Vector4, NoBlending } from 'three'
 import { AbstractShaderMaterial } from '@/core/materials/AbstractShaderMaterial'
 import { Actor } from '@/core/models/Actor'
 import { WaterShader } from '@/core/materials/shaders/WaterShader'
@@ -102,7 +103,9 @@ class WaterMaterial extends AbstractShaderMaterial {
   }
   public model: Actor
 
-  /** Снимок дефайнов конструирования — см. PlanetSurfaceMaterial.baseDefines, тот же приём. */
+  /** Области жидкости в локальных координатах тела. */
+  public readonly waterCaps?: WaterCaps
+  /** Снимок дефайнов конструирования — см. PlanetSurfaceMaterial.baseDefines. */
   private readonly baseDefines: Record<string, unknown>
 
   /** Гейт стриминговой slope-карты. Родная карта высот задаёт глубину на весь срок жизни материала. */
@@ -124,17 +127,11 @@ class WaterMaterial extends AbstractShaderMaterial {
    */
   private slopePath: string | undefined
 
-  /**
-   * Путь waterNormal-текстуры актора — резолвится ОДИН раз в конструкторе,
-   * та же экономия ORM-джойна, что и slopePath (см. её докблок): гейт
-   * USE_WATER_WAVES проверяется каждый активный кадр (updateMaterial),
-   * повторный `resources.where(...)` на каждый кадр был бы тем же найденным
-   * находкой ревью Task 4 расходом, только для второго ресурса.
-   */
+  /** Необязательная карта ряби. Путь сохраняется до следующей смены ресурсов. */
   private waterNormalPath: string | undefined
 
-  /** Последний известный гейт USE_WATER_WAVES — тот же приём, что hasSlopeDepth (needsUpdate только на фактической смене). */
-  private hasWaterWaves = false
+  /** Только для старого материала без карты высот. */
+  private hasMappedWaves = false
 
   /**
    * Проводка закатного тинта из реестра атмосфер — ТА ЖЕ, что у палубы
@@ -201,7 +198,7 @@ class WaterMaterial extends AbstractShaderMaterial {
     )
     this.waterSky = new WaterSkyBinding(this, atmosphereRegistry, atmosphereActorId, datumRadiusKm)
 
-    const { uniforms, defines, vertexShader, fragmentShader } = new WaterShader(this.model)
+    const { uniforms, defines, vertexShader, fragmentShader } = new WaterShader(this.model, bathymetry?.waterLevelMeters)
 
     this.uniforms = uniforms
     if (bathymetry) {
@@ -226,15 +223,19 @@ class WaterMaterial extends AbstractShaderMaterial {
 
     const useWaterReflection = skyboxTexture !== null && WATER_REFLECTION_ENABLED_BY_OWNER
 
+    const data = terrainDataOf(model)
+    const caps = resolveWaterCaps(data.waterRegions, this.model.getAttribute?.('name', '?') ?? '?')
+    this.waterCaps = caps
+    if (caps) this.uniforms.uWaterCaps = new Uniform(caps.map(c => new Vector4(...c)))
     this.baseDefines = {
+      ...(caps && { WATER_REGION_COUNT: String(caps.length) }),
       ...defines,
-      ...(bathymetry && { USE_WATER_DEPTH: '1', USE_WATER_HEIGHT: '1' }),
+      ...(bathymetry && { USE_WATER_DEPTH: '1', USE_WATER_HEIGHT: '1', USE_WATER_WAVES: '1', USE_WATER_GRID: '1' }),
       ...(useWaterReflection && { USE_WATER_REFLECTION: '1' }),
       ...(lightTint.active && { USE_LIGHT_TINT: '1' })
     }
     this.defines = { ...this.baseDefines }
     this.sceneCloudReceiver = bindSceneCloudReceiver(this, 'water')
-    const data = terrainDataOf(model)
     this.uniforms.sceneCloudAmbient.value = data.terrainAmbient ?? 0.15
     this.uniforms.sceneCloudAmbientSunRef.value = data.terrainAmbientSunRef ?? 0.3
   }
@@ -273,26 +274,26 @@ class WaterMaterial extends AbstractShaderMaterial {
 
     const useSlopeDepth = Boolean(slopeMap)
 
-    // waterNormal — независимый гейт (USE_WATER_WAVES), тот же ленивый
-    // стрим-паттерн, что slope: путь закеширован конструктором, текстура
-    // может догрузиться в resourceStorage в любой момент жизни оболочки.
+    // С картой высот сетка, зыбь и прибой существуют с первого кадра.
+    // Доставка текстуры ряби меняет только юниформ, без новой компиляции.
     const waterNormalMap: Texture | undefined = this.waterNormalPath
       ? resourceStorage.getTexture(this.waterNormalPath)
       : undefined
 
     this.uniforms.uWaterNormalMap.value = waterNormalMap ?? null
 
-    const useWaterWaves = Boolean(waterNormalMap)
+    this.uniforms.uWaterMappedWaves.value = Boolean(waterNormalMap)
+    const useMappedWaves = !nativeDepth && Boolean(waterNormalMap)
 
     // uTime — только от кадрового вызова (WaterSphere.onVisibleUpdate).
     // materialSync зовёт updateMaterial() без аргумента на событиях стримера —
     // время там неизвестно, писать 0 значило бы рвать фазу волн на кадр.
     if (elapsed !== undefined) this.uniforms.uTime.value = elapsed
 
-    if (useSlopeDepth === this.hasSlopeDepth && useWaterWaves === this.hasWaterWaves) return // ни один гейт не изменился — перекомпиляция не нужна
+    if (useSlopeDepth === this.hasSlopeDepth && useMappedWaves === this.hasMappedWaves) return
 
     this.hasSlopeDepth = useSlopeDepth
-    this.hasWaterWaves = useWaterWaves
+    this.hasMappedWaves = useMappedWaves
     this.rebuildDefines()
   }
 
@@ -301,7 +302,7 @@ class WaterMaterial extends AbstractShaderMaterial {
       ...this.baseDefines,
       ...sceneCloudReceiverDefines(this),
       ...(this.hasSlopeDepth && { USE_WATER_DEPTH: '1' }),
-      ...(this.hasWaterWaves && { USE_WATER_WAVES: '1' }),
+      ...(this.hasMappedWaves && { USE_WATER_WAVES: '1' }),
       // Пересборка от снимка стирает и дефайн тинта — он не про карты и живёт
       // своей синхронизацией (см. syncSunTint), поэтому восстанавливается
       // здесь же по текущей записи реестра.
@@ -349,7 +350,8 @@ class WaterMaterial extends AbstractShaderMaterial {
     if (!this.uniforms.uWaterHeightMap.value) this.setTexelSize(0, 0)
     this.uniforms.uWaterNormalMap.value = null
     this.hasSlopeDepth = false
-    this.hasWaterWaves = false
+    this.uniforms.uWaterMappedWaves.value = false
+    this.hasMappedWaves = false
     this.defines = { ...this.baseDefines, ...sceneCloudReceiverDefines(this) }
     // Снимок конструирования тинта не знает — проводка забывает запись, чтобы
     // ближайший syncSunTint увидел смену и вернул дефайн одним рекомпилом.

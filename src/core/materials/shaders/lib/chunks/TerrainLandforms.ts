@@ -129,6 +129,9 @@ export const terrainLandformFunctions = /* glsl */ `
                    * (1.0 - smoothstep(102000.0, 220000.0, meters))
                    * (1.0 - smoothstep(144.0, 400.0, footprint));
     #ifdef USE_WATER_EDGE
+    #ifdef WATER_REGION_COUNT
+      if (terrainInsideBasin)
+    #endif
       exposure *= smoothstep(0.0, 240.0, vHeightMeters - uWaterLevelMeters);
     #endif
     if (exposure <= 0.0) return;
@@ -197,6 +200,9 @@ export const terrainLandformFunctions = /* glsl */ `
     distantCliff(normalLocal, color, up, p, wind, slope, meters, footprint, layerWidth);
     float fade = 1.0 - smoothstep(14000.0, 55000.0, meters);
     #ifdef USE_WATER_EDGE
+    #ifdef WATER_REGION_COUNT
+      if (terrainInsideBasin)
+    #endif
       fade *= smoothstep(0.0, 65.0, vHeightMeters - uWaterLevelMeters);
     #endif
     if (fade <= 0.0) return;

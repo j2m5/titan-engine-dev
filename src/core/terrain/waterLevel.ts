@@ -30,7 +30,17 @@ export const WATER_SHALLOW_RANGE_METERS = 200
  * правды для всех трёх.
  */
 export function readWaterLevelMeters(model: Actor): number | undefined {
-  const value = readRenderingData<IPlanetRenderingObject>(model)?.waterLevelMeters
+  return finiteLevel(readRenderingData<IPlanetRenderingObject>(model)?.waterLevelMeters)
+}
 
+function finiteLevel(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+/**
+ * Запечённая глубина и нижняя граница атмосферы действуют на всём теле.
+ * При локальных озёрах за их пределами могут лежать более глубокие сухие впадины.
+ */
+export function globalWaterLevelMeters(data?: { waterLevelMeters?: unknown; waterRegions?: unknown }): number | undefined {
+  return data?.waterRegions === undefined ? finiteLevel(data?.waterLevelMeters) : undefined
 }

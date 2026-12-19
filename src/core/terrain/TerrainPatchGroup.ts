@@ -357,7 +357,11 @@ abstract class TerrainPatchGroup extends Group {
     this.updateWorldMatrix(true, false)
 
     const cameraLocal = this.worldToLocal(ctx.camera.getWorldPosition(this.cameraWorldScratch))
+    this.updatePatchTree(ctx, cameraLocal)
+  }
 
+  /** A surface with a local mesh can suspend LOD without pausing its material or frame transforms. */
+  protected updatePatchTree(ctx: UpdateContext, cameraLocal: Vector3): void {
     this.viewProjScratch.multiplyMatrices(ctx.camera.projectionMatrix, ctx.camera.matrixWorldInverse)
     this.viewProjScratch.multiply(this.matrixWorld)
     this.frustumScratch.setFromProjectionMatrix(this.viewProjScratch)

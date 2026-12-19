@@ -1,11 +1,16 @@
 import process from 'node:process'
 import { readFile } from 'node:fs/promises'
 import sharp from 'sharp'
+import { resolveWaterCaps } from '@/core/terrain/waterRegions'
 import { parseHeightMap } from '@/core/terrain/heightMapFormat'
 import { argument } from './lib/cliArguments'
-import { confusionCounts, otsuThreshold, precisionRecallF1, resampleNearest } from './lib/waterLevelMeasure'
+import { confusionCounts, measureWaterArea, otsuThreshold, precisionRecallF1, resampleNearest } from './lib/waterLevelMeasure'
 
 /**
+ * По площади на сфере, без диффуза
+ * npm run measure:water-level -- --height <карта.raw> --coverage 70
+ * npm run measure:water-level -- --height <карта.raw> --level -3350 --regions "[[90,0,38]]"
+ *
  * Замер уровня воды тела по корреляции диффуза с картой высот — для тел без
  * DEM, где height синтезирован ИЗ ТОГО ЖЕ диффуза (see `batch-synth-heightmaps.ts`):
  * «тёмное/синее ↔ низкое» ожидается корреляцией синтеза, но знак (bump-sign)
@@ -47,8 +52,15 @@ const diffusePath: string | undefined = argument('diffuse')
 const heightPath: string | undefined = argument('height')
 const levelsArg = argument('levels')
 
-if (!diffusePath || !heightPath) {
-  console.error('Нужны --diffuse <файл диффуза> и --height <файл .raw TEHM>')
+const hasTarget = process.argv.includes('--coverage')
+const hasLevel = process.argv.includes('--level')
+const hasRegions = process.argv.includes('--regions')
+const byArea = hasTarget || hasLevel || hasRegions
+
+if (!heightPath || (byArea ? hasTarget === hasLevel || diffusePath || levelsArg : !diffusePath)) {
+  console.error('Укажите --height <карта.raw> и один режим измерения')
+  console.error('  --coverage <процент> или --level <метры>, при необходимости --regions <JSON>')
+  console.error('  --diffuse <файл диффуза> [--levels <перцентили через запятую>]')
   process.exit(1)
 }
 
@@ -71,12 +83,24 @@ function percentileOf(sortedAscending: Float64Array, p: number): number {
 }
 
 async function main(): Promise<void> {
+  const raw = await readFile(heightPath!)
+  const map = parseHeightMap(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer)
+
+  if (byArea) {
+    const value = Number(argument(hasTarget ? 'coverage' : 'level')?.trim() || NaN)
+    const waterRegions = hasRegions ? JSON.parse(argument('regions') ?? 'null') as unknown : undefined
+    const caps = resolveWaterCaps(waterRegions, '--regions')
+    const area = measureWaterArea(map, hasTarget ? { targetPercent: value } : { levelMeters: value }, caps)
+    console.log(`Площадь жидкости на сфере при уровне ${area.levelMeters.toFixed(4)} м — ${area.percent.toFixed(4)}%`)
+    if (caps) console.log(`Указанные области занимают ${area.maxPercent.toFixed(4)}% поверхности`)
+    if (hasTarget) console.log(`Ближайшее заполнение к ${value}% на сетке ${map.width} × ${map.height}`)
+    console.log(JSON.stringify({ waterLevelMeters: area.levelMeters, waterRegions }))
+    return
+  }
+
   const { data: diffuseData, info } = await sharp(diffusePath!, { limitInputPixels: false })
     .raw()
     .toBuffer({ resolveWithObject: true })
-
-  const raw = await readFile(heightPath!)
-  const map = parseHeightMap(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer)
 
   const diffuseResampled = resampleNearest(diffuseData, info.width, info.height, info.channels, map.width, map.height)
   const channels = info.channels
@@ -147,7 +171,7 @@ async function main(): Promise<void> {
     rows.map((row) => ({
       перцентиль: row.percentile,
       'L, м': row.levelMeters.toFixed(1),
-      'доля воды при L': `${(row.predictedWaterFraction * 100).toFixed(2)}%`,
+      'доля пикселей при L': `${(row.predictedWaterFraction * 100).toFixed(2)}%`,
       precision: row.precision.toFixed(4),
       recall: row.recall.toFixed(4),
       F1: row.f1.toFixed(4)
@@ -159,7 +183,7 @@ async function main(): Promise<void> {
   console.log(
     `\nЛучший уровень: L=${best.levelMeters.toFixed(1)} м (перцентиль ${best.percentile}), ` +
       `F1=${best.f1.toFixed(4)}, precision=${best.precision.toFixed(4)}, recall=${best.recall.toFixed(4)}, ` +
-      `доля воды на теле при L=${(best.predictedWaterFraction * 100).toFixed(2)}%`
+      `доля водных пикселей при L=${(best.predictedWaterFraction * 100).toFixed(2)}%`
   )
 
   if (best.f1 < 0.5) {

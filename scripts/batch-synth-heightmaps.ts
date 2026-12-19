@@ -145,8 +145,8 @@ const LOCAL_TEXTURES_ROOT = 'storage/local/textures/planets'
  * на семь ПЕР-ТЕЛО генераций — общий бюджет 0.7% радиуса I (1740 км),
  * откалиброванный под неё height/slope, давал VII (175 км) 577% ЕЁ бюджета.
  * Пути и радиусы — константы из инвентаризации/resources.ts, БД не читается.
- * Тела с водой (waterLevelMeters в БД — Земля, Явин IV) сюда НЕ входят: их
- * slope-карта несёт канал A и собирается только `build:slopemaps-all`.
+ * Земля и Явин IV собирают глобальную глубину в канале A через build:slopemaps-all.
+ * У Титана локальные озёра. Им достаточно исходной карты высот и обычных RGB-уклонов.
  */
 const BODIES: readonly BodyGeneration[] = [
   {

@@ -1,9 +1,17 @@
 import { RenderingObjects } from '@storage/database'
-import { IRenderingObject } from '@/core/models/types'
+import type { IRenderingObject } from '@/core/models/types'
 import { describe, expect, it } from 'vitest'
 import { resolveWaterFoamParams } from '@/core/terrain/waterFoamParams'
+import { resolveWaterProfile } from '@/core/terrain/waterProfile'
+import { resolveWaterSurfaceParams } from '@/core/terrain/waterSurfaceParams'
+import { resolveWaterCaps } from '@/core/terrain/waterRegions'
 
 const FOAM_KEYS = [
+  'waterProfile',
+  'waterRegions',
+  'waterSedimentColor',
+  'waterBankColor',
+  'waterSwell',
   'waterFoamStrength',
   'waterFoamShoreMeters',
   'waterFoamSurfStrength',
@@ -27,13 +35,15 @@ describe('Данные пены прибоя и мокрой кромки', () =
     expect(offenders).toEqual([])
   })
 
-  it('у тел с уровнем воды заданные ручки проходят резолвер; на сегодня ручки не проставлены (дефолты глобальные)', () => {
+  it('у всех тел с жидкой поверхностью корректные параметры пены и мокрого берега', () => {
     const water = RenderingObjects.filter((row: IRenderingObject): boolean => dataOf(row)?.waterLevelMeters !== undefined)
-    expect(water.length).toBe(2) // Земля, Явин IV
+    expect(water.map(row => row.actorId)).toEqual(expect.arrayContaining([7, 29, 83]))
     for (const row of water) {
-      expect(() => resolveWaterFoamParams(dataOf(row), `actorId ${row.actorId}`)).not.toThrow()
+      const context = `actorId ${row.actorId}`
+      const profile = resolveWaterProfile(row.data, context)
+      expect(() => resolveWaterCaps(profile.waterRegions, context)).not.toThrow()
+      expect(() => resolveWaterFoamParams(profile, context)).not.toThrow()
+      expect(() => resolveWaterSurfaceParams(profile, context)).not.toThrow()
     }
-    const withFoam = water.filter((row: IRenderingObject): boolean => FOAM_KEYS.some((key: string): boolean => dataOf(row)?.[key] !== undefined))
-    expect(withFoam).toEqual([])
   })
 })

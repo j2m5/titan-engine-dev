@@ -48,7 +48,7 @@ export function checkFoamLighting({ material, read, setView }: FoamContext) {
       // Exercise the real coverage expression at an exact zero gain as well.
       shader = replace(shader, 'if (uFoamStrength > 0.0 && uSlopeTexelMeters.y > 0.0) {', 'if (uSlopeTexelMeters.y > 0.0) {')
       shader = replace(shader, 'float distFootprint = fwidth(dist);', 'dist = 0.0; float distFootprint = fwidth(dist);')
-      shader = replace(shader, 'foam *= mix(1.0 - FOAM_TEAR, 1.0, smoothstep(0.3, 0.7, noise + 0.3 * foam));',
+      shader = replace(shader, 'foam = waterSurf(posM, dist, depthMeters, waveFootprint, distFootprint, t);',
         'foam = 0.75; foamWeight = 1.0;')
       shader = replace(shader, 'color = mix(color, foamLit, foam);', 'auditFoam = foamLit; auditCoverage = foam; color = mix(color, foamLit, foam);')
       shader = replace(shader, 'oceanPremul = mix(oceanPremul, oceanFoamLit, oceanFoam);', 'auditNearFoam = oceanFoamLit; oceanPremul = mix(oceanPremul, oceanFoamLit, oceanFoam);')

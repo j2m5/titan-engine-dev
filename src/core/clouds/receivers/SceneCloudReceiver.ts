@@ -54,7 +54,7 @@ export function sceneCloudReceiverDefines(material: ShaderMaterial): Record<stri
 
 export function bindSceneCloudReceiver(
   material: ShaderMaterial,
-  _kind: 'sphere' | 'terrain' | 'water'
+  kind: 'sphere' | 'terrain' | 'water'
 ): SceneCloudReceiver {
   const shader = `${sceneCloudMapGLSL}\n${shadowSource()}`
   if (material.fragmentShader.split('void main()').length !== 2)
@@ -66,6 +66,7 @@ export function bindSceneCloudReceiver(
   neutral.needsUpdate = noise.needsUpdate = true
   let u = material.uniforms
   const values = {
+    ...(kind === 'water' && { sceneCloudReflection: null, sceneCloudReflectionRadius: 0 }),
     sceneCloudFarEnabled: false,
     sceneCloudHasFrame: false,
     sceneCloudMap: null,
@@ -234,6 +235,13 @@ export function bindSceneCloudReceiver(
       clearShadow()
       near = !!(frame && output && frame.serial === output.frame.serial && frame.actorId === output.frame.actorId)
       u.sceneCloudHasFrame.value = frame !== null
+      // Borrow the matching premultiplied image only between volume rendering
+      // and the near endpoint. It belongs to the cloud backend.
+      if (kind === 'water') {
+        u.sceneCloudReflection.value = near ? output!.overlay : null
+        u.sceneCloudReflectionRadius.value = near && frame?.cloudLayerMeters !== undefined
+          ? frame.datumRadiusMeters + frame.cloudLayerMeters : 0
+      }
       if (frame) {
         u.sceneCloudViewToLocal.value.copy(frame.camera.matrixWorld)
         u.sceneCloudLocalToPlanet.value.makeRotationFromQuaternion(frame.planetRotation).invert()
@@ -283,6 +291,10 @@ export function bindSceneCloudReceiver(
       u.sceneCloudMap.value = null
       u.sceneCloudColorMap.value = null
       u.sceneCloudHasFrame.value = false
+      if (kind === 'water') {
+        u.sceneCloudReflection.value = null
+        u.sceneCloudReflectionRadius.value = 0
+      }
       neutral.dispose()
       noise.dispose()
       nearMaterial?.dispose()

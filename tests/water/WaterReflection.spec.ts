@@ -558,20 +558,7 @@ describe('Паритет: без USE_WATER_REFLECTION компилируемый
   })
 })
 
-// Находка ревью фикс-раунда 1 №5: закрыта устранением vWorldPosition (№2) —
-// вершинник больше НЕ несёт ни одной строки Task 2 ни в каком режиме, класс
-// «безусловная правка вершинника проскакивает мимо паритетных тестов»
-// закрыт структурно (нечего страховать stripGuardedBlock'ом — снимать
-// нечего), но страж по образцу фрагментного всё равно заведён явно, чтобы
-// будущая правка вершинника не проскочила молча.
-//
-// Снимок ОБНОВЛЁН аркой «тинт солнца для воды»: vLocalLightDirection считается
-// БЕЗУСЛОВНО (те же строки, что у палубы — TerrainShaderTemplate; гейтить
-// вершинник отдельно от палубы значило бы развести два одинаковых по смыслу
-// шейдера). Это осознанная правка вершинника, страж её и поймал.
-//
-// Снимок зеркалит водный вершинник ПОСЛЕ диеты атрибутов патча: атрибута
-// normal нет, направление вершины — normalize(position + patchCenter).
+// Проверяем базовый путь. Вычисление координат детальной сетки проверяется отдельно в WaterWaves.
 const BASELINE_VERTEX_SHADER = `
     precision highp float;
 
@@ -588,16 +575,17 @@ const BASELINE_VERTEX_SHADER = `
     varying vec3 vLocalViewDir;
     varying vec3 vDetailPos;
 
-    // Водная оболочка — всегда патчи кубосферы (тот же TerrainPatchPool, что и
-    // у рельефа): атрибут normal снят, центр патча приходит инстансным
-    // атрибутом (один элемент на патч), гейта не нужно.
+    // Удалённые патчи кубосферы передают центр и обёрнутый домен ряби атрибутами.
     attribute vec3 patchCenter;
     // Смещение патча center − k·W (WATER_DETAIL_WRAP), юниты сцены: домен мелкой ряби — position + detailOrigin.
     attribute vec3 detailOrigin;
 
     void main() {
-      vec4 worldPosition = modelMatrix * vec4(position, 1.0);
-      vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+      vec3 localPosition = position;
+      vec3 vertexDir = normalize(position + patchCenter);
+      vDetailPos = position + detailOrigin;
+      vec4 worldPosition = modelMatrix * vec4(localPosition, 1.0);
+      vec4 mvPosition = modelViewMatrix * vec4(localPosition, 1.0);
       gl_Position = projectionMatrix * mvPosition;
 
       // Направление ОТ солнца к фрагменту в body-локальных осях — вход μ_s
@@ -607,21 +595,9 @@ const BASELINE_VERTEX_SHADER = `
       vec3 localLightDirection = transpose(mat3(modelMatrix)) * worldLightDirection;
       vec4 viewLightDirection = viewMatrix * vec4(lightPosition, 1.0);
 
-      // Нормаль воды = dir̂ (аналитическая, не из карты): патчи водной
-      // оболочки строит то же ядро buildTerrainPatchArrays, что и рельеф —
-      // направление вершины радиально всегда и восстанавливается из
-      // RTC-позиции и центра патча (см. terrainPatchGeometry.ts), волны
-      // и рябь наклоняют нормаль во фрагментнике (waveNormal), не здесь.
-      // vNormal — уже готовый view-space dir̂ для Френеля во фрагментнике.
-      //
-      // Body-локальное радиальное направление — отдельно, для терраформного
-      // UV (канал A той же slope-карты, что и суша): та же конвенция vLocalDir,
-      // что у TerrainShaderTemplate — без матриц, тот же vertexDir.
-      vec3 vertexDir = normalize(position + patchCenter);
-
+      // Радиальное направление для UV и угла наблюдения. Наклон волн вычисляется попиксельно.
       vNormal = normalize(normalMatrix * vertexDir);
       vLocalDir = vertexDir;
-      vDetailPos = position + detailOrigin;
       vViewLightDirection = normalize(viewLightDirection.xyz - mvPosition.xyz);
       vLocalLightDirection = localLightDirection;
       // Взгляд в системе тела нужен для отражения неба на ближнем океане.
@@ -632,9 +608,10 @@ const BASELINE_VERTEX_SHADER = `
     }
   `
 
-describe('Паритет вершинника: снимок БЕЗУСЛОВНЫЙ (находка ревью фикс-раунда 1 №5)', () => {
-  it('вершинник равен текущему снимку — любая незаявленная правка RED', () => {
-    expect(normalizeBlankLines(vert)).toBe(normalizeBlankLines(BASELINE_VERTEX_SHADER))
+describe('Паритет вершинного шейдера дальней оболочки', () => {
+  it('путь без детальной сетки сохраняет согласованный набор атрибутов и преобразований', () => {
+    const remote = stripGuardedBlock(vert, 'USE_WATER_GRID')
+    expect(normalizeBlankLines(remote)).toBe(normalizeBlankLines(BASELINE_VERTEX_SHADER))
   })
 })
 

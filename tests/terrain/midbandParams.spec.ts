@@ -98,6 +98,19 @@ describe('midbandParams: ручки геометрии средней полос
     expect(() => resolveMidbandParams({ landform: 'unknown' }, 'Mars')).toThrow(/Mars.*landform/)
   })
 
+  it('водные бассейны входят в ключ поля, передаются в воркер и проверяются до построения', () => {
+    const data = { waterLevelMeters: 0 }
+    const lake = resolveMidbandParams({ ...data, waterRegions: [[60, 200, 8]] }, 'lake')
+    expect(midbandCacheKey(lake)).not.toBe(midbandCacheKey(resolveMidbandParams(data, 'ocean')))
+    expect(midbandCacheKey(lake)).not.toBe(midbandCacheKey(
+      resolveMidbandParams({ ...data, waterRegions: [[60, 200, 9]] }, 'other')
+    ))
+    expect(midbandCacheKey(structuredClone(lake))).toBe(midbandCacheKey(lake))
+    for (const waterRegions of [[], null, [1], [[91, 0, 12]], [[0, NaN, 55]], [[45, 70]], [[0, 0, 0]], [[0, 0, 181]]]) {
+      expect(() => resolveMidbandParams({ ...data, waterRegions }, 'lake')).toThrow(/waterRegions/)
+    }
+  })
+
   it('waterLevelMeters и midbandWaterFadeMeters: из data, дефолт null; входят в ключ кеша', () => {
     const p = resolveMidbandParams({ waterLevelMeters: -667.2, midbandWaterFadeMeters: 120 }, 'x')
     expect(p.waterLevelMeters).toBe(-667.2)

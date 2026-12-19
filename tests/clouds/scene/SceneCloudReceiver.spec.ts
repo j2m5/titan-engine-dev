@@ -28,7 +28,7 @@ const map: SurfaceCloudMap = {
   mapping: { frame: 'planet-fixed', projection: 'equirectangular', longitudeOffsetRadians: 0.2 },
   color: { kind: 'constant', srgb: [1, 1, 1] }
 }
-function fixture() {
+function fixture(kind: 'sphere' | 'water' = 'sphere') {
   const camera = new PerspectiveCamera(45, 1, 1, 1e8)
   camera.position.set(0, 0, 7e6)
   camera.updateMatrixWorld()
@@ -66,7 +66,7 @@ function fixture() {
     }
   }
   const material = new ShaderMaterial({ vertexShader: 'void main() {}', fragmentShader: 'void main() {}' })
-  return { frame, output, material, receiver: bindSceneCloudReceiver(material, 'sphere') }
+  return { frame, output, material, receiver: bindSceneCloudReceiver(material, kind) }
 }
 describe('scene cloud receiver endpoints', () => {
   it('rejects a missing live shadow count even when the previous layout was valid', () => {
@@ -356,6 +356,27 @@ describe('scene cloud receiver endpoints', () => {
     expect(f.material.uniforms.sceneCloudEncoding.value).toBe(1)
     f.receiver.dispose()
   })
+  it('only water borrows the active cloud image and releases stale frames without destroying it', () => {
+    const f = fixture('water')
+    const sphere = fixture()
+    expect(sphere.material.uniforms.sceneCloudReflection).toBeUndefined()
+    const near = f.receiver.getEndpointMaterial('near')
+    const overlay = f.output.overlay
+    let disposed = false
+    overlay.addEventListener('dispose', () => { disposed = true })
+    f.receiver.setEndpoint({ ...f.frame, cloudLayerMeters: 2800 }, f.output)
+    expect(near.uniforms.sceneCloudReflection.value).toBe(overlay)
+    expect(near.uniforms.sceneCloudReflectionRadius.value).toBe(6373800)
+    f.receiver.setEndpoint({ ...f.frame, serial: 8 }, f.output)
+    expect(near.uniforms.sceneCloudReflection.value).toBeNull()
+    expect(near.uniforms.sceneCloudReflectionRadius.value).toBe(0)
+    f.receiver.setEndpoint({ ...f.frame, cloudLayerMeters: 2800 }, f.output)
+    f.receiver.dispose()
+    sphere.receiver.dispose()
+    expect(near.uniforms.sceneCloudReflection.value).toBeNull()
+    expect(disposed).toBe(false)
+  })
+
   it('selects a clean near endpoint when the matching output intentionally has no shadow', () => {
     const f = fixture()
     f.receiver.setFarMap(map, new Texture())

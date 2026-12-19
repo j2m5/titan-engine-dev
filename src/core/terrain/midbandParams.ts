@@ -1,6 +1,7 @@
 import type { Actor } from '@/core/models/Actor'
 import type { IPlanetRenderingObject } from '@/core/models/types'
 import { terrainDataOf } from '@/core/terrain/terrainClassPresets'
+import { resolveWaterCaps, type WaterCaps } from './waterRegions'
 import { isLandform } from './landformProfiles'
 
 /** Параметры средней полосы и геометрических уступов; переопределяются данными тела. */
@@ -29,6 +30,7 @@ export interface MidbandParams {
   midbandShade: number
   /** Уровень воды тела, метры над референсом; null — воды нет, огибающая от уровня не зависит. */
   waterLevelMeters: number | null
+  waterCaps?: WaterCaps
   /** Ширина затухания полосы у уровня воды, метры; null — 2·A₀ (две амплитуды базовой октавы). */
   midbandWaterFadeMeters: number | null
 }
@@ -54,7 +56,7 @@ const MIN_WAVELENGTH_METERS = 800
 const MAX_WAVELENGTH_METERS = 3000
 const TEXEL_TO_WAVELENGTH = 1.2
 
-type Raw = { [K in keyof MidbandParams]?: unknown }
+type Raw = { [K in keyof MidbandParams | 'waterRegions']?: unknown }
 
 export function resolveMidbandParams(data: unknown, context: string, actorId = 0): MidbandParams {
   const raw = (data ?? {}) as Raw
@@ -111,6 +113,7 @@ export function resolveMidbandParams(data: unknown, context: string, actorId = 0
     midbandWarp: num('midbandWarp', MIDBAND_DEFAULTS.midbandWarp),
     midbandShade: num('midbandShade', MIDBAND_DEFAULTS.midbandShade),
     waterLevelMeters,
+    ...(raw.waterRegions !== undefined && { waterCaps: resolveWaterCaps(raw.waterRegions, context) }),
     midbandWaterFadeMeters
   }
 
@@ -164,6 +167,7 @@ export function midbandCacheKey(params: MidbandParams): string {
     params.midbandRidge,
     params.midbandWarp,
     params.waterLevelMeters ?? 'dry',
+    ...(params.waterCaps ? [params.waterCaps.join('/')] : []),
     params.midbandWaterFadeMeters ?? 'auto'
   ].join('|')
 }

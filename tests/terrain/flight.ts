@@ -8,7 +8,7 @@ import { collectColliders } from '@/core/services/CameraCollision'
 import { engineStore } from '@/ui/mobx/EngineStore'
 import { settingsStore } from '@/ui/mobx/SettingsStore'
 import { iceGroups, iceNames, iceSites } from './iceSites'
-import { coursePose, routes, slug, worlds, type Route } from './flightCourse'
+import { coursePose, flightSurface, routes, slug, worlds, type Route } from './flightCourse'
 
 const meter = toThreeJSUnits(0.001)
 const frame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve))
@@ -181,7 +181,7 @@ async function start() {
     ice.classList.toggle('active', icy)
     worldsNav.replaceChildren(...Object.entries(worlds)
       .filter(([body]) => !Object.hasOwn(iceSites, body))
-      .map(([body, name]) => link(body.toLowerCase() + '/low', name, body === route.body)), ice)
+      .map(([body, name]) => link(slug(body as Route['body']) + '/low', name, body === route.body)), ice)
     clock.setEpoch(route.epoch)
     await frame()
     await frame()
@@ -204,7 +204,7 @@ async function start() {
       if (surface) {
         const field = collectColliders([surface])[0]?.heightField
         if (!field) throw new Error('Карта высот недоступна.')
-        const ground = (dir: Vector3) => field.surfaceRadiusUnits(dir)
+        const ground = (dir: Vector3) => flightSurface(field, dir)
         const aim = (t: number) => {
           const { eye, target, up } = coursePose(route, ground, t)
           setPose(surface.localToWorld(eye), surface.localToWorld(target), up.transformDirection(surface.matrixWorld))

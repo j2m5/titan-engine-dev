@@ -133,11 +133,11 @@ export class MidbandField {
     this.waterFadeMeters = params.waterLevelMeters === null ? 0 : (params.midbandWaterFadeMeters ?? 2 * amplitudes[0])
   }
 
-  public envelope(e: MidbandEnvelope, mapMeters: number): number {
+  public envelope(e: MidbandEnvelope, mapMeters: number | null): number {
     const slope = Math.min(1, Math.max(0, e.slopeTan / this.params.midbandSlopeRef))
     const ridge = this.params.midbandRidge * Math.max(0, e.curvature)
     const base = Math.min(MIDBAND_ENVELOPE_MAX, Math.max(0, this.params.midbandFlat + slope + ridge))
-    if (this.params.waterLevelMeters === null) return base
+    if (this.params.waterLevelMeters === null || mapMeters === null) return base
 
     // у уреза полоса гаснет: кайма пены и мокрая кромка идут по карте, урез обязан совпасть с ними
     return base * smoothstep(0, this.waterFadeMeters, Math.abs(mapMeters - this.params.waterLevelMeters))
@@ -157,7 +157,7 @@ export class MidbandField {
     dirY: number,
     dirZ: number,
     e: MidbandEnvelope,
-    mapMeters: number,
+    mapMeters: number | null,
     out: MidbandSample,
     stepMeters: number = 0,
     /** Производная огибающей по дуге вдоль E/N, 1/м: член ∂env·B наклона (переменная огибающая). */

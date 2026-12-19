@@ -1,7 +1,7 @@
-import { CubeTexture, Mesh, type PerspectiveCamera, type WebGLRenderer } from 'three'
+import { CubeTexture, Mesh, type Vector3, type WebGLRenderer } from 'three'
 import { Actor } from '@/core/models/Actor'
 import { TerrainPatchGroup } from '@/core/terrain/TerrainPatchGroup'
-import { WATER_DETAIL_WRAP } from '@/core/terrain/detailWrap'
+import { WATER_DETAIL_WRAP, wrapIndex, wrappedComponent } from '@/core/terrain/detailWrap'
 import { constantHeightField } from '@/core/terrain/constantHeightField'
 import type { HeightMapData } from '@/core/terrain/heightMapFormat'
 import { WaterMaterial } from '@/core/renderables/Water/WaterMaterial'
@@ -10,6 +10,12 @@ import type { AtmosphereRegistry } from '@/core/services/AtmosphereRegistry'
 import { TerrainSphere } from '@/core/renderables/TerrainSphere'
 import { WaterDryLandOcclusion } from './WaterDryLandOcclusion'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
+import { waterRegion } from '@/core/terrain/waterRegions'
+import { WATER_REFLECTION_VIEW_METERS, WaterReflectionBounds } from '@/core/terrain/waterReflectionBounds'
+import { createWaterGrid, gridAltitudeLimit } from './WaterGrid'
+
+const METER = toThreeJSUnits(0.001)
+const AXES = ['x', 'y', 'z'] as const
 
 /**
  * Вода прозрачна и живёт в прозрачной очереди; отрицательный renderOrder
@@ -40,44 +46,20 @@ export const WATER_RENDER_ORDER = -1
 export const WATER_MAX_LIVE_PATCHES = 256
 
 /**
- * Водная оболочка — кубосфера БЕЗ смещения (константное поле «уровень»),
- * радиуса R+уровень (уровень может быть отрицательным — например, Явин IV
- * −667.2 м, см. измерение Task 2). Квадродерево/пул/юбки — TerrainPatchGroup,
- * общая база с TerrainSphere (см. её докблок про инвариант «без дыр» и
- * владение пулом); здесь только то, что отличает воду: свой материал
- * (WaterMaterial — цвет/Френель/мелководье, см. её докблок), renderOrder до
- * атмосферы (см. WATER_RENDER_ORDER), свой
- * (меньший) потолок пула (см. WATER_MAX_LIVE_PATCHES), патчи некликабельны
- * (вода не должна перехватывать выбор актора у рельефа под ней —
- * resolveCrosshairAnchor и клик-рейкаст собирают кандидатов по
- * userData.clickable===true, патч воды в эту выборку не попадает вовсе,
- * клик проходит сквозь него к рельефу).
- *
- * Дерево у константного поля делится ПО КРИВИЗНЕ СФЕРЫ, не по амплитуде
- * рельефа (которой у воды нет): `constantHeightField` возвращает провис
- * хорды ДИАГОНАЛИ мешевой ячейки уровня (не осевого шага — см. её докблок,
- * фикс-раунд 2) вместо честного p99 размаха высот — числитель SSE ненулевой
- * и убывает с глубиной уровня, отбор самотерминируется в фактической
- * SSE-метрике selectTerrainNodes БЕЗ отдельной ручки (крупное тело делит
- * глубже, мелкое — мельче, из космоса везде 24 листа — SSE MIN_LEVEL уже
- * ниже порога). До фикс-раунда 1 ε константного поля был тождественно 0 —
- * SSE не пробивал порог НИКОГДА, дерево оставалось на MIN_LEVEL везде:
- * посадка на воду видела гранёную поверхность в сотни метров провиса вместо
- * аналитического пола коллизии. Фикс-раунд 1 брал только осевой шаг ячейки,
- * что занижало провис вдвое против фактического худшего ребра (диагонали,
- * по которой триангулируется квад) — фикс-раунд 2 это закрыл.
- *
- * Юбки при этом не лишние: щели уровней у кубосферы дают сами стыки граней
- * куба даже на одном уровне (тесселяция соседних патчей не обязана совпадать
- * через угол грани), плюс теперь и реальные split/merge переходы между
- * уровнями (см. выше) — юбка закрывает и то, и другое как обычно.
+ * Вдали видна кубосфера радиуса R + уровень. Постоянное поле делит
+ * дерево по кривизне шара, юбки закрывают щели между уровнями.
+ * Вблизи общим материалом рисуется единственная сетка от точки под
+ * камерой до горизонта. Вершины смещаются в метрах вдоль радиуса.
+ * Патчи и сетка пропускают клики к грунту под водой.
  */
 class WaterSphere extends TerrainPatchGroup {
   public model: Actor
   private readonly sharedMaterial: WaterMaterial
   private readonly dryLandOcclusion = new WaterDryLandOcclusion()
-  private readonly dryHidden = new Set<Mesh>()
+  private readonly hiddenPatches = new Set<Mesh>()
+  private grid?: Mesh
   private readonly waterRadiusUnits: number
+  private reflectionBounds?: WaterReflectionBounds
 
   /**
    * `skyboxTexture` — кубмапа фона сценария (арка water-shader, Task 2),
@@ -104,6 +86,7 @@ class WaterSphere extends TerrainPatchGroup {
     this.model = model
     this.sharedMaterial = sharedMaterial
     this.waterRadiusUnits = toThreeJSUnits(radiusKm + waterLevelMeters / 1000)
+    if (heightMap) this.reflectionBounds = new WaterReflectionBounds(heightMap, this.waterRadiusUnits / METER, waterLevelMeters)
 
     this.name = this.model.getAttribute('name', '') + 'Water'
     this.userData.type = 'water'
@@ -115,21 +98,88 @@ class WaterSphere extends TerrainPatchGroup {
     return this.sharedMaterial
   }
 
-  public override updateView(camera: PerspectiveCamera): void {
-    // Restore only the patches this optimisation hid. The normal LOD update
-    // then performs its swaps/morphs before the next independent certificate.
-    for (const mesh of this.dryHidden) if (mesh.parent === this) mesh.visible = true
-    this.dryHidden.clear()
-    super.updateView(camera)
-    if (!(this.parent instanceof TerrainSphere) || !this.visible ||
-      this.position.lengthSq() !== 0 || this.quaternion.x !== 0 || this.quaternion.y !== 0 ||
-      this.quaternion.z !== 0 || this.quaternion.w !== 1 || this.scale.x !== 1 || this.scale.y !== 1 || this.scale.z !== 1 ||
-      !this.dryLandOcclusion.covers(this.parent, camera, this.waterRadiusUnits)) return
-    for (const child of this.children) {
-      if (child instanceof Mesh && child.visible) {
-        child.visible = false
-        this.dryHidden.add(child)
+  public override get settled(): boolean {
+    return this.grid?.visible ? this.ready && !this.disposed : super.settled
+  }
+
+  protected override updatePatchTree(ctx: UpdateContext, cameraLocal: Vector3): void {
+    const radius = this.waterRadiusUnits / METER
+    const distance = cameraLocal.length()
+    const altitude = (distance - this.waterRadiusUnits) / METER
+    const limit = gridAltitudeLimit(radius)
+    const useGrid = altitude > 0 && altitude < limit && this.sharedMaterial.defines.USE_WATER_GRID !== undefined
+    if (this.grid) this.grid.visible = false
+    this.sharedMaterial.uniforms.uWaterTerrainMap.value =
+      this.parent instanceof TerrainSphere ? this.parent.material.uniforms.diffuseMap.value : null
+    this.sharedMaterial.uniforms.uWaterGrid.value.w = 0
+
+    // Keep the last complete shell. Resume refinement while it is still
+    // hidden on ascent, so an ordinary transition already has a warm LOD.
+    if (!useGrid || altitude > 0.72 * limit) {
+      for (const mesh of this.hiddenPatches) if (mesh.parent === this) mesh.visible = true
+      this.hiddenPatches.clear()
+      super.updatePatchTree(ctx, cameraLocal)
+    }
+    if (distance <= 0) return
+    const up = cameraLocal.divideScalar(distance)
+    const chord = Math.sqrt(Math.max(0, 2 * altitude / (radius + altitude)))
+    // An entire hemisphere of dry valleys can be lower than the lake level.
+    const outside = waterRegion(this.sharedMaterial.waterCaps, up, chord + 1e-5) < 0
+    const covered = outside || (this.parent instanceof TerrainSphere &&
+      this.position.lengthSq() === 0 && this.quaternion.x === 0 && this.quaternion.y === 0 &&
+      this.quaternion.z === 0 && this.quaternion.w === 1 && this.scale.x === 1 && this.scale.y === 1 && this.scale.z === 1 &&
+      this.dryLandOcclusion.covers(this.parent, ctx.camera, this.waterRadiusUnits))
+    if (!covered && this.sharedMaterial.defines.USE_WATER_GRID !== undefined) {
+      this.setWaterFrame(up, useGrid ? radius : 0, altitude)
+    }
+    if (!covered && !useGrid) return
+    if (!this.hiddenPatches.size) {
+      for (const child of this.children) {
+        if (child instanceof Mesh && child.visible) {
+          child.visible = false
+          this.hiddenPatches.add(child)
+        }
       }
+    }
+    if (covered) return
+    if (!this.grid) {
+      this.grid = new Mesh(createWaterGrid(radius), this.sharedMaterial)
+      this.grid.frustumCulled = false // tangent coordinates are projected in the vertex shader
+      this.configurePatchMesh(this.grid)
+      this.add(this.grid)
+    }
+    this.grid.visible = true
+    this.grid.position.copy(up).multiplyScalar(this.waterRadiusUnits)
+    const u = this.sharedMaterial.uniforms
+    // Subtract whole wrap periods in double precision before upload. Detail
+    // stays fixed to the planet while the sampling grid follows the observer.
+    const origin = u.uWaterGridOrigin.value as Vector3
+    origin.copy(this.grid.position)
+    for (const axis of AXES) {
+      const period = WATER_DETAIL_WRAP.w1
+      origin[axis] = wrappedComponent(origin[axis], wrapIndex(origin[axis], period), period) / METER
+    }
+  }
+
+  /** Both meshes trace reflected shores in this camera-relative frame. */
+  private setWaterFrame(up: Vector3, gridRadius: number, altitude: number): void {
+    const u = this.sharedMaterial.uniforms
+    u.uWaterGrid.value.set(up.x, up.y, up.z, gridRadius)
+    // At a pole atan2(0, -0) can pick the meridian opposite our east vector.
+    // Use the tangent frame itself to anchor the DEM, including that fallback.
+    const east = u.uWaterGridEast.value as Vector3
+    east.set(up.z, 0, -up.x)
+    if (east.lengthSq() < 1e-20) east.set(0, 0, 1)
+    else east.normalize()
+    const size = u.uWaterHeightSize.value
+    const longitude = Math.atan2(east.x, east.z) / (Math.PI * 2)
+    const col = (longitude - Math.floor(longitude)) * size.x - 0.5
+    const row = (0.5 - Math.atan2(up.y, Math.hypot(up.x, up.z)) / Math.PI) * size.y - 0.5
+    u.uWaterGridCell.value.set(Math.floor(col), Math.floor(row), col - Math.floor(col), row - Math.floor(row))
+    if (this.reflectionBounds && altitude >= 0 && altitude <= WATER_REFLECTION_VIEW_METERS) {
+      u.uWaterReflectionCeiling.value = this.reflectionBounds.ceiling(up, col, row)
+    } else {
+      u.uWaterReflectionCeiling.value = 1e30
     }
   }
 
@@ -138,7 +188,13 @@ class WaterSphere extends TerrainPatchGroup {
   }
 
   public override dispose(): void {
-    this.dryHidden.clear()
+    if (this.grid) {
+      this.remove(this.grid)
+      this.grid.geometry.dispose()
+      this.grid = undefined
+    }
+    this.hiddenPatches.clear()
+    this.reflectionBounds = undefined
     super.dispose()
   }
 

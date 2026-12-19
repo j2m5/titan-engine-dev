@@ -1,3 +1,4 @@
+import { waterRegion } from './waterRegions'
 import { Vector2, Vector3 } from 'three'
 import { TerrainCollisionBounds } from './terrainCollisionBounds'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
@@ -683,6 +684,8 @@ class TerrainHeightField {
       return out
     }
 
+    const wet = waterRegion(this.midbandParams.waterCaps, dir) > 0
+    const coastHeight = wet ? mapMeters : null
     const env = this.envelopeGrid.sample(u, v, this.midbandEnvScratch)
     let gradE = 0
     let gradN = 0
@@ -693,18 +696,18 @@ class TerrainHeightField {
         // разность вперёд по u (восток) и −v (север) от огибающей точки: карта и
         // сетка билинейны, внутри ячейки шаг 1 м даёт точную производную
         const radiusMeters = this.radiusKm * 1000
-        const env0 = this.midband.envelope(env, mapMeters)
+        const env0 = this.midband.envelope(env, coastHeight)
         const du = ENVELOPE_GRAD_STEP_METERS / (2 * Math.PI * radiusMeters * cosLat)
         const dv = ENVELOPE_GRAD_STEP_METERS / (Math.PI * radiusMeters)
-        gradE = (this.envelopeAt(u + du, v) - env0) / ENVELOPE_GRAD_STEP_METERS
-        gradN = (this.envelopeAt(u, v - dv) - env0) / ENVELOPE_GRAD_STEP_METERS
+        gradE = (this.envelopeAt(u + du, v, wet) - env0) / ENVELOPE_GRAD_STEP_METERS
+        gradN = (this.envelopeAt(u, v - dv, wet) - env0) / ENVELOPE_GRAD_STEP_METERS
       }
     }
 
     // Уровни, уточняющие одну и ту же форму, сохраняют общий наклон
     // на совпадающих вершинах. Высота и нормаль для коллизий не фильтруются.
     const filter = splitMapSlope && this.bedrock?.landforms ? this.bedrock.canonicalStepMeters : 0
-    this.midband.sample(dir.x, dir.y, dir.z, env, mapMeters, out, stepMeters, gradE, gradN, parentStepMeters, parentOut, filter)
+    this.midband.sample(dir.x, dir.y, dir.z, env, coastHeight, out, stepMeters, gradE, gradN, parentStepMeters, parentOut, filter)
     if (this.bedrock !== null)
       this.addBedrockSample(dir, u, v, mapMeters, out, stepMeters, withTilt, parentStepMeters, parentOut, splitMapSlope)
     return out
@@ -724,6 +727,7 @@ class TerrainHeightField {
   ): void {
     const layer = this.bedrock!
     const cosLat = Math.hypot(dir.x, dir.z)
+    const wet = waterRegion(this.midbandParams.waterCaps, dir) > 0
     const slope = this.bedrockSlope!.sample(u, v, cosLat)
     let mapE = 0,
       mapN = 0,
@@ -751,11 +755,11 @@ class TerrainHeightField {
     for (let sampleIndex = 0; sampleIndex < count; sampleIndex++) {
       const target = sampleIndex === 0 ? out : parentOut!
       const step = sampleIndex === 0 ? stepMeters : parentStepMeters
-      const envelope = layer.envelope(slope, mapMeters, cosLat, step)
+      const envelope = layer.envelope(slope, mapMeters, cosLat, step, wet)
       const gradE = withTilt
-        ? (layer.envelope(slopeE, heightE, cosLat, step) - envelope) / ENVELOPE_GRAD_STEP_METERS
+        ? (layer.envelope(slopeE, heightE, cosLat, step, wet) - envelope) / ENVELOPE_GRAD_STEP_METERS
         : 0
-      const gradN = withTilt ? (layer.envelope(slopeN, heightN, cosN, step) - envelope) / ENVELOPE_GRAD_STEP_METERS : 0
+      const gradN = withTilt ? (layer.envelope(slopeN, heightN, cosN, step, wet) - envelope) / ENVELOPE_GRAD_STEP_METERS : 0
       layer.addSample(dir, mapMeters, envelope, mapE, mapN, gradE, gradN, target, withTilt, splitMapSlope)
       layer.landforms?.addSample(
         dir, mapMeters, slope, step, target, withTilt, mapE, mapN,
@@ -769,8 +773,8 @@ class TerrainHeightField {
     }
   }
 
-  private envelopeAt(u: number, v: number): number {
-    return this.midband!.envelope(this.envelopeGrid!.sample(u, v, this.envGradScratch), this.sampleMeters(u, v))
+  private envelopeAt(u: number, v: number, wet: boolean): number {
+    return this.midband!.envelope(this.envelopeGrid!.sample(u, v, this.envGradScratch), wet ? this.sampleMeters(u, v) : null)
   }
 
   /** Канон высоты: карта + средняя полоса + уступы; при обоих выключенных слоях — бит-в-бит карта. */

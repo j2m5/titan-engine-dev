@@ -470,5 +470,6 @@ export const ActorResource: IActorResource[] = [
   { id: 519, actorId: 161, resourceId: 128 },
   { id: 520, actorId: 161, resourceId: 129 },
   { id: 521, actorId: 29, resourceId: 248 },
-  { id: 522, actorId: 83, resourceId: 256 }
+  { id: 522, actorId: 83, resourceId: 256 },
+  { id: 523, actorId: 29, resourceId: 228 }
 ]

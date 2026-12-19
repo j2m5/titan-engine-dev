@@ -9,6 +9,13 @@ import {
 } from './waterOctavesMath'
 
 /** Направления скролла мелких октав (единичные, по порядку периодов) — чередуются, чтобы слои не ехали вместе. */
+export const waterOctaveFilter = /* glsl */ `
+  float waterOctaveWeight(float period, float footprint) {
+    float f = max(footprint, 1e-6);
+    return smoothstep(2.0 * f, 4.0 * f, period);
+  }
+`
+
 export const WATER_RIPPLE_DIRECTIONS: readonly (readonly [number, number])[] = (
   [
     [1, 0.6],
@@ -76,10 +83,7 @@ ${waveDefines}
   #define WATER_RIPPLE_OCTAVE_GAIN ${glslFloat(WATER_RIPPLE_OCTAVE_GAIN)}
 
   // 1 при period ≥ 4f, 0 при period ≤ 2f; f — футпринт пикселя, м (пол — края smoothstep не совпадают)
-  float waterOctaveWeight(float period, float footprint) {
-    float f = max(footprint, 1e-6);
-    return smoothstep(2.0 * f, 4.0 * f, period);
-  }
+  ${waterOctaveFilter}
 
   // Футпринт пикселя на поверхности, м; μv клампится к 0.2 — скользящий взгляд конечен
   float waterFootprintMeters(float distanceMeters, float pixelAngle, float muV) {

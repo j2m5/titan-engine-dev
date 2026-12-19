@@ -1,5 +1,5 @@
 /** Signed column depth from TerrainHeightField's bilinear DEM, with a centred slope for the foam band. */
-export const waterBathymetryFunctions = /* glsl */ `
+export const waterHeightFunctions = /* glsl */ `
   uniform highp usampler2DArray uWaterHeightMap;
   uniform vec2 uWaterHeightSize;
   // sea level minus map minimum, metres per raw unit, north/south pole row means
@@ -10,14 +10,14 @@ export const waterBathymetryFunctions = /* glsl */ `
     return float(texelFetch(uWaterHeightMap, ivec3(index % page.x, row % page.y, row / page.y), 0).r);
   }
 
-  vec3 waterColumnAndSlope(vec2 uv, bool foamSlope, out float minCellDepth) {
+  vec3 waterCellAndSlope(vec2 cell, ivec2 origin, bool foamSlope, bool localSlope, out float minCellDepth) {
     ivec2 size = ivec2(uWaterHeightSize);
     ivec2 page = textureSize(uWaterHeightMap, 0).xy;
-    float fromNorth = clamp(1.0 - uv.y, 0.0, 1.0) * uWaterHeightSize.y;
-    vec2 cell = vec2(fract(uv.x) * uWaterHeightSize.x - 0.5, clamp(fromNorth - 0.5, 0.0, uWaterHeightSize.y - 1.0));
-    ivec2 base = ivec2(floor(cell));
+    float fromNorth = clamp(cell.y + 0.5 + float(origin.y), 0.0, uWaterHeightSize.y);
+    cell.y = clamp(cell.y, -float(origin.y), float(size.y - 1 - origin.y));
+    ivec2 base = origin + ivec2(floor(cell));
     vec2 f = fract(cell);
-    int west = base.x < 0 ? size.x - 1 : base.x;
+    int west = base.x < 0 ? base.x + size.x : (base.x >= size.x ? base.x - size.x : base.x);
     int east = west + 1 == size.x ? 0 : west + 1;
     int north = base.y * size.x;
     int south = min(base.y + 1, size.y - 1) * size.x;
@@ -27,9 +27,14 @@ export const waterBathymetryFunctions = /* glsl */ `
     float se = waterRawHeight(south + east, page);
     float cellHigh = max(max(nw, ne), max(sw, se));
     float n = mix(nw, ne, f.x), s = mix(sw, se, f.x);
-    float raw = mix(n, s, f.y);
+    // Subtract the datum at each corner before interpolation. A gentle beach
+    // can vary by only a few centimetres across an entire kilometre-wide cell.
+    vec4 depths = uWaterHeightDecode.x - vec4(nw, ne, sw, se) * uWaterHeightDecode.y;
+    float depth = mix(mix(depths.x, depths.y, f.x), mix(depths.z, depths.w, f.x), f.y);
     vec2 slope = vec2(0.0);
-    if (foamSlope) {
+    if (foamSlope && localSlope) {
+      slope = vec2(mix(ne - nw, se - sw, f.y), mix(sw - nw, se - ne, f.x));
+    } else if (foamSlope) {
       // Difference of the interpolated bed at +/- half a texel. Reuse the four
       // cell corners: each axis needs just the two samples on its missing side.
       bool before = f.x < 0.5;
@@ -59,10 +64,15 @@ export const waterBathymetryFunctions = /* glsl */ `
       float pole = northern ? uWaterHeightDecode.z : uWaterHeightDecode.w;
       cellHigh = max(cellHigh, pole);
       slope.x *= 2.0 * fromPole;
-      raw = mix(pole, raw, 2.0 * fromPole);
+      depth = mix(uWaterHeightDecode.x - pole * uWaterHeightDecode.y, depth, 2.0 * fromPole);
     }
     minCellDepth = uWaterHeightDecode.x - cellHigh * uWaterHeightDecode.y;
-    return vec3(uWaterHeightDecode.x - raw * uWaterHeightDecode.y, slope * uWaterHeightDecode.y);
+    return vec3(depth, slope * uWaterHeightDecode.y);
+  }
+
+  vec3 waterColumnAndSlope(vec2 uv, bool foamSlope, out float minCellDepth) {
+    vec2 cell = vec2(fract(uv.x), 1.0 - uv.y) * uWaterHeightSize - 0.5;
+    return waterCellAndSlope(cell, ivec2(0), foamSlope, false, minCellDepth);
   }
 
   float waterSignedDepth(vec2 uv) {
@@ -70,6 +80,10 @@ export const waterBathymetryFunctions = /* glsl */ `
     return waterColumnAndSlope(uv, false, unused).x;
   }
 
+`
+
+export const waterBathymetryFunctions = /* glsl */ `
+  ${waterHeightFunctions}
   // Within a bilinear DEM cell the signed depth along a straight transect
   // is a quadratic. Find the first zero, including a narrow strip of land
   // between two wet endpoints. A value of 1 means that the whole span is wet.

@@ -23,3 +23,18 @@ export function countZeroedLandTexels(data: Uint8Array, channels: 3 | 4): { land
 
   return { land, zeroed }
 }
+
+/**
+ * Озёра используют рельеф напрямую. Канал A не отличает сухую впадину вне
+ * бассейна от дна, поэтому проверяем сохранность уклона на всей карте.
+ */
+export function countInvalidRegionalSlopes(data: Uint8Array, channels: number): number {
+  if ((channels !== 3 && channels !== 4) || data.length % channels !== 0) {
+    throw new Error(`Ожидалась полная карта RGB или RGBA, получено ${data.length} байт, каналов ${channels}`)
+  }
+  let invalid = 0
+  for (let i = 0; i < data.length; i += channels) {
+    if (data[i] === 0 || data[i + 1] === 0) invalid++
+  }
+  return invalid
+}

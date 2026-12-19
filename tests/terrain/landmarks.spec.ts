@@ -9,7 +9,7 @@ import { parseHeightMap } from '@/core/terrain/heightMapFormat'
 import { midbandParamsOf } from '@/core/terrain/midbandParams'
 import { parseTerrainAux } from '@/core/terrain/terrainAuxFormat'
 import { TerrainHeightField } from '@/core/terrain/TerrainHeightField'
-import { coursePose, routes } from './flightCourse'
+import { coursePose, flightSurface, routes } from './flightCourse'
 
 const read = (file: string): ArrayBuffer => {
   const b = readFileSync(file)
@@ -65,7 +65,7 @@ for (const route of routes.filter((route) => route.approach)) {
       readMap(path), model.physicalObject!.getAttribute('radius')!, midbandParamsOf(model)
     )
     const meter = toThreeJSUnits(0.001)
-    const ground = (dir: Vector3) => current.surfaceRadiusUnits(dir)
+    const ground = (dir: Vector3) => flightSurface(current, dir)
     const clearance = (p: Vector3) => (p.length() - ground(p.clone().normalize())) / meter
     const start = coursePose(route, ground).eye
     const longDescent = route.body === 'Mars' || route.body === 'Moon'

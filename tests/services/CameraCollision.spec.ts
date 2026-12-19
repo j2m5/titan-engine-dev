@@ -979,6 +979,41 @@ const dirAtWaterCol = (col: number): Vector3 => {
 const OCEAN_INTERIOR_DIR = dirAtWaterCol(8)
 const LAND_INTERIOR_DIR = dirAtWaterCol(48)
 
+describe('CameraCollision: отдельные озёра', () => {
+  afterEach(() => heightFieldStorage.clear())
+
+  it.each([true, false])('пролёт, выталкивание и высотомер согласованы, внутри бассейна %s', inside => {
+    const path = 'regional-water.raw'
+    seedHeightMap(new Array(64 * 8).fill(0), 64, 8, -5000, -5000, path)
+    const model = makeModel(2400, path)
+    const data = { midbandStrength: 0, waterLevelMeters: -2000, waterRegions: [[0, 0, 16]] }
+    model.renderingObject = { getAttribute: key => key === 'data' ? data : undefined }
+    const body = makeBody('planet', 2400, new Vector3(), model)
+    body.rotateX(0.6)
+    body.rotateY(-0.2)
+    const dir = dirAtWaterCol(inside ? 63 : 27).applyQuaternion(body.quaternion)
+    const start = dir.clone().multiplyScalar(toThreeJSUnits(2401))
+    const { collision, camera } = makeCollision([body], start)
+    const measure = () => collision.nearestSurface()!.surfaceRadius
+    const radius = toThreeJSUnits(inside ? 2398 : 2395)
+    collision.resolve()
+    expect(measure()).toBeCloseTo(radius, 10)
+    camera.position.copy(dir).multiplyScalar(toThreeJSUnits(2396))
+    collision.resolve()
+    if (inside) {
+      // Два допуска свипа по 10⁻⁶ радиуса = 4.8 м. Само выталкивание проверяем точно ниже.
+      const clearance = camera.position.length() - radius
+      expect(clearance).toBeGreaterThanOrEqual(toThreeJSUnits(CLEARANCE_MARGIN_METERS / 1000))
+      expect(clearance).toBeLessThan(toThreeJSUnits((CLEARANCE_MARGIN_METERS + 5) / 1000))
+    } else {
+      expect(camera.position.length()).toBeCloseTo(toThreeJSUnits(2396), 10)
+    }
+    const under = makeCollision([body], dir.clone().multiplyScalar(toThreeJSUnits(2394)))
+    under.collision.resolve()
+    expect(under.camera.position.length()).toBeCloseTo(radius + toThreeJSUnits(CLEARANCE_MARGIN_METERS / 1000), 8)
+  })
+})
+
 describe('CameraCollision: пуш-аут по воде (поточечный sagMeters-пол, Task 5)', () => {
   afterEach(() => heightFieldStorage.clear())
 

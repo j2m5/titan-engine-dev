@@ -892,7 +892,9 @@ export async function run(): Promise<SceneCloudProbeReport> {
     ).applyQuaternion(earth.getSurface()!.getWorldQuaternion(new Quaternion()))
     move(earth, 14, peakNormal)
     await settle(earth, true)
-    for (let i = 0; i < 90; i++) await frame()
+    // Raycaster reads base positions. The GPU can still be morphing a coarser
+    // patch at this pose while the terrain workers finish, even after 90 frames.
+    await wait('earth-original-peak-terrain-settled', () => privateField<boolean>(terrain!, 'settled'))
     await verifyVisibleDepth('earth-original-peak-depth', 'peak')
     cases.push('original-peak-depth')
     // Functional comparison only: normal beginFrame still runs; one test-owned

@@ -1,3 +1,4 @@
+import { waterRegion } from './waterRegions'
 import type { Vector3 } from 'three'
 import type { MidbandParams } from './midbandParams'
 import { midbandOctaveWeight, midbandPolarWeight } from './midbandField'
@@ -63,10 +64,10 @@ export class BedrockField {
     return midbandOctaveWeight(Math.max(stepMeters, this.canonicalStepMeters), wavelength)
   }
 
-  public envelope(slopeTan: number, mapMeters: number, cosLat: number, stepMeters = 0): number {
+  public envelope(slopeTan: number, mapMeters: number, cosLat: number, stepMeters = 0, wet = true): number {
     return (
       smooth(0.25, 0.65, slopeTan) *
-      this.waterWeight(mapMeters) *
+      (wet ? this.waterWeight(mapMeters) : 1) *
       midbandPolarWeight(cosLat) *
       this.weight(slopeTan, stepMeters)
     )
@@ -77,7 +78,7 @@ export class BedrockField {
     const phase = mapMeters / this.params.bedrockStepMeters + this.warp(dir)
     const p = phase - Math.floor(phase)
     const apron = smooth(S.footStart, 0.18, p) * (1 - smooth(0.34, S.footStart + S.footWidth, p))
-    return apron * this.envelope(slopeTan, mapMeters, Math.hypot(dir.x, dir.z)) *
+    return apron * this.envelope(slopeTan, mapMeters, Math.hypot(dir.x, dir.z), 0, waterRegion(this.params.waterCaps, dir) > 0) *
       this.params.bedrockWeathering * Math.min(1, this.params.bedrockStrength / 0.45)
   }
 
@@ -88,7 +89,7 @@ export class BedrockField {
     const wall = smooth(0.42, 0.54, p) * (1 - smooth(0.63, 0.74, p))
     return (
       wall *
-      this.envelope(slopeTan, mapMeters, Math.hypot(dir.x, dir.z)) *
+      this.envelope(slopeTan, mapMeters, Math.hypot(dir.x, dir.z), 0, waterRegion(this.params.waterCaps, dir) > 0) *
       this.params.bedrockWeathering *
       Math.min(1, this.params.bedrockStrength / 0.45)
     )
@@ -108,16 +109,17 @@ export class BedrockField {
     slope: ValueRange,
     minCos: number,
     maxCos: number,
-    out: ValueRange
+    out: ValueRange,
+    region: -1 | 0 | 1 = 1
   ): ValueRange {
     const h = this.params.bedrockStepMeters
     let waterLo = 1,
       waterHi = 1
-    if (this.params.waterLevelMeters !== null) {
+    if (this.params.waterLevelMeters !== null && region >= 0) {
       const a = map.min - this.params.waterLevelMeters,
         b = map.max - this.params.waterLevelMeters
       waterLo = smooth(0, h, a > 0 ? a : b < 0 ? -b : 0)
-      waterHi = smooth(0, h, Math.max(Math.abs(a), Math.abs(b)))
+      if (region > 0) waterHi = smooth(0, h, Math.max(Math.abs(a), Math.abs(b)))
     }
     out.min = smooth(0.25, 0.65, slope.min) * this.weight(slope.max, 0) * waterLo * midbandPolarWeight(minCos)
     out.max = smooth(0.25, 0.65, slope.max) * this.weight(slope.min, 0) * waterHi * midbandPolarWeight(maxCos)
@@ -135,7 +137,8 @@ export class BedrockField {
     mapSlopeUpper: number,
     mapSagUpper: number
   ): number {
-    const envelope = this.envelopeRange(map, slope, minCos, maxCos, { min: 0, max: 0 })
+    const envelope = this.envelopeRange(map, slope, minCos, maxCos, { min: 0, max: 0 },
+      waterRegion(this.params.waterCaps, center, chord))
     if (envelope.max === 0) return 0
     const h = this.params.bedrockStepMeters
     const phase = (map.min + map.max) / (2 * h) + this.warp(center)
@@ -228,7 +231,8 @@ export class BedrockField {
     const lo = Math.max(-0.5, profile - this.profileLipschitz * delta)
     const hi = Math.min(0.5, profile + this.profileLipschitz * delta)
     // Slope gate increases while sampling weight decreases: bound each separately.
-    const envelope = this.envelopeRange(map, slope, minCos, maxCos, { min: 0, max: 0 })
+    const envelope = this.envelopeRange(map, slope, minCos, maxCos, { min: 0, max: 0 },
+      waterRegion(this.params.waterCaps, center, chord))
     const envLo = envelope.min,
       envHi = envelope.max
     const amplitude = h * this.params.bedrockStrength

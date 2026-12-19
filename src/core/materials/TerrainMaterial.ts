@@ -93,6 +93,7 @@ class TerrainMaterial extends PlanetSurfaceMaterial {
     // пиксельная, в ключ кеша поля высот не входит). Гейт наклона fbm —
     // не юниформ, а доля октав уровня в атрибуте midShade.y.
     const bedrock = midbandParamsOf(model)
+    if (bedrock.waterCaps) this.uniforms.uWaterCaps = new Uniform(bedrock.waterCaps.map(c => new Vector4(...c)))
     this.uniforms.uMidbandShade = new Uniform(bedrock.midbandShade)
     const axis = landformAxis(bedrock.landformSeed)
     const profile = LANDFORM_ID[bedrock.landform]
@@ -320,7 +321,9 @@ class TerrainMaterial extends PlanetSurfaceMaterial {
     const icy = USE_TERRAIN_DETAIL && Boolean(this.uniforms.uIceAxis)
 
     // USE_SPECULAR (блик воды по specular-карте) — только у сферы: у рельефа блик даёт водная оболочка
+    const caps = this.uniforms.uWaterCaps?.value
     return {
+      ...(caps && { WATER_REGION_COUNT: String(caps.length) }),
       ...(hasHeightField && (planetData.boulderDensity ?? 0) > 0 && { USE_BOULDER_SHADOW: '1' }),
       // The rock shadow takes the slot otherwise used only to jitter cloud cascade transitions.
       ...(USE_TERRAIN_DETAIL &&

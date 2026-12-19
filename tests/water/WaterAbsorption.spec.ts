@@ -86,6 +86,39 @@ describe('WaterShaderTemplate: поглощение по глубине (Бер�
     expect(muV).toBeLessThan(frag.indexOf('vec3 waveNormal'))
   })
 
+  it('для родной карты высот проход глубины облаков зависит от покрытия берега и рельефа, без освещения', () => {
+    const source = preprocess(frag, new Set([
+      'USE_WATER_DEPTH', 'USE_WATER_HEIGHT', 'USE_WATER_GRID', 'USE_WATER_WAVES', 'SCENE_CLOUD_WATER_DEPTH'
+    ]))
+    // Native Fresnel has a nonzero floor, so for any covered fragment
+    // lighting and wave normals cannot affect depth eligibility.
+    expect(source.includes('if (coverage <= 0.0) discard;')).toBe(true)
+    expect(source.includes('if (gl_FragDepth > opaqueDepth) discard;')).toBe(true)
+    expect(source.includes('if (alpha <= 0.0) discard;')).toBe(false)
+    expect(source.includes('#define WATER_FOAM_SLOPE false')).toBe(true)
+  })
+
+  it('геометрические волны обходятся без повторного параллакса и копии затенения', () => {
+    const native = preprocess(frag, new Set(['USE_WATER_DEPTH', 'USE_WATER_HEIGHT', 'USE_WATER_GRID', 'USE_WATER_WAVES']))
+    expect(native.includes('waterOceanSurface(p + tangentView')).toBe(false)
+    expect(native.includes('vec3 wavesColor = mix(')).toBe(false)
+    expect(native.includes('vec3 oceanPremul =')).toBe(true)
+  })
+
+  it('измеряет пиксель до отсечения суши и пропускает на ней поиск отражений', () => {
+    const source = preprocess(frag, new Set([
+      'USE_WATER_DEPTH', 'USE_WATER_HEIGHT', 'USE_WATER_GRID', 'USE_WATER_WAVES', 'WATER_REGION_COUNT'
+    ]))
+    const local = source.indexOf('if (!inWaterRegion(dirLocal)) discard;')
+    const dry = source.indexOf('if (coverage <= 0.0) discard;')
+    for (const derivative of ['dFdx(posM)', 'dFdy(posM)', 'fwidth(column.x)', 'fwidth(dist)']) {
+      expect(source.indexOf(derivative)).toBeGreaterThan(0)
+      expect(source.indexOf(derivative)).toBeLessThan(Math.min(local, dry))
+    }
+    expect(dry).toBeLessThan(source.indexOf('coastOcclusion = waterReflectTerrain('))
+    expect(source.indexOf('alpha *= coverage;')).toBeGreaterThan(source.indexOf('alpha = oceanAlpha;'))
+  })
+
   it('сглаживает маску мокрого края после пены и перед записью глубины облаков', () => {
     const source = preprocess(frag, new Set(['USE_WATER_DEPTH', 'USE_WATER_HEIGHT', 'USE_WATER_WAVES', 'SCENE_CLOUD_WATER_DEPTH']))
     const edge = source.indexOf('alpha *= coverage;')

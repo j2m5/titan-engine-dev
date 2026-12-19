@@ -1,10 +1,70 @@
+import type { HeightMapData } from '@/core/terrain/heightMapFormat'
+import { waterRegion, type WaterCaps } from '@/core/terrain/waterRegions'
+
+/** Два независимых способа подбора уровня. Площадь на сфере и совпадение с цветовой маской. */
+
+type AreaQuery = { levelMeters: number } | { targetPercent: number }
+
 /**
- * Чистая численная логика замера уровня воды тела по корреляции диффуза с
- * картой высот (`scripts/measure-water-level.ts` — тонкая CLI-обвязка
- * поверх этого модуля: чтение файлов, сборка blueness/heightMeters, печать
- * отчёта). Три независимых блока: бимодальный порог (Otsu), ресемпл сетки
- * ближайшим соседом, счёт согласия классификатора (precision/recall/F1).
+ * Доля поверхности всей сферы на сетке исходных высот. Для каждой полосы
+ * площадь пропорциональна разности синусов её граничных широт. Гистограмма
+ * Uint16 сохраняет плато целиком и обходится без сортировки большой карты.
  */
+export function measureWaterArea(map: HeightMapData, query: AreaQuery, caps?: WaterCaps) {
+  const { width, height, minMeters, maxMeters, data } = map
+  const byArea = 'targetPercent' in query
+  if (byArea) {
+    if (!Number.isFinite(query.targetPercent) || query.targetPercent < 0 || query.targetPercent > 100)
+      throw new RangeError('Доля воды должна быть в диапазоне от 0 до 100%')
+  } else if (!Number.isFinite(query.levelMeters)) throw new RangeError('Нужен конечный уровень в метрах')
+  if (maxMeters < minMeters) throw new RangeError('Перепутаны границы высот карты')
+
+  const counts = new Uint32Array(65536)
+  const weights = new Float64Array(65536)
+  const dx = new Float64Array(width), dz = new Float64Array(width)
+  if (caps) {
+    for (let x = 0; x < width; x++) {
+      const longitude = (x + 0.5) * 2 * Math.PI / width
+      dx[x] = -Math.cos(longitude)
+      dz[x] = Math.sin(longitude)
+    }
+  }
+  const direction = { x: 0, y: 0, z: 0 }
+  const angle = Math.PI / height
+  const step = (maxMeters - minMeters) / 65535
+  for (let y = 0; y < height; y++) {
+    const weight = 50 * (Math.cos(y * angle) - Math.cos((y + 1) * angle)) / width
+    const radius = Math.sin((y + 0.5) * angle)
+    direction.y = Math.cos((y + 0.5) * angle)
+    for (let x = 0; x < width; x++) {
+      if (caps) {
+        direction.x = dx[x] * radius
+        direction.z = dz[x] * radius
+        if (waterRegion(caps, direction) < 0) continue
+      }
+      const code = step === 0 ? 0 : data[y * width + x]
+      counts[code]++
+      weights[code] += weight
+    }
+  }
+
+  let levelMeters = byArea ? minMeters : query.levelMeters
+  let percent = 0, wetTexels = 0, coverage = 0, cells = 0
+  for (let code = 0; code < counts.length; code++) {
+    if (!counts[code]) continue
+    const h = minMeters + step * code
+    cells += counts[code]
+    coverage += weights[code]
+    if (byArea) {
+      // Берём ближайшее достижимое заполнение, при равенстве сохраняем сушу.
+      if (Math.abs(coverage - query.targetPercent) >= Math.abs(percent - query.targetPercent)) continue
+      levelMeters = h + (step > 0 ? step / 2 : Math.max(0.001, Math.abs(h) * 1e-6))
+    } else if (h >= levelMeters) continue
+    percent = Math.min(100, coverage)
+    wetTexels = cells
+  }
+  return { levelMeters, percent, wetTexels, maxPercent: Math.min(100, coverage) }
+}
 
 export interface OtsuResult {
   threshold: number

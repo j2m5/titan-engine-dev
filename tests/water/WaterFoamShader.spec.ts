@@ -87,32 +87,19 @@ describe('WaterShaderTemplate: пена прибоя из градиента к�
     expect(frag).toContain('foam = clamp(foam * uFoamStrength * foamWeight, 0.0, 1.0);')
   })
 
-  it('три слоя: кайма с пульсом, накаты с фазой к берегу (гребни бегут к берегу), рвань шумом волн без нового сэмплера', () => {
+  it('фронт идёт к берегу, зависит от глубины и распадается в общем метровом домене волн', () => {
     expect(frag).toContain('float t = uTime / uFoamPeriod;')
-    expect(frag).toContain(
-      'float shore = 1.0 - smoothstep(0.0, uFoamShoreMeters * (1.0 + 0.15 * sin(6.2832 * t)), dist);'
-    )
     expect(frag).toContain('float phase = dist / uFoamWavelengthMeters + t;')
-    expect(frag).toContain('float crest = pow(1.0 - abs(fract(phase) * 2.0 - 1.0), 6.0);')
-    // накаты — отдельная сила (дефолт 0: на текселе 5–9 км параллельные гребни читались полосами)
-    expect(frag).toContain('float surf = crest * surfEnv * uFoamSurfStrength;')
-    // шум: период вдвое шире каймы, вдали стягивается к среднему по экранному следу домена (нет крупы)
-    expect(frag).toContain(
-      'vec3 pNoise = dirLocal * (uFoamRadiusMeters / max(2.0 * uFoamShoreMeters * uFoamNoiseScale, 1e-3)) + vec3(0.05 * t);'
-    )
-    expect(frag).toContain('float noiseWeight = 1.0 - smoothstep(0.5, 1.0, length(fwidth(pNoise)));')
-    expect(frag).toContain('float noise = mix(0.5, foamNoise(dirLocal, pNoise), noiseWeight);')
-    expect(frag).toContain(
-      'noise = clamp((noise - 0.5) * FOAM_NOISE_CONTRAST + 0.5, 0.0, 1.0); // канал .x нормалей узкий вокруг 0.5'
-    )
-    expect(frag).toContain('#define FOAM_NOISE_CONTRAST 1.5')
-    // рвань — модуляция плотности, не вырезание до нуля
-    expect(frag).toContain('#define FOAM_TEAR 0.5')
-    expect(frag).toContain('foam *= mix(1.0 - FOAM_TEAR, 1.0, smoothstep(0.3, 0.7, noise + 0.3 * foam));')
-    // шум пены — из той же текстуры нормалей волн, других сэмплеров в шаблоне нет
+    expect(frag).toContain('float breaker = zone * shelf * uFoamSurfStrength;')
+    expect(frag).toContain('foam = waterSurf(posM, dist, depthMeters, waveFootprint, distFootprint, t);')
+    expect(frag).toContain('waterPattern(eddies')
+    expect(frag).toContain('waterOctaveWeight(0.26 * scale, footprint)')
     const colorFrag = frag.replace(/#ifdef SCENE_CLOUD_WATER_DEPTH[\s\S]*?#endif/g, '')
-    expect((colorFrag.match(/uniform sampler2D /g) ?? []).length).toBe(2) // uSlopeMap + uWaterNormalMap; scene cloud samplers belong to the receiver
-    expect(frag).toContain('float foamNoise(vec3 dirLocal, vec3 p) {')
+    // Both scene inputs are borrowed textures. There is no dedicated foam map.
+    expect((colorFrag.match(/uniform sampler2D (\w+);/g) ?? []).sort()).toEqual([
+      'uniform sampler2D sceneCloudReflection;', 'uniform sampler2D uSlopeMap;',
+      'uniform sampler2D uWaterNormalMap;', 'uniform sampler2D uWaterTerrainMap;'
+    ])
   })
 
   it('shares direct and ambient foam lighting across distances', () => {

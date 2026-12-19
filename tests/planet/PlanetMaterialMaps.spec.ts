@@ -1319,17 +1319,9 @@ describe('поверхность планеты: карты терраформн
   })
 })
 
-// waterNormal-ассет (арка water-shader, Task 3): ровно два тела в БД несут
-// waterLevelMeters в data (Земля actorId 7, Явин IV actorId 83, см.
-// storage/database/renderingObjects.ts) — оба обязаны иметь ровно одну
-// waterNormal-связку на ОБЩИЙ resourceId (шаринг тайлящегося ассета по пути,
-// одна копия в VRAM, см. task-3-brief.md), resident lifecycle, wrapS+wrapT
-// Repeat (трипланарный getNoise, WaterShaderTemplate). Любое тело без
-// waterLevelMeters — waterNormal-связок ноль.
-describe('поверхность планеты: данные waterNormal-ассета (Task 3 арки water-shader)', () => {
-  const WATER_ACTOR_IDS = [7, 83] as const
-  const WATER_ACTOR_ID_SET = new Set<number>(WATER_ACTOR_IDS)
-
+// Процедурным волнам достаточно карты высот. Если задана ещё и карта ряби,
+// проверяем её режим повторения и совместное использование в текущих трёх мирах.
+describe('поверхность планеты: данные waterNormal-ассета', () => {
   const waterActors = Actor.all()
     .filter((actor) => {
       const data = actor.renderingObject?.getAttribute('data') as Record<string, unknown> | undefined
@@ -1337,13 +1329,16 @@ describe('поверхность планеты: данные waterNormal-асс
     })
     .all()
 
-  it('ровно два тела в БД несут waterLevelMeters — Земля и Явин IV, выборка не разъехалась', () => {
-    const ids = waterActors.map((actor) => actor.getAttribute('id') as number).sort((a, b) => a - b)
-    expect(ids).toEqual([...WATER_ACTOR_IDS])
+  const WATER_ACTOR_IDS = waterActors.map(actor => actor.getAttribute('id') as number)
+  const WATER_ACTOR_ID_SET = new Set(WATER_ACTOR_IDS)
+  const mapped = waterActors.filter(actor => actor.resources.where('resourceType', 'waterNormal').count() > 0)
+  const mappedIds = mapped.map(actor => actor.getAttribute('id')!)
+  it('Земля, Титан и Явин IV включают жидкую поверхность', () => {
+    expect(WATER_ACTOR_IDS).toEqual(expect.arrayContaining([7, 29, 83]))
   })
 
-  it.each(WATER_ACTOR_IDS)(
-    'actorId %i: ровно одна waterNormal-связка, resident, wrapS+wrapT Repeat, путь water/waternormals.jpg',
+  it.each(mappedIds)(
+    'actorId %i: ровно одна waterNormal-связка, resident, wrapS+wrapT Repeat',
     (actorId) => {
       const actor = Actor.find(actorId)!
       const links = actor.resources.where('resourceType', 'waterNormal')
@@ -1351,18 +1346,20 @@ describe('поверхность планеты: данные waterNormal-асс
       expect(links.count(), `actorId ${actorId}: waterNormal-связок`).toBe(1)
 
       const row = links.first()!
-      expect(row.getAttribute('path'), `actorId ${actorId}: path`).toBe('water/waternormals.jpg')
+      expect(row.getAttribute('path')).toBeTruthy()
       expect(row.getAttribute('lifecycle'), `actorId ${actorId}: lifecycle`).toBe('resident')
       expect(row.getAttribute('wrapS'), `actorId ${actorId}: wrapS`).toBe(RepeatWrapping)
       expect(row.getAttribute('wrapT'), `actorId ${actorId}: wrapT`).toBe(RepeatWrapping)
     }
   )
 
-  it('Земля и Явин IV шарят ОДИН resourceId waterNormal — одна текстура в VRAM', () => {
-    const earthRow = earth().resources.where('resourceType', 'waterNormal').first()!
-    const yavinRow = Actor.find(83)!.resources.where('resourceType', 'waterNormal').first()!
-
-    expect(earthRow.getAttribute('id')).toBe(yavinRow.getAttribute('id'))
+  it('Земля, Явин IV и Титан используют один resourceId waterNormal', () => {
+    const ids = [7, 29, 83].map(id => {
+      const row = Actor.find(id)!.resources.where('resourceType', 'waterNormal').first()!
+      expect(row.getAttribute('path')).toBe('water/waternormals.jpg')
+      return row.getAttribute('id')
+    })
+    expect(new Set(ids).size).toBe(1)
   })
 
   it('у тел без waterLevelMeters waterNormal-связок нет вовсе', () => {

@@ -4,13 +4,14 @@ import { WaterShaderTemplate as Shader } from '@/core/materials/shaders/lib/Wate
 import { createSkyboxSampleUniforms } from '@/core/materials/shaders/lib/chunks/SkyboxSample'
 import { WATER_DEFAULT_PIXEL_ANGLE, farGlintAlpha2 } from '@/core/materials/shaders/lib/chunks/waterOctavesMath'
 import { Actor } from '@/core/models/Actor'
-import { IPlanetRenderingObject } from '@/core/models/types'
+import { resolveWaterProfile, type WaterRenderingData } from '@/core/terrain/waterProfile'
 import { clampSunTintStrength } from '@/core/materials/SunTintBinding'
 import { resolveWaterFoamParams } from '@/core/terrain/waterFoamParams'
 import { resolveWaterSurfaceParams } from '@/core/terrain/waterSurfaceParams'
 import { WATER_SHALLOW_RANGE_METERS } from '@/core/terrain/waterLevel'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { createEclipseUniforms } from '@/core/eclipse/eclipseUniforms'
+import { coastTint } from './lib/chunks/TerrainCoast'
 import { createWaterSkyUniforms, type WaterSkyUniformValues } from './lib/chunks/WaterSky'
 
 // Дефолты ручек воды — честно помеченные заглушки (см. IPlanetRenderingObject),
@@ -66,9 +67,18 @@ interface WaterUniforms extends WaterSkyUniformValues {
   uWaterFresnelTint: Color
   uWaterNightFloor: number
   uWaterNormalMap: Texture | null
+  uWaterMappedWaves: boolean
   uTime: number
   uWaterWaveScale: number
   uWaterWaveSpeed: number
+  uWaterGrid: Vector4
+  uWaterGridEast: Vector3
+  uWaterGridOrigin: Vector3
+  uWaterTerrainMap: Texture | null
+  uWaterReflectionCeiling: number
+  uWaterBankColor: Vector4
+  uWaterGridCell: Vector4
+  uWaterSwell: number
   // Отражение фоновой кубмапы (арка water-shader, Task 2). uSkyboxMap — сама
   // текстура, доставляется WaterMaterial конструктором (не data-ручка, см.
   // её докблок), здесь только null-заглушка. Набор общей выборки фона —
@@ -120,53 +130,19 @@ interface WaterUniforms extends WaterSkyUniformValues {
   uSlopeTexelMeters: Vector2
 }
 
-/**
- * Подмножество IPlanetRenderingObject, которое реально читает WaterShader —
- * все пять полей опциональны в самом интерфейсе, поэтому пустой объект `{}`
- * — честный фолбэк без чужих (планетных) полей. Раньше фолбэк тащил
- * `{ bumpScale: 0, emission: 1 }`, скопированные у шейдера планеты, — Water их
- * не читает никогда, поле было мёртвым и вводящим в заблуждение (находка
- * ревью Task 4, фикс-раунд 1, №8).
- */
-type WaterRenderingData = Pick<
-  IPlanetRenderingObject,
-  | 'waterColor'
-  | 'waterShallowColor'
-  | 'waterAlphaDeep'
-  | 'waterFresnelTint'
-  | 'waterNightFloor'
-  | 'waterWaveScale'
-  | 'waterWaveSpeed'
-  | 'waterDistortion'
-  | 'waterRoughness'
-  | 'waterAbsorption'
-  | 'waterRippleStrength'
-  | 'sunTintStrength'
-  | 'waterFoamStrength'
-  | 'waterFoamShoreMeters'
-  | 'waterFoamSurfStrength'
-  | 'waterFoamSurfMeters'
-  | 'waterFoamWavelengthMeters'
-  | 'waterFoamPeriodSeconds'
-  | 'waterFoamNoiseScale'
-  | 'waterFoamColor'
-  | 'terrainWetBandMeters'
-  | 'terrainWetDarken'
->
 
 class WaterShader extends AbstractShader<keyof WaterUniforms> {
   private readonly model: Actor
 
-  public constructor(model: Actor) {
+  public constructor(model: Actor, waterLevelMeters?: number) {
     super(Shader)
     this.model = model
 
-    // Ручки data — то же поле renderingObject.data, что у TerrainShader
-    // (schema БД не различает конфиги по категориям, форма утверждается
-    // локально); отсутствие data целиком (актор без ручек) — нейтральный
-    // фолбэк на дефолты движка, ноль ручек не должен ронять конструктор.
-    const waterData: WaterRenderingData =
-      (this.model.renderingObject?.getAttribute('data') as WaterRenderingData | undefined) ?? {}
+    const context = this.model.getAttribute?.('name', '?') ?? '?'
+    const waterData = resolveWaterProfile(
+      (this.model.renderingObject?.getAttribute('data') as WaterRenderingData | undefined) ?? {},
+      context
+    )
 
     // Радиус тела, метры — единственный вход uWaterWaveScale (см. её докблок
     // юниформа в WaterShaderTemplate): дословный аналог worldPosition.xz
@@ -178,10 +154,11 @@ class WaterShader extends AbstractShader<keyof WaterUniforms> {
     // масштаб 0 безвреден.
     const radiusMeters = (this.model.physicalObject?.getAttribute('radius') ?? 0) * 1000
     const waveScaleHandle = waterData.waterWaveScale ?? DEFAULT_WATER_WAVE_SCALE
+    const level = waterLevelMeters ?? waterData.waterLevelMeters ?? 0
+    const liquidRadius = radiusMeters + (Number.isFinite(level) ? level : 0)
 
-    // Пена прибоя — тот же приём именования тела в ошибках, что у шейдеров поверхности.
-    const foam = resolveWaterFoamParams(waterData, this.model.getAttribute?.('name', '?') ?? '?')
-    const surface = resolveWaterSurfaceParams(waterData, this.model.getAttribute?.('name', '?') ?? '?')
+    const foam = resolveWaterFoamParams(waterData, context)
+    const surface = resolveWaterSurfaceParams(waterData, context)
 
     // Общий набор ручек выборки фона (highlight/floor/gain/flip) — та же
     // фабрика, что SkyboxBackground/BlackHole (ЖЕЛЕЗНЫЙ констрейнт, см.
@@ -205,9 +182,18 @@ class WaterShader extends AbstractShader<keyof WaterUniforms> {
       // Сэмплер и uTime остаются заглушками до первого updateMaterial()
       // (текстура стримится асинхронно, время — по-кадрово, см. WaterMaterial).
       uWaterNormalMap: new Uniform(null),
+      uWaterMappedWaves: new Uniform(false),
       uTime: new Uniform(0),
       uWaterWaveScale: new Uniform(waveScaleHandle * radiusMeters),
       uWaterWaveSpeed: new Uniform(waterData.waterWaveSpeed ?? DEFAULT_WATER_WAVE_SPEED),
+      uWaterGrid: new Uniform(new Vector4(0, 0, 0, 0)),
+      uWaterGridEast: new Uniform(new Vector3()),
+      uWaterGridOrigin: new Uniform(new Vector3()),
+      uWaterTerrainMap: new Uniform(null),
+      uWaterReflectionCeiling: new Uniform(1e30),
+      uWaterBankColor: new Uniform(coastTint(waterData.waterBankColor)),
+      uWaterGridCell: new Uniform(new Vector4()),
+      uWaterSwell: new Uniform(waterData.waterSwell ?? 1),
       // Пена прибоя — ручки из резолвера (глобальные дефолты); тексель карты —
       // заглушки до прихода slope-карты (WaterMaterial.updateMaterial).
       uFoamStrength: new Uniform(foam.waterFoamStrength),
@@ -218,7 +204,7 @@ class WaterShader extends AbstractShader<keyof WaterUniforms> {
       uFoamPeriod: new Uniform(foam.waterFoamPeriodSeconds),
       uFoamNoiseScale: new Uniform(foam.waterFoamNoiseScale),
       uFoamColor: new Uniform(new Color(foam.waterFoamColor)),
-      uFoamRadiusMeters: new Uniform(radiusMeters),
+      uFoamRadiusMeters: new Uniform(liquidRadius),
       uSlopeTexel: new Uniform(new Vector2()),
       uSlopeTexelMeters: new Uniform(new Vector2()),
       // Кубмапа — заглушка null: доставляется WaterMaterial конструктором
@@ -230,7 +216,7 @@ class WaterShader extends AbstractShader<keyof WaterUniforms> {
       uWaterAbsorption: new Uniform(new Vector3(...surface.waterAbsorption)),
       uWaterRippleStrength: new Uniform(surface.waterRippleStrength),
       // α² блика при всех погасших октавах — тот же расчёт ставит SphereSurfaceShader сфере (паритет на гейте карты высот)
-      uWaterFarAlpha2: new Uniform(farGlintAlpha2(surface.waterRoughness, surface.waterRippleStrength)),
+      uWaterFarAlpha2: new Uniform(farGlintAlpha2(surface.waterRoughness, surface.waterRippleStrength, waterData.waterSwell)),
       uWaterGlintGain: new Uniform(surface.waterGlintGain),
       uWaterDepthRangeMeters: new Uniform(WATER_SHALLOW_RANGE_METERS),
       // угол пикселя, рад: ставит материал по размеру вьюпорта и fov; до того — номинал 50°/1080p

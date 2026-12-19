@@ -1,13 +1,18 @@
 import { Vector3 } from 'three'
+import type { TerrainHeightField } from '@/core/terrain/TerrainHeightField'
+import { waterRegion } from '@/core/terrain/waterRegions'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { iceGroups, iceNames, iceSites, type IceBody, type Site } from './iceSites'
 
 const meter = toThreeJSUnits(0.001)
 const rad = Math.PI / 180
 const rockyWorlds = { Mars: 'Марс', Moon: 'Луна', Io: 'Ио', Mercury: 'Меркурий' }
-export type Body = keyof typeof rockyWorlds | IceBody
+const liquidWorlds = { Earth: 'Земля', 'Yavin IV': 'Явин IV', Titan: 'Титан' }
+type LiquidBody = keyof typeof liquidWorlds
+export type Body = keyof typeof rockyWorlds | IceBody | LiquidBody
 export const worlds = {
   ...rockyWorlds,
+  ...liquidWorlds,
   ...Object.fromEntries(iceNames.map((id) => [id, iceSites[id].name]))
 } as Record<Body, string>
 export const slug = (body: Body) => body.toLowerCase().replaceAll(' ', '-')
@@ -75,6 +80,44 @@ function landmark(body: 'Mars' | 'Moon', id: string, label: string, site: Site, 
   return { body, id: body.toLowerCase() + '/' + id, label, site, height, back, epoch: body === 'Mars' ? 2451545.71 : 2451546.6 }
 }
 
+// Coordinates use the height map's meridian. A descent points away from
+// the landing site, while a stationary view points towards its subject.
+function waterViews(body: LiquidBody): Route[] {
+  const view = (key: string, label: string, site: Site, height: number, pitch: number, epoch = 2451545) => ({
+    body, label, site, height, pitch, id: slug(body) + '/' + key, epoch, rootId: body === 'Yavin IV' ? 80 : 1
+  })
+  const descent = (site: Site, height: number, distance: number, epoch?: number) => ({
+    ...view('descent', 'Спуск к воде', site, height, 9, epoch),
+    duration: 32, approach: { distance, heightDecay: 8.15, rangeDecay: 6, lookAhead: 1600 }
+  })
+  switch (body) {
+    case 'Earth':
+      return [
+        view('low', 'Индийский океан', [-16, 245, 0], 13, 9),
+        view('shore', 'Прибой Маврикия', [-20.1927333, 237.7727848, -42], 9, 10),
+        view('glint', 'Солнечная дорожка', [-15, 100, 111.7], 14, 9, 2451545.022),
+        view('shelf', 'Мадагаскар', [-16, 225, 164], 470000, 54),
+        descent([-20.1895397, 237.7808401, 77], 205000, 244000)
+      ]
+    case 'Yavin IV':
+      return [
+        view('low', 'Открытое море', [-6.9572789, 150.1130918, 14], 13, 10),
+        view('shore', 'Бирюзовая отмель', [13.22788, 190.9853425, 66], 22, 12),
+        view('bay', 'Южный залив', [-37.3096658, 209.8917424, 140], 58, 14),
+        view('glint', 'Вечерний свет', [-6.9619251, 150.1217489, 272], 29, 9, 2451545.278),
+        descent([-6.9864289, 150.1674068, 234], 186000, 228000)
+      ]
+    case 'Titan':
+      return [
+        view('low', 'Море Лигеи', [76.7590543, 289.9018849, 197], 12, 8, 2457907.95),
+        view('shore', 'Море Кракена', [72.941113, 232.2236547, -90], 11, 6, 2457895.5),
+        view('punga', 'Море Пунги', [83.48438, 200.5267, 90], 35, 10, 2457896.1),
+        view('ontario', 'Озеро Онтарио', [-73.7336065, 356.1292163, 41], 23, 9, 2451547.11),
+        descent([76.7590543, 289.9018849, 17], 86000, 94000, 2457907.95)
+      ]
+  }
+}
+
 export const routes: Route[] = [
   ...localViews('Mars', [-24.9, -139.5, 142.3206], [19.3, 76.34, 13.8731], [-47.65, 47.94, -127.8306]),
   landmark('Mars', 'olympus', 'Олимп', [18.40, 226, 240], 392000, 555000),
@@ -98,6 +141,7 @@ export const routes: Route[] = [
   landmark('Moon', 'copernicus', 'Коперник', [9.62, -20.08, 148], 70000, 60000),
   ...localViews('Io', [-6.7, -91.93, 167.3119], [14.75, -85.54, 160.8118]),
   ...localViews('Mercury', [-41.15, -150.15, -35.9328], [24.5, -158.67, -11.2541], [43.35, -153.7, -70.1666]),
+  ...(Object.keys(liquidWorlds) as LiquidBody[]).flatMap(waterViews),
   ...iceNames.flatMap(iceViews),
   // Target the crater in each supplied map. The Mimas texture is centred
   // on the prime meridian, so its local Herschel is half a turn from IAU.
@@ -126,6 +170,14 @@ export const routes: Route[] = [
     height: 3800, back: 5600, epoch: 2451545.01
   }
 ]
+
+/** Measure flight height from the same liquid surface as camera collision. */
+export function flightSurface(field: Pick<TerrainHeightField, 'radiusKm' | 'surfaceRadiusUnits' | 'midbandParams'>, up: Vector3) {
+  const land = field.surfaceRadiusUnits(up)
+  const { waterLevelMeters, waterCaps } = field.midbandParams
+  if (waterLevelMeters === null || waterRegion(waterCaps, up) < 0) return land
+  return Math.max(land, toThreeJSUnits(field.radiusKm + waterLevelMeters / 1000))
+}
 
 export function coursePose(route: Route, ground: (up: Vector3) => number, progress = 0) {
   const [lat, lon, bearing] = route.site.map((degrees) => degrees * rad)

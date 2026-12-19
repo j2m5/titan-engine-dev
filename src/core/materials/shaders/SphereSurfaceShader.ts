@@ -2,6 +2,7 @@ import { SphereSurfaceShaderTemplate } from '@/core/materials/shaders/lib/Sphere
 import { Texture, Uniform } from 'three'
 import { Actor } from '@/core/models/Actor'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
+import { resolveWaterProfile } from '@/core/terrain/waterProfile'
 import { resolveWaterSurfaceParams } from '@/core/terrain/waterSurfaceParams'
 import { farGlintAlpha2 } from '@/core/materials/shaders/lib/chunks/waterOctavesMath'
 import { PlanetSurfaceShader, PlanetSurfaceUniforms } from '@/core/materials/shaders/PlanetSurfaceShader'
@@ -40,13 +41,15 @@ class SphereSurfaceShader extends PlanetSurfaceShader<SphereSurfaceUniformKey> {
     const radiusKm = this.radiusKm
 
     // Блик сферы тела с водой — те же ручки и тот же расчёт, что у WaterShader
-    const waterSurface = resolveWaterSurfaceParams(planetData, this.model.getAttribute?.('name', '?') ?? '?')
+    const context = this.model.getAttribute?.('name', '?') ?? '?'
+    const liquid = resolveWaterProfile(planetData, context)
+    const waterSurface = resolveWaterSurfaceParams(liquid, context)
 
     this.uniforms = {
       ...this.surfaceUniforms,
       // Маска «океан/суша» блика воды (USE_SPECULAR) — ставит материал
       specularMap: new Uniform(null),
-      uWaterFarAlpha2: new Uniform(farGlintAlpha2(waterSurface.waterRoughness, waterSurface.waterRippleStrength)),
+      uWaterFarAlpha2: new Uniform(farGlintAlpha2(waterSurface.waterRoughness, waterSurface.waterRippleStrength, liquid.waterSwell)),
       uWaterGlintGain: new Uniform(waterSurface.waterGlintGain),
       // Домен шума гиганта задан в км поверхности: клетка не зависит от размера тела
       uGiantRadiusKm: new Uniform(radiusKm),

@@ -1,3 +1,4 @@
+import { waterRegion } from './waterRegions'
 import { Vector2, Vector3 } from 'three'
 import type { HeightMapData } from './heightMapFormat'
 import type { MidbandParams } from './midbandParams'
@@ -353,13 +354,14 @@ export class TerrainCollisionBounds {
         )
       )
     let envelope = range(envelopeAt(slope.min, curvature.min), envelopeAt(slope.max, curvature.max))
-    if (params.waterLevelMeters !== null) {
+    const region = waterRegion(params.waterCaps, center, chord)
+    if (params.waterLevelMeters !== null && region >= 0) {
       const depth = range(map.min - params.waterLevelMeters, map.max - params.waterLevelMeters)
       envelope = product(
         envelope,
         range(
           smooth(absMin(depth), field.waterFadeMeters),
-          smooth(Math.max(Math.abs(depth.min), Math.abs(depth.max)), field.waterFadeMeters)
+          region > 0 ? smooth(Math.max(Math.abs(depth.min), Math.abs(depth.max)), field.waterFadeMeters) : 1
         )
       )
     }

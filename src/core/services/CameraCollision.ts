@@ -1,5 +1,6 @@
 import { giantDescent } from '@/config/giantDescent'
 import { Matrix4, Object3D, PerspectiveCamera, Ray, Sphere, Vector3 } from 'three'
+import { waterRegion } from '@/core/terrain/waterRegions'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 import type { SceneObserver } from '@/core/services/SceneObserver'
 import { heightFieldStorage } from '@/core/services/HeightFieldStorage'
@@ -37,6 +38,14 @@ export type Collider = {
 export const COLLISION_GAP = 1.001
 const MAX_PLANET_GAP_KM = 1
 const TERRAIN_MARGIN = toThreeJSUnits(CLEARANCE_MARGIN_METERS / 1000)
+
+/** Для свипа сохраняем верхнюю границу, пока отрезок может заходить в бассейн. */
+function waterAt(collider: Collider, dir: Vector3, end?: Vector3): number | undefined {
+  const level = collider.waterLevelMeters
+  const caps = collider.heightField?.midbandParams.waterCaps
+  if (level === undefined || !caps) return level
+  return waterRegion(caps, dir, end ? dir.distanceTo(end) : 0) < 0 ? undefined : level
+}
 
 /** Уровни LOD могут делить актора. Локальные треугольники принадлежат конкретному узлу. */
 function residentFloor(collider: Collider) {
@@ -272,11 +281,9 @@ class CameraCollision {
         this.localDir.copy(position).applyMatrix4(this.inverseMatrix).normalize()
         const resident = residentFloor(collider)?.radiusAt(this.localDir)
         surfaceRadius = resident === undefined ? collider.heightField.surfaceRadiusUnits(this.localDir) : resident - TERRAIN_MARGIN
-        if (collider.waterLevelMeters !== undefined) {
-          surfaceRadius = Math.max(
-            surfaceRadius,
-            collider.heightField.waterSurfaceRadiusUnits(collider.waterLevelMeters)
-          )
+        const level = waterAt(collider, this.localDir)
+        if (level !== undefined) {
+          surfaceRadius = Math.max(surfaceRadius, collider.heightField.waterSurfaceRadiusUnits(level))
         }
       }
 
@@ -513,8 +520,11 @@ class CameraCollision {
             if (chordSq >= 0) {
               const entry = Math.max(0, projection - Math.sqrt(chordSq)) / length
               if (entry <= 1 && (t === null || entry < t)) {
-                t = entry
-                this.hitNormal.copy(from).lerp(to, t).normalize()
+                this.localDir.copy(from).lerp(to, entry).normalize()
+                if (waterAt(collider, this.localDir) !== undefined) {
+                  t = entry
+                  this.hitNormal.copy(this.localDir)
+                }
               }
             }
           }
@@ -552,13 +562,13 @@ class CameraCollision {
       const upper = withWaterFloor(
         field.collisionRadiusUpperBoundUnits(fromDir, toDir),
         field,
-        collider.waterLevelMeters
+        waterAt(collider, fromDir, toDir)
       )
       if (minRadius > upper + numericalGap) {
         certified = end
         continue
       }
-      const gap = fromRadius - pointwiseFloorRadiusUnits(field, fromDir, collider.waterLevelMeters)
+      const gap = fromRadius - pointwiseFloorRadiusUnits(field, fromDir, waterAt(collider, fromDir))
       if (gap <= epsilon) {
         return this.buildHit(collider, field, p, certified, length, false)
       }
@@ -591,7 +601,7 @@ class CameraCollision {
     const dir = this.localDir.copy(p).normalize()
     const normal = this.hitNormal
 
-    if (isWaterBoundFloor(field, dir, collider.waterLevelMeters)) {
+    if (isWaterBoundFloor(field, dir, waterAt(collider, dir))) {
       // над водой поверхность аналитически радиальна — нормаль дна здесь
       // невидимого и не относящегося к делу рельефа заставила бы скольжение
       // нырять/подпрыгивать у берега
@@ -671,9 +681,10 @@ class CameraCollision {
     }
 
     const resident = residentFloor(collider)?.radiusAt(this.localDir)
+    const level = waterAt(collider, this.localDir)
     const target = resident === undefined
-      ? pointwiseFloorRadiusUnits(field, this.localDir, collider.waterLevelMeters)
-      : withWaterFloor(resident, field, collider.waterLevelMeters)
+      ? pointwiseFloorRadiusUnits(field, this.localDir, level)
+      : withWaterFloor(resident, field, level)
     if (r >= target) return false
 
     this.localPoint.copy(this.localDir).multiplyScalar(target).applyMatrix4(collider.object.matrixWorld)

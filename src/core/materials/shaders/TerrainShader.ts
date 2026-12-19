@@ -10,6 +10,9 @@ import {
 } from '@/core/materials/shaders/lib/chunks/terrainMacroDetailMath'
 import { DEFAULT_DETAIL_SCALE2_METERS, DEFAULT_DETAIL_SCALE_METERS, validPeriodMeters } from '@/core/terrain/detailWrap'
 import { resolveMacroSlopeStructureParams } from '@/core/terrain/macroSlopeStructureParams'
+import { resolveWaterSurfaceParams } from '@/core/terrain/waterSurfaceParams'
+import { coastTint } from './lib/chunks/TerrainCoast'
+import { resolveWaterProfile } from '@/core/terrain/waterProfile'
 import { resolveWaterFoamParams } from '@/core/terrain/waterFoamParams'
 import { readWaterLevelMeters } from '@/core/terrain/waterLevel'
 import { config } from '@/core/framework/config'
@@ -105,6 +108,9 @@ interface TerrainUniforms extends PlanetSurfaceUniforms {
   uWaterLevelMeters: number
   uWetBandMeters: number
   uWetDarken: number
+  uWaterSediment: Vector4
+  uWaterBankColor: Vector4
+  uWaterAbsorption: Vector3
 }
 
 type TerrainUniformKey = keyof TerrainUniforms
@@ -135,7 +141,10 @@ class TerrainShader extends PlanetSurfaceShader<TerrainUniformKey> {
     )
 
     const slopeStructures = resolveMacroSlopeStructureParams(planetData, this.model.getAttribute?.('name', '?') ?? '?')
-    const foam = resolveWaterFoamParams(planetData, this.model.getAttribute?.('name', '?') ?? '?')
+    const context = this.model.getAttribute?.('name', '?') ?? '?'
+    const profile = resolveWaterProfile(planetData, context)
+    const foam = resolveWaterFoamParams(profile, context)
+    const { waterAbsorption } = resolveWaterSurfaceParams(profile, context)
     const waterLevelMeters = readWaterLevelMeters(this.model) ?? 0
 
     this.uniforms = {
@@ -208,6 +217,9 @@ class TerrainShader extends PlanetSurfaceShader<TerrainUniformKey> {
       // Мокрая кромка берега — инертна без USE_WATER_EDGE
       uWaterLevelMeters: new Uniform(waterLevelMeters),
       uWetBandMeters: new Uniform(foam.terrainWetBandMeters),
+      uWaterAbsorption: new Uniform(new Vector3(...waterAbsorption)),
+      uWaterSediment: new Uniform(coastTint(profile.waterSedimentColor)),
+      uWaterBankColor: new Uniform(coastTint(profile.waterBankColor)),
       uWetDarken: new Uniform(foam.terrainWetDarken)
     }
   }
