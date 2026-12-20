@@ -11,6 +11,7 @@ import { detailTintNorm } from '@/core/terrain/detailTextureStats'
 import { resolveSteepZoneParams } from '@/core/terrain/steepZoneParams'
 import { resolveFrostParams } from '@/core/terrain/frostParams'
 import { midbandParamsOf } from '@/core/terrain/midbandParams'
+import { proceduralSurfaceUniforms, surfaceParams } from './proceduralSurfaceUniforms'
 import { impactSeeds, landformAxis, landformGain } from '@/core/terrain/landformField'
 import { ICE_BANDS, iceRegion } from '@/core/terrain/iceRelief'
 import { LANDFORM_ID, isIceLandform } from '@/core/terrain/landformProfiles'
@@ -172,6 +173,9 @@ class TerrainMaterial extends PlanetSurfaceMaterial {
   }
 
   protected updatePath({ planetData }: SurfaceMaps): Record<string, string> {
+    if (planetData.proceduralSurface) {
+      Object.assign(this.uniforms, proceduralSurfaceUniforms(surfaceParams(this.model, planetData.proceduralSurface)))
+    }
     // Рельефный шейдинг сверяется с фактически загруженной картой высот — тем
     // же реестром, по которому строилась геометрия. Строка БД тут не
     // авторитет: если карты нет, рельефные дефайны молчат целиком.

@@ -86,6 +86,17 @@ describe.each([
 ])('%s: диффуз процедурного тела', (_name, make) => {
   afterEach(() => resourceStorage.deleteAllTextures())
 
+  it('использует рельеф из альфа-канала после загрузки процедуры и снимает при сбросе', () => {
+    seedPlaceholderKeys()
+    seedTexture(proceduralDiffuseKey(93))
+    const material = make(Actor.find(93)!)
+    material.updateMaterial()
+    expect(material.defines.USE_BASIN_RELIEF).toBeTruthy()
+    material.resetMaterial()
+    expect(material.defines.USE_BASIN_RELIEF).toBeUndefined()
+    material.dispose()
+  })
+
   it('тело с data.proceduralSurface резолвит диффуз по proceduralDiffuseKey, а не по ресурсу', () => {
     seedPlaceholderKeys()
     const key = proceduralDiffuseKey(93)
@@ -108,6 +119,7 @@ describe.each([
     material.updateMaterial()
 
     expect(material.uniforms.diffuseMap.value.name).toBe(moonPathOf('diffuse'))
+    expect(material.defines.USE_BASIN_RELIEF).toBeUndefined()
   })
 })
 

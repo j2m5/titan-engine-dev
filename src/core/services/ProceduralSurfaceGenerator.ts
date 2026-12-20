@@ -11,18 +11,18 @@ import {
   ShaderMaterial,
   SRGBColorSpace,
   Uniform,
-  Vector3,
   WebGLRenderTarget,
   type WebGLRenderer
 } from 'three'
 import { Actor } from '@/core/models/Actor'
-import { requireRenderingData } from '@/core/helpers/renderingData'
+import { readRenderingData, requireRenderingData } from '@/core/helpers/renderingData'
 import { resourceStorage } from '@/core/services/ResourceStorage'
 import {
   proceduralDiffuseFragment,
   proceduralDiffuseVertex
 } from '@/core/materials/shaders/lib/chunks/ProceduralSurface'
-import { seedOffset, validateProceduralSurface } from '@/core/terrain/proceduralSurfaceParams'
+import { validateProceduralSurface } from '@/core/terrain/proceduralSurfaceParams'
+import { proceduralSurfaceUniforms, surfaceParams } from '@/core/materials/proceduralSurfaceUniforms'
 import type { IPlanetRenderingObject } from '@/core/models/types'
 
 /**
@@ -49,11 +49,13 @@ function resolutionFor(radiusKm: number): [width: number, height: number] {
   return [1024, 512]
 }
 
+type ProceduralParams = ReturnType<typeof surfaceParams>
+
 /**
- * Рантайм-генератор диффуза процедурных тел: одно сидированное fBM-поле
- * (см. proceduralSurfaceParams.ts / ProceduralSurface.ts) рендерится
- * полноэкранным проходом в WebGLRenderTarget, результат регистрируется в
- * `resourceStorage` под синтетическим ключом `proceduralDiffuseKey`.
+ * Один полноэкранный проход на тело сохраняет альбедо пород и высоту
+ * ударных бассейнов в WebGLRenderTarget. Геометрия прохода и программа
+ * переиспользуются до разборки сценария. Текстуры живут раздельно в
+ * `resourceStorage` под синтетическими ключами `proceduralDiffuseKey`.
  *
  * Рендерит один раз на актора: повторный `ensureDiffuse` — no-op по факту
  * присутствия ключа в `resourceStorage`. Владение рендерером — по
@@ -64,9 +66,10 @@ function resolutionFor(radiusKm: number): [width: number, height: number] {
  * значение из sRGB-строки), а таргет помечен `SRGBColorSpace`: тонкая
  * цветопередача палитры — ручка приёмки, не механики генератора.
  */
-type ProceduralParams = ReturnType<typeof validateProceduralSurface>
-
 class ProceduralSurfaceGenerator {
+  private readonly scene = new Scene()
+  private readonly camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
+  private pass?: Mesh<PlaneGeometry, ShaderMaterial>
   private readonly targets: Map<number, WebGLRenderTarget> = new Map()
   /** Параметры каждого таргета — для повторного рендера после потери контекста */
   private readonly params: Map<number, ProceduralParams> = new Map()
@@ -77,6 +80,30 @@ class ProceduralSurfaceGenerator {
     this.renderer.domElement?.addEventListener?.('webglcontextrestored', this.onContextRestored)
   }
 
+  /** Submit the link while textures load. The first draw joins it normally,
+   * so no timer or promise can outlive a cancelled scenario. */
+  public prepare(actors: Iterable<Actor>): void {
+    if (this.pass) return
+    for (const actor of actors) {
+      if (!readRenderingData<IPlanetRenderingObject>(actor)?.proceduralSurface) continue
+      if (!this.renderer.extensions.has('KHR_parallel_shader_compile')) return
+      this.ensurePass()
+      // Three keys the program by output colour space. Compiling against
+      // the screen would miss the cache on the first offscreen draw.
+      const target = new WebGLRenderTarget(1, 1, { depthBuffer: false })
+      target.texture.colorSpace = SRGBColorSpace
+      const previous = this.renderer.getRenderTarget()
+      try {
+        this.renderer.setRenderTarget(target)
+        this.renderer.compile(this.scene, this.camera)
+      } finally {
+        this.renderer.setRenderTarget(previous)
+        target.dispose()
+      }
+      return
+    }
+  }
+
   public ensureDiffuse(actor: Actor): string {
     const actorId = actor.getAttribute('id', -1) as number
     const key = proceduralDiffuseKey(actorId)
@@ -85,13 +112,14 @@ class ProceduralSurfaceGenerator {
 
     const name = actor.getAttribute('name', String(actorId)) as string
     const data = requireRenderingData<IPlanetRenderingObject>(actor, 'ProceduralSurfaceGenerator', name)
-    const params = validateProceduralSurface(data.proceduralSurface, name)
+    const params = surfaceParams(actor, validateProceduralSurface(data.proceduralSurface, name))
 
     const radiusKm = (actor.physicalObject?.getAttribute('radius') as number | undefined) ?? 0
     const [width, height] = resolutionFor(radiusKm)
 
     const target = new WebGLRenderTarget(width, height, {
       format: RGBAFormat,
+      depthBuffer: false,
       generateMipmaps: true,
       minFilter: LinearMipmapLinearFilter,
       magFilter: LinearFilter
@@ -100,7 +128,12 @@ class ProceduralSurfaceGenerator {
     target.texture.colorSpace = SRGBColorSpace
     target.texture.name = key
 
-    this.render(target, params)
+    try {
+      this.render(target, params)
+    } catch (error) {
+      target.dispose()
+      throw error
+    }
 
     this.targets.set(actorId, target)
     this.params.set(actorId, params)
@@ -123,6 +156,12 @@ class ProceduralSurfaceGenerator {
 
     this.targets.clear()
     this.params.clear()
+    if (this.pass) {
+      this.scene.remove(this.pass)
+      this.pass.geometry.dispose()
+      this.pass.material.dispose()
+      this.pass = undefined
+    }
   }
 
   /**
@@ -139,37 +178,38 @@ class ProceduralSurfaceGenerator {
     }
   }
 
-  private render(target: WebGLRenderTarget, params: ProceduralParams): void {
-    const offset = seedOffset(params.seed)
+  private ensurePass(): Mesh<PlaneGeometry, ShaderMaterial> {
+    if (!this.pass) {
+      const material = new ShaderMaterial({
+        vertexShader: proceduralDiffuseVertex,
+        fragmentShader: proceduralDiffuseFragment
+      })
+      this.pass = new Mesh(new PlaneGeometry(2, 2), material)
+      this.scene.add(this.pass)
+    }
+    return this.pass
+  }
 
-    const scene = new Scene()
-    const camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
-    const geometry = new PlaneGeometry(2, 2)
-    const material = new ShaderMaterial({
-      vertexShader: proceduralDiffuseVertex,
-      fragmentShader: proceduralDiffuseFragment,
-      uniforms: {
-        uFieldOffset: new Uniform(new Vector3(offset.x, offset.y, offset.z)),
-        uFieldFrequency: new Uniform(params.frequencyPerRadius),
-        uFieldOctaves: new Uniform(params.octaves),
-        uFieldGain: new Uniform(params.gain),
-        uFieldLacunarity: new Uniform(params.lacunarity),
-        uFieldContrast: new Uniform(params.contrast),
-        uPalette: new Uniform(params.palette.map((hex) => new Color(hex))),
-        uAlbedoNoise: new Uniform(params.albedoNoise)
-      }
+  private render(target: WebGLRenderTarget, params: ProceduralParams): void {
+    const { material } = this.ensurePass()
+    Object.assign(material.uniforms, {
+      ...proceduralSurfaceUniforms(params),
+      uFieldFrequency: new Uniform(params.frequencyPerRadius),
+      uFieldOctaves: new Uniform(params.octaves),
+      uFieldGain: new Uniform(params.gain),
+      uFieldLacunarity: new Uniform(params.lacunarity),
+      uFieldContrast: new Uniform(params.contrast),
+      uPalette: new Uniform(params.palette.map((hex) => new Color(hex)))
     })
-    scene.add(new Mesh(geometry, material))
+    material.uniformsNeedUpdate = true
 
     const previous = this.renderer.getRenderTarget()
-    this.renderer.setRenderTarget(target)
-    this.renderer.render(scene, camera)
-    this.renderer.setRenderTarget(previous)
-
-    // Квад/материал этого прохода больше не нужны — таргет уже содержит
-    // результат, держать их живыми до dispose() генератора незачем.
-    material.dispose()
-    geometry.dispose()
+    try {
+      this.renderer.setRenderTarget(target)
+      this.renderer.render(this.scene, this.camera)
+    } finally {
+      this.renderer.setRenderTarget(previous)
+    }
   }
 }
 

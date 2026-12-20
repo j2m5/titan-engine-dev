@@ -20,22 +20,6 @@ export const terrainIceBands = /* glsl */ `
 
   float iceDerivative(float x) { return 6.0 * x * (1.0 - x); }
 
-  vec4 iceNoise(vec3 p, uint seed) {
-    uvec3 x = uvec3(ivec3(floor(p)));
-    vec3 t = fract(p);
-    vec3 u = smoothstep(vec3(0.0), vec3(1.0), t);
-    vec4 a = vec4(impactRandom(impactKey(x, seed)), impactRandom(impactKey(x + uvec3(0,1,0), seed)),
-                  impactRandom(impactKey(x + uvec3(0,0,1), seed)), impactRandom(impactKey(x + uvec3(0,1,1), seed)));
-    vec4 b = vec4(impactRandom(impactKey(x + uvec3(1,0,0), seed)), impactRandom(impactKey(x + uvec3(1,1,0), seed)),
-                  impactRandom(impactKey(x + uvec3(1,0,1), seed)), impactRandom(impactKey(x + uvec3(1,1,1), seed)));
-    vec4 c = mix(a, b, u.x);
-    vec2 h = mix(c.xz, c.yw, u.y);
-    vec4 d = b - a;
-    vec3 g = vec3(mix(mix(d.x, d.y, u.y), mix(d.z, d.w, u.y), u.z),
-                  mix(c.y - c.x, c.w - c.z, u.z), h.y - h.x);
-    return vec4(12.0 * t * (1.0 - t) * g, 2.0 * mix(h.x, h.y, u.z) - 1.0);
-  }
-
   vec2 icePulse(float q, float width, float peak) {
     float t = min(1.0, abs(q) / width);
     return peak * vec2(-sign(q) * iceDerivative(t) / width, 1.0 - smoothstep(0.0, 1.0, t));
@@ -61,9 +45,9 @@ export const terrainIceBands = /* glsl */ `
   vec4 iceStripes(vec3 up, float k, vec3 axis, uint seed, float profile) {
     float alignment = dot(up, axis);
     float cap = clamp((abs(alignment) - 0.8) / 0.18, 0.0, 1.0);
-    vec4 a = iceNoise(up * k * 0.31, seed);
-    vec4 b = iceNoise(up * k * 1.65, seed + 101u);
-    vec4 c = iceNoise(up * k * 0.088, seed + 239u);
+    vec4 a = landformNoise(up * k * 0.31, seed);
+    vec4 b = landformNoise(up * k * 1.65, seed + 101u);
+    vec4 c = landformNoise(up * k * 0.088, seed + 239u);
     bool paired = profile == ICE_RIDGES;
     float arc = paired ? 0.91 : 0.57;
     float shear = paired ? 3.15 : 1.6;
@@ -75,7 +59,7 @@ export const terrainIceBands = /* glsl */ `
     vec4 drift = vec4(0.0);
     if (paired) {
       if (impactRandom(key + 5u) < 0.2) return vec4(0.0);
-      drift = iceNoise(up * k * 0.53, key + 17u);
+      drift = landformNoise(up * k * 0.53, key + 17u);
       offset = 0.28 * (impactRandom(key) - 0.5) + 0.1 * drift.w;
       width = 0.94 + 0.46 * impactRandom(key + 3u);
       flank = 1.16 * (impactRandom(key + 4u) - 0.5);
@@ -134,7 +118,7 @@ export const terrainIceBands = /* glsl */ `
   }
 
   vec4 iceCells(vec3 p, uint seed, bool pits, bool slabs) {
-    vec4 warp = iceNoise(p * 1.4, seed + 101u);
+    vec4 warp = landformNoise(p * 1.4, seed + 101u);
     const vec3 bend = vec3(0.083, -0.051, 0.057);
     vec4 a, b;
     iceNearest(p + bend * warp.w, seed, 0xffffffffu, a, b);
@@ -158,9 +142,9 @@ export const terrainIceBands = /* glsl */ `
   }
 
   vec4 iceScallops(vec3 p, uint seed) {
-    vec4 b = iceNoise(0.78 * p, seed);
+    vec4 b = landformNoise(0.78 * p, seed);
     const vec3 warp = vec3(0.26, -0.19, 0.16);
-    vec4 v = iceNoise(p + warp * b.w, seed + 101u);
+    vec4 v = landformNoise(p + warp * b.w, seed + 101u);
     vec3 g = v.xyz + b.xyz * (0.78 * dot(warp, v.xyz));
     float t = clamp((v.w + 0.67) / 0.51, 0.0, 1.0);
     return vec4(g * (0.021 * iceDerivative(t) / 0.51) + b.xyz * (0.003 * 0.78),

@@ -86,7 +86,9 @@ npm run cloud:manifest -- --check
 
 ## Terrain flights
 
-With the planetary resources available, start `npm run dev` and open [Europa](http://127.0.0.1:8085/tests/terrain/flight.html#europa/descent), [Pluto](http://127.0.0.1:8085/tests/terrain/flight.html#pluto/descent), [Olympus Mons](http://127.0.0.1:8085/tests/terrain/flight.html#mars/olympus-descent) or [Tycho](http://127.0.0.1:8085/tests/terrain/flight.html#moon/tycho-descent). Adjust the port to match Vite. The development page offers 171 views and routes across rocky, icy and ocean worlds in four systems. Press H to hide the controls. Click the scene to take over, then use WASD, R/F, right drag and the mouse wheel to fly.
+With the planetary resources available, start `npm run dev` and open [Europa](http://127.0.0.1:8085/tests/terrain/flight.html#europa/descent), [Pluto](http://127.0.0.1:8085/tests/terrain/flight.html#pluto/descent), [Olympus Mons](http://127.0.0.1:8085/tests/terrain/flight.html#mars/olympus-descent) or [Tycho](http://127.0.0.1:8085/tests/terrain/flight.html#moon/tycho-descent). Adjust the port to match Vite. The development page offers 333 views and routes across 62 worlds in six systems. Press H to hide the controls. Click the scene to take over, then use WASD, R/F, right drag and the mouse wheel to fly.
+
+Descend into [a crater on Korriban I](http://127.0.0.1:8085/tests/terrain/flight.html#korriban-i/descent) or fly over [Veyra’s ice ridges](http://127.0.0.1:8085/tests/terrain/flight.html#veyra/rift). The [procedural surface guide](docs/procedural-surfaces.md) covers the six views available on each of the 33 procedural worlds, the geometry behind the craters and the cost of rendering them.
 
 The [rocky terrain guide](docs/rocky-landscapes.md) and [ice terrain guide](docs/icy-landscapes.md) cover the heightmap landmarks, procedural geology, camera clearance, GPU measurements and reproducible checks. The main simulator uses the same terrain renderer.
 

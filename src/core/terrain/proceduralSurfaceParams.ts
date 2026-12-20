@@ -20,7 +20,7 @@ export interface ProceduralSurfaceParams {
   contrast: number
   /** 4 опорных цвета #rrggbb: низины → вершины. */
   palette: [string, string, string, string]
-  /** 0..1 — вес пятнистости альбедо мелкой октавой. */
+  /** 0..1 — контраст вариаций альбедо пород и отложений. На высоту не влияет. */
   albedoNoise: number
 }
 

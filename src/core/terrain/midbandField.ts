@@ -71,6 +71,8 @@ export interface MidbandEnvelope {
 
 export interface MidbandSample {
   heightMeters: number
+  /** Часть смещения, альбедо которой уже записано в орбитальную текстуру. */
+  basinHeightMeters?: number
   /** Наклон полосы, tan: производная высоты по дуге вдоль востока / севера точки. */
   tiltE: number
   tiltN: number

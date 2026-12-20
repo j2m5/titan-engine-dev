@@ -297,6 +297,10 @@ export const terrainIceFunctions = /* glsl */ `
     }
     color *= mix(vec3(1.0), tint * clamp(0.92 + brightness * 1.22 + 0.64 * edge, 0.38, 1.73), nearFade);
     ao *= 1.0 - nearFade * (0.22 * fissure + 0.07 * exposed);
+    #if defined(USE_BASIN_RELIEF) && defined(USE_TERRAIN_DETAIL) && !defined(USE_TERRAIN_BOULDER)
+      surfaceWear(g, color, ao, vDetailPos * uDetailScale, footprint * (40.0 * uDetailScale / uLandformMeters),
+                  slope, nearFade, mass.x, shear.x, block * plate, chip * fine, grit * frost);
+    #endif
     g -= up * dot(g, up);
     local = normalize(local - nearFade * g);
     materialSlope = nearFade * max(0.58 * cliff, 0.48 * exposed + 0.26 * fissure);

@@ -1,20 +1,8 @@
 import { BEDROCK_STEP_RADIANS } from '@/core/terrain/cubeSphere'
 import { IMPACT_BAND_CELLS, IMPACT_DENSITY, IMPACT_SHELL } from '@/core/terrain/impactCraters'
 
-/**
- * Restores the two coarsest crater bands at the same coordinates as the mesh.
- * Hashes are unsigned 32-bit on both sides. A one-unit shift of the hash moves
- * every crater, so tests compare actual GLSL heights and slopes to the CPU.
- */
-export const terrainImpactSampler = (shellFeather = 0) => /* glsl */ `
-  // The same jittered centres and provinces as impactCraters.ts. Far above
-  // a body, a visible bowl may no longer fit on the current terrain mesh.
-  uniform highp ivec3 uImpactSeeds;
-  uniform float uImpactGain;
-  const float IMPACT_COARSE = ${IMPACT_BAND_CELLS[0]}.0;
-  const float IMPACT_MEDIUM = ${IMPACT_BAND_CELLS[1]}.0;
-  const float IMPACT_MAX_PIXEL = 0.28 * 0.48; // largest radius times the filter cut-off
-
+/** Same unsigned 32-bit jitter and province interpolation as impactCraters.ts. */
+export const impactPlacement = /* glsl */ `
   uint impactHashBits(uint h) {
     h = (h ^ (h >> 16u)) * 0x7feb352du;
     h = (h ^ (h >> 15u)) * 0x846ca68bu;
@@ -29,15 +17,30 @@ export const terrainImpactSampler = (shellFeather = 0) => /* glsl */ `
     return seed ^ (p.x * 73856093u) ^ (p.y * 19349663u) ^ (p.z * 83492791u);
   }
 
-  float impactLayer(vec3 p) {
+  // Unit interval value in w, analytic derivative of the signed noise in xyz.
+  vec4 landformLattice(vec3 p, uint seed) {
     uvec3 x = uvec3(ivec3(floor(p)));
-    vec3 u = smoothstep(vec3(0.0), vec3(1.0), fract(p));
-    uint s = uint(uImpactSeeds.z);
-    float a = mix(impactRandom(impactKey(x, s)), impactRandom(impactKey(x + uvec3(1,0,0), s)), u.x);
-    float b = mix(impactRandom(impactKey(x + uvec3(0,1,0), s)), impactRandom(impactKey(x + uvec3(1,1,0), s)), u.x);
-    float c = mix(impactRandom(impactKey(x + uvec3(0,0,1), s)), impactRandom(impactKey(x + uvec3(1,0,1), s)), u.x);
-    float d = mix(impactRandom(impactKey(x + uvec3(0,1,1), s)), impactRandom(impactKey(x + uvec3(1,1,1), s)), u.x);
-    float h = mix(mix(a, b, u.y), mix(c, d, u.y), u.z);
+    vec3 t = fract(p);
+    vec3 u = smoothstep(vec3(0.0), vec3(1.0), t);
+    vec4 a = vec4(impactRandom(impactKey(x, seed)), impactRandom(impactKey(x + uvec3(0,1,0), seed)),
+                  impactRandom(impactKey(x + uvec3(0,0,1), seed)), impactRandom(impactKey(x + uvec3(0,1,1), seed)));
+    vec4 b = vec4(impactRandom(impactKey(x + uvec3(1,0,0), seed)), impactRandom(impactKey(x + uvec3(1,1,0), seed)),
+                  impactRandom(impactKey(x + uvec3(1,0,1), seed)), impactRandom(impactKey(x + uvec3(1,1,1), seed)));
+    vec4 c = mix(a, b, u.x);
+    vec2 h = mix(c.xz, c.yw, u.y);
+    vec4 d = b - a;
+    vec3 g = vec3(mix(mix(d.x, d.y, u.y), mix(d.z, d.w, u.y), u.z),
+                  mix(c.y - c.x, c.w - c.z, u.z), h.y - h.x);
+    return vec4(12.0 * t * (1.0 - t) * g, mix(h.x, h.y, u.z));
+  }
+
+  vec4 landformNoise(vec3 p, uint seed) {
+    vec4 n = landformLattice(p, seed);
+    return vec4(n.xyz, 2.0 * n.w - 1.0);
+  }
+
+  float impactLayer(vec3 p, uint seed) {
+    float h = landformLattice(p, seed).w;
     return 0.3 + 0.7 * smoothstep(0.0, 1.0, 2.0 * h - 0.32);
   }
 
@@ -45,7 +48,21 @@ export const terrainImpactSampler = (shellFeather = 0) => /* glsl */ `
     return vec3(impactRandom(s), impactRandom(s + 1u), impactRandom(s + 2u));
   }
 
-  vec4 impactBand(vec3 dir, float extent, uint seed, float density, float pixel) {
+  // End of the floor, rebound peak and surviving relief. Match the CPU
+  // profile in proceduralBasins.ts. Older impacts lose their peaks first.
+  vec3 basinProfile(float size, float freshness) {
+    float preserved = smoothstep(0.1, 0.8, freshness);
+    return vec3(0.16 + 0.34 * smoothstep(0.0, 1.0, size) + 0.015 * preserved,
+                0.34 * preserved * smoothstep(0.25, 0.84, size), 0.41 + 0.59 * preserved);
+  }
+`
+
+/** The same placement is used for small simple craters and for the
+ * broader depressions with a collapsed floor on procedural terrain. */
+export const impactReliefFunctions = /* glsl */ `
+  ${impactPlacement}
+  vec4 impactRelief(vec3 dir, float extent, uint seed, float density, float pixel,
+                    uint province, float feather, bool basin) {
     vec3 p = dir * extent;
     ivec3 lo = ivec3(floor(p - 0.60)), hi = ivec3(floor(p + 0.60));
     vec4 bowl = vec4(0.0), rim = vec4(0.0);
@@ -66,17 +83,25 @@ export const terrainImpactSampler = (shellFeather = 0) => /* glsl */ `
       float dist = sqrt(dot(delta, d));
       float q = dist / radius;
       if (q >= 1.55) continue;
-      if (chance > 0.3 * density && chance > density * impactLayer(center * (340.0 / len))) continue;
+      if (chance > 0.3 * density && chance > density * impactLayer(center * ((basin ? 5.0 : 340.0) / len), province)) continue;
       float freshness = impactRandom(key + 8u);
       float width = pixel / radius;
       float cover = 1.0 - smoothstep(0.125, 0.48, width);
-      ${shellFeather > 0 ? `cover *= smoothstep(0.0, ${shellFeather}, ${IMPACT_SHELL} - shell);` : ''}
+      if (feather > 0.0) cover *= smoothstep(0.0, feather, ${IMPACT_SHELL} - shell);
+      vec3 profile = basin ? basinProfile(size, freshness) : vec3(0.08, 0.0, 1.0);
+      cover *= profile.z;
       vec3 radial = d / max(dist, 1e-8);
       if (q < 1.0) {
-        float t = clamp((q - 0.08) / 0.92, 0.0, 1.0);
+        float floorEnd = profile.x;
+        float t = clamp((q - floorEnd) / (1.0 - floorEnd), 0.0, 1.0);
         float depth = (0.105 + 0.075 * freshness) * cover;
-        float depression = depth * radius * (1.0 - smoothstep(0.0, 1.0, t));
-        if (depression > bowl.w) bowl = vec4(radial * (6.0 * t * (1.0 - t) * depth / 0.92), depression);
+        float peak = profile.y * (1.0 - smoothstep(0.075, 0.27, width));
+        float u = min(q / 0.27, 1.0);
+        float depression = depth * radius * (1.0 - smoothstep(0.0, 1.0, t) - peak * (1.0 - smoothstep(0.0, 1.0, u)));
+        if (depression > bowl.w) {
+          float wall = t * (1.0 - t) / (1.0 - floorEnd) - peak * u * (1.0 - u) / 0.27;
+          bowl = vec4(radial * (6.0 * depth * wall), depression);
+        }
       }
       if (q > 0.72) {
         float spread = q < 1.0 ? 0.28 : -0.55;
@@ -95,6 +120,20 @@ export const terrainImpactSampler = (shellFeather = 0) => /* glsl */ `
       }
     }
     return vec4(bowl.xyz + rim.xyz, rim.w - bowl.w);
+  }
+`
+
+/** Reconstruct the two coarsest local crater bands as the mesh is filtered. */
+export const terrainImpactSampler = (shellFeather = 0) => /* glsl */ `
+  uniform highp ivec3 uImpactSeeds;
+  uniform float uImpactGain;
+  const float IMPACT_COARSE = ${IMPACT_BAND_CELLS[0]}.0;
+  const float IMPACT_MEDIUM = ${IMPACT_BAND_CELLS[1]}.0;
+  const float IMPACT_MAX_PIXEL = 0.28 * 0.48;
+  ${impactReliefFunctions}
+
+  vec4 impactBand(vec3 dir, float extent, uint seed, float density, float pixel) {
+    return impactRelief(dir, extent, seed, density, pixel, uint(uImpactSeeds.z), ${shellFeather.toFixed(7)}, false);
   }
 
 `

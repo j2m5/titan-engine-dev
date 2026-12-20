@@ -3,16 +3,18 @@ import type { TerrainHeightField } from '@/core/terrain/TerrainHeightField'
 import { waterRegion } from '@/core/terrain/waterRegions'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { iceGroups, iceNames, iceSites, type IceBody, type Site } from './iceSites'
+import { proceduralNames, proceduralSites, type ProceduralBody } from './proceduralSites'
 
 const meter = toThreeJSUnits(0.001)
 const rad = Math.PI / 180
 const rockyWorlds = { Mars: 'Марс', Moon: 'Луна', Io: 'Ио', Mercury: 'Меркурий' }
 const liquidWorlds = { Earth: 'Земля', 'Yavin IV': 'Явин IV', Titan: 'Титан' }
 type LiquidBody = keyof typeof liquidWorlds
-export type Body = keyof typeof rockyWorlds | IceBody | LiquidBody
+export type Body = keyof typeof rockyWorlds | IceBody | LiquidBody | ProceduralBody
 export const worlds = {
   ...rockyWorlds,
   ...liquidWorlds,
+  ...Object.fromEntries(proceduralNames.map((id) => [id, id])),
   ...Object.fromEntries(iceNames.map((id) => [id, iceSites[id].name]))
 } as Record<Body, string>
 export const slug = (body: Body) => body.toLowerCase().replaceAll(' ', '-')
@@ -118,6 +120,35 @@ function waterViews(body: LiquidBody): Route[] {
   }
 }
 
+function proceduralViews(body: ProceduralBody): Route[] {
+  const site = proceduralSites[body]
+  const radius = site.radiusKm * 1000
+  const route = (key: string, label: string) => ({
+    body, label, id: slug(body) + '/' + key, epoch: 2451545, rootId: site.rootId
+  })
+  const views: Route[] = [
+    { ...route('orbit', 'Орбита'), site: site.orbit, height: 0.38 * radius, pitch: 51 }
+  ]
+  if ('rift' in site) {
+    views.push({ ...route('rift', 'Разломы'), site: site.rift, height: 0.078 * radius, back: 0.043 * radius })
+  } else {
+    const r = site.basinRadius
+    views.push({ ...route('basin', 'Бассейн'), site: site.basin, height: 2.25 * r, back: 0.93 * r })
+    if ('low' in site) {
+      views.push(
+        { ...route('low', 'Низкий полёт'), site: site.low, height: 0.0006 * radius, pitch: 16 },
+        { ...route('ground', 'У грунта'), site: site.ground, height: Math.max(12, 0.000045 * radius), pitch: 11 },
+        { ...route('cliff', 'Обрыв'), site: site.cliff, height: Math.max(18, 0.00015 * radius), pitch: 9 },
+        {
+          ...route('descent', 'В чашу'), site: site.basin, height: 2.25 * r, pitch: 8, duration: 30,
+          approach: { distance: 1.7 * r, heightDecay: 7.6, rangeDecay: 6.2, lookAhead: 0.00065 * radius }
+        }
+      )
+    }
+  }
+  return views
+}
+
 export const routes: Route[] = [
   ...localViews('Mars', [-24.9, -139.5, 142.3206], [19.3, 76.34, 13.8731], [-47.65, 47.94, -127.8306]),
   landmark('Mars', 'olympus', 'Олимп', [18.40, 226, 240], 392000, 555000),
@@ -143,6 +174,7 @@ export const routes: Route[] = [
   ...localViews('Mercury', [-41.15, -150.15, -35.9328], [24.5, -158.67, -11.2541], [43.35, -153.7, -70.1666]),
   ...(Object.keys(liquidWorlds) as LiquidBody[]).flatMap(waterViews),
   ...iceNames.flatMap(iceViews),
+  ...proceduralNames.flatMap(proceduralViews),
   // Target the crater in each supplied map. The Mimas texture is centred
   // on the prime meridian, so its local Herschel is half a turn from IAU.
   {

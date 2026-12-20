@@ -8,6 +8,9 @@ import { boulderShadowFunctions, boulderShadowUniforms } from './chunks/BoulderS
 import { terrainIceFunctions } from './chunks/TerrainIce'
 import { terrainLandformFunctions, terrainLandformShared } from './chunks/TerrainLandforms'
 import { terrainOrbitalImpactFunctions } from './chunks/TerrainOrbitalImpacts'
+import { proceduralStyleChunk } from './chunks/ProceduralSurface'
+import { surfaceWeatheringFunctions, terrainProceduralFunctions } from './chunks/TerrainProcedural'
+import { basinDetailFunctions } from './chunks/ProceduralBasins'
 import {
   planetSurfaceComposite,
   planetSurfaceDefaultUniforms,
@@ -235,6 +238,13 @@ export const TerrainShaderTemplate: ShaderProps = {
       #include <noiseFunctions>
       #include <terrainMacroDetailUniforms>
       #include <terrainMacroDetailFunctions>
+      #if defined(USE_BASIN_RELIEF) && !defined(USE_TERRAIN_BOULDER)
+        uniform vec3 uFieldOffset;
+        ${proceduralStyleChunk}
+        #ifdef USE_TERRAIN_DETAIL
+          ${surfaceWeatheringFunctions}
+        #endif
+      #endif
       #ifdef USE_WATER_EDGE
         ${terrainCoastFunctions}
       #endif
@@ -246,6 +256,10 @@ export const TerrainShaderTemplate: ShaderProps = {
       #endif
       #ifdef USE_TERRAIN_IMPACTS
         ${terrainOrbitalImpactFunctions}
+      #endif
+      #if defined(USE_BASIN_RELIEF) && !defined(USE_TERRAIN_BOULDER)
+        ${basinDetailFunctions}
+        ${terrainProceduralFunctions}
       #endif
     #endif
 
@@ -345,6 +359,16 @@ export const TerrainShaderTemplate: ShaderProps = {
         terrainSlopeTan = length(terrainMapSlopeVec);
       #endif
 
+      #if defined(USE_BASIN_RELIEF) && !defined(USE_TERRAIN_BOULDER)
+        // As the vertex tilt becomes resolvable it already includes the
+        // broad walls. Only reconstruct the part removed by the mesh filter.
+        float basinWeight = 1.0;
+        #if defined(USE_ROCK_DETAIL) && defined(USE_SLOPE)
+          basinWeight -= terrainTiltWeight(dirLocal);
+        #endif
+        nLocal = normalize(nLocal - basinSlope(dirLocal, uv, basinWeight));
+      #endif
+
       #ifdef USE_CAVITY
         // Полость — канал B slope-карты (scripts/lib/cavityMap.ts): плюс — гребень,
         // минус — яма. Декод без SLOPE_RANGE (контракт канала, slopeMapEncode.ts).
@@ -387,6 +411,12 @@ export const TerrainShaderTemplate: ShaderProps = {
                            / max(length(eastLocal), 1e-4);
           applyTerrainLandforms(nLocal, diffuseSample, occlusion, outcropSlope, dirLocal,
                                 length(macroSlope), length(vViewPosition), acrossSlope);
+        #endif
+        #if defined(USE_BASIN_RELIEF) && !defined(USE_TERRAIN_BOULDER)
+          vec3 dx = dFdx(dirLocal), dy = dFdy(dirLocal);
+          float pixel = max(sqrt(length(cross(dx, dy))), 0.45 * max(length(dx), length(dy)));
+          applyProceduralRock(nLocal, diffuseSample, dirLocal, length(macroMapSlope), pixel);
+          resolveBasinWalls(nLocal, diffuseSample, dirLocal, pixel, basinWeight);
         #endif
       #endif
 
@@ -463,6 +493,12 @@ export const TerrainShaderTemplate: ShaderProps = {
 
       #if defined(USE_REGOLITH) && defined(USE_ROCK_DETAIL) && (defined(USE_TERRAIN_MACRO_DETAIL) || defined(USE_TERRAIN_BOULDER))
         NdotLraw = filterRegolithIncidence(NdotLraw, sunElevation, length(vViewPosition) * uLandformMeters);
+        #if defined(USE_BASIN_RELIEF) && !defined(USE_TERRAIN_BOULDER)
+          // A distant pixel covers many faces around the shadow boundary.
+          float twilight = smoothstep(0.00006, 0.00060, pixel);
+          float spread = max(0.0, 0.22 - abs(NdotLraw));
+          if (spread > 0.0) NdotLraw = mix(NdotLraw, max(0.0, NdotLraw) + spread * spread / 0.88, twilight);
+        #endif
       #endif
 
       ${planetSurfaceDirectGain}
@@ -494,6 +530,8 @@ export const TerrainShaderTemplate: ShaderProps = {
         #ifdef USE_TERRAIN_BOULDER
           // У выступов затенение у основания уже учтено в рассеянном свете.
           float bounce = 1.0;
+        #elif defined(USE_BASIN_RELIEF)
+          float bounce = 0.56;
         #else
           float bounce = 0.56 * (1.0 - smoothstep(14000.0, 55000.0, length(vViewPosition) * uLandformMeters));
         #endif

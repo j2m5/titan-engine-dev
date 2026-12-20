@@ -8,6 +8,7 @@ import { collectColliders } from '@/core/services/CameraCollision'
 import { engineStore } from '@/ui/mobx/EngineStore'
 import { settingsStore } from '@/ui/mobx/SettingsStore'
 import { iceGroups, iceNames, iceSites } from './iceSites'
+import { proceduralNames, proceduralSites } from './proceduralSites'
 import { coursePose, flightSurface, routes, slug, worlds, type Route } from './flightCourse'
 
 const meter = toThreeJSUnits(0.001)
@@ -61,26 +62,35 @@ async function start() {
   const previous = new Vector3()
 
   const worldsNav = node('worlds')
-  const ice = document.createElement('select')
-  ice.id = 'ice'
-  ice.setAttribute('aria-label', 'Ледяные миры')
-  const placeholder = new Option('Ледяные миры', '')
-  placeholder.disabled = true
-  ice.add(placeholder)
-  for (const [index, group] of iceGroups.entries()) {
-    const section = document.createElement('optgroup')
-    section.label = group.label
-    for (const body of iceNames) {
-      if (iceSites[body].group === index) section.append(new Option(worlds[body], slug(body) + '/low'))
+  function picker(id: string, label: string, groups: { label: string; bodies: Route['body'][] }[]) {
+    const menu = document.createElement('select')
+    menu.id = id
+    menu.setAttribute('aria-label', label)
+    const placeholder = new Option(label, '')
+    placeholder.disabled = true
+    menu.add(placeholder)
+    for (const group of groups) {
+      const section = document.createElement('optgroup')
+      section.label = group.label
+      for (const body of group.bodies) section.append(new Option(worlds[body], slug(body) + '/low'))
+      menu.add(section)
     }
-    ice.add(section)
+    menu.onchange = () => {
+      menu.blur()
+      if (location.hash === '#' + menu.value) openView()
+      else location.hash = menu.value
+    }
+    menu.onkeydown = (event) => event.stopPropagation()
+    return menu
   }
-  ice.onchange = () => {
-    ice.blur()
-    if (location.hash === '#' + ice.value) openView()
-    else location.hash = ice.value
-  }
-  ice.onkeydown = (event) => event.stopPropagation()
+  const ice = picker('ice', 'Ледяные миры', iceGroups.map(({ label }, i) => ({
+    label, bodies: iceNames.filter((body) => iceSites[body].group === i)
+  })))
+  const rock = picker('rock', 'Камень и песок', [
+    { rootId: 59, label: 'Tatoo' }, { rootId: 86, label: 'Horuset' }, { rootId: 116, label: 'Westerlund 1-26' }
+  ].map(({ rootId, label }) => ({
+    label, bodies: proceduralNames.filter((body) => proceduralSites[body].rootId === rootId && !Object.hasOwn(iceSites, body))
+  })))
 
   function link(id: string, label: string, active: boolean, duration?: number) {
     const a = document.createElement('a')
@@ -125,7 +135,7 @@ async function start() {
   canvas.addEventListener('pointerdown', manual)
   canvas.addEventListener('wheel', manual, { capture: true })
   window.addEventListener('keydown', (event) => {
-    if (event.target === ice) return
+    if (event.target === ice || event.target === rock) return
     if (event.code === 'KeyH' && !event.repeat) hideHud(!node('hud').hidden)
     if (/^(Key[WASDRFQE]|Arrow(Left|Right|Up|Down))$/.test(event.code)) manual()
   }, true)
@@ -136,6 +146,17 @@ async function start() {
     node('pause').textContent = paused ? 'Продолжить' : 'Пауза'
     lastTime = performance.now()
     flightSpeed = 0
+  }
+
+  function displayTelemetry(now: number) {
+    lastDisplay = now
+    const surface = collision.nearestSurface()
+    const altitude = surface ? surface.altitude / meter : null
+    const speed = data.state === 'ready' ? controller.speed * 1000 : flightSpeed
+    node('height').textContent = altitude === null ? '—' : units(altitude)
+    node('speed').textContent = units(speed) + '/с'
+    data.altitude = String(altitude)
+    data.speed = String(speed)
   }
 
   function update(now: number) {
@@ -150,16 +171,7 @@ async function start() {
       }
     }
     lastTime = now
-    if (now - lastDisplay > 120 && node('loading').hidden) {
-      lastDisplay = now
-      const surface = collision.nearestSurface()
-      const altitude = surface ? surface.altitude / meter : null
-      const speed = data.state === 'ready' ? controller.speed * 1000 : flightSpeed
-      node('height').textContent = altitude === null ? '—' : units(altitude)
-      node('speed').textContent = units(speed) + '/с'
-      data.altitude = String(altitude)
-      data.speed = String(speed)
-    }
+    if (now - lastDisplay > 120 && node('loading').hidden) displayTelemetry(now)
     requestAnimationFrame(update)
   }
 
@@ -171,17 +183,21 @@ async function start() {
     controls.enabled = false
     controller.stopFollowing()
     place = undefined
+    node('autopilot').hidden = true
     node('loading').hidden = false
     node('retry').hidden = true
     node('status').textContent = worlds[route.body] + ' · ' + route.label + '…'
     node('sites').replaceChildren(...routes.filter((r) => r.body === route.body)
       .map((r) => link(r.id, r.label, route.id === r.id, r.duration)))
     const icy = Object.hasOwn(iceSites, route.body)
+    const rocky = !icy && Object.hasOwn(proceduralSites, route.body)
+    rock.value = rocky ? slug(route.body) + '/low' : ''
+    rock.classList.toggle('active', rocky)
     ice.value = icy ? slug(route.body) + '/low' : ''
     ice.classList.toggle('active', icy)
     worldsNav.replaceChildren(...Object.entries(worlds)
-      .filter(([body]) => !Object.hasOwn(iceSites, body))
-      .map(([body, name]) => link(slug(body as Route['body']) + '/low', name, body === route.body)), ice)
+      .filter(([body]) => !Object.hasOwn(iceSites, body) && !Object.hasOwn(proceduralSites, body))
+      .map(([body, name]) => link(slug(body as Route['body']) + '/low', name, body === route.body)), rock, ice)
     clock.setEpoch(route.epoch)
     await frame()
     await frame()
@@ -234,6 +250,7 @@ async function start() {
           node('autopilot').hidden = false
           node('pause').textContent = 'Пауза'
         } else freeFlight()
+        displayTelemetry(performance.now())
         node('loading').hidden = true
         document.title = worlds[route.body] + ' · ' + route.label + ' · Titan Engine'
         return

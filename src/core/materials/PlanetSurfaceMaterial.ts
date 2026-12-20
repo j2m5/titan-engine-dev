@@ -147,7 +147,8 @@ abstract class PlanetSurfaceMaterial extends AbstractShaderMaterial {
   protected abstract resetPath(): void
 
   public updateMaterial(): void {
-    const diffuseMap: Texture = resourceStorage.getTextureOrMake(this.diffuseKey())
+    const key = this.diffuseKey()
+    const diffuseMap: Texture = resourceStorage.getTextureOrMake(key)
     const nightMap: Texture | undefined = resourceStorage.getTexture(
       this.model.resources.where('resourceType', 'night').first()?.getAttribute('path') ?? ''
     )
@@ -169,6 +170,7 @@ abstract class PlanetSurfaceMaterial extends AbstractShaderMaterial {
       ...this.baseDefines,
       ...sceneCloudReceiverDefines(this),
       ...pathDefines,
+      ...(planetData.proceduralSurface && diffuseMap.name === key && { USE_BASIN_RELIEF: '1' }),
       ...(nightMap && { USE_NIGHT: '1' }),
       // Пересборка от снимка стирает и дефайны атмосферных LUT — они не про
       // карты и живут своей синхронизацией, поэтому восстанавливаются здесь же

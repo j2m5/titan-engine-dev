@@ -466,7 +466,7 @@ class TerrainHeightField {
       // Балансируем плотность сетки по характерному отклонению, а юбки
       // сохраняют полный запас на редкое наложение двух глубоких чаш.
       midbandErrorTable[level] = baseError + residual
-      this.selectionErrorTable[level] = baseError + residual * (forms?.selectionWeight ?? 1)
+      this.selectionErrorTable[level] = baseError + (forms?.selectionErrorMeters(stepMeters) ?? 0)
     }
     this.midbandErrorTable = midbandErrorTable
   }
@@ -625,6 +625,11 @@ class TerrainHeightField {
     )
   }
 
+  /** Для цвета локальных выходов и осыпей исключаем орбитальный масштаб. */
+  public get midbandShadeAmplitudeMeters(): number {
+    return this.midbandMaxAmplitudeMeters - (this.bedrock?.landforms?.basinAmplitudeMeters ?? 0)
+  }
+
   /**
    * Высота И наклон полосы одним вызовом по УЖЕ посчитанному uv — единственная
    * точка входа (heightMeters/midbandTilt и мешер зовут её, второй dirToUv не
@@ -649,6 +654,8 @@ class TerrainHeightField {
     parentOut: MidbandSample | null = null,
     splitMapSlope = false
   ): MidbandSample {
+    if (out.basinHeightMeters !== undefined) out.basinHeightMeters = 0
+    if (parentOut?.basinHeightMeters !== undefined) parentOut.basinHeightMeters = 0
     if (splitMapSlope) {
       out.mapSlopeScale = 0
       if (parentOut !== null) parentOut.mapSlopeScale = 0

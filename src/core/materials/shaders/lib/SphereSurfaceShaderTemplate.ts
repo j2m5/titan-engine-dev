@@ -94,6 +94,11 @@ export const SphereSurfaceShaderTemplate: ShaderProps = {
 
       ${planetSurfaceDiffuse}
 
+      #ifdef USE_BASIN_RELIEF
+        vec3 up = normalize(vLocalDir);
+        normal = normalize(normalMatrix * (up - basinSlope(up, uv, 1.0)));
+      #endif
+
       #ifdef USE_GIANT_DETAIL
         // Деталь облаков гиганта под текселем — множитель альбедо
         applyGiantDetail(albedoMul, normalize(vPosition), uv, dot(diffuseSample, vec3(0.2126, 0.7152, 0.0722)), length(vViewPosition));

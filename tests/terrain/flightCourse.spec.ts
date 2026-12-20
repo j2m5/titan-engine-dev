@@ -3,6 +3,7 @@ import { Vector3 } from 'three'
 import { Scenarios } from '@/config/scenarios'
 import { Actor } from '@/core/models/Actor'
 import { midbandParamsOf } from '@/core/terrain/midbandParams'
+import { basinBands, sampleBasins } from '@/core/terrain/proceduralBasins'
 import { terrainClassOf } from '@/core/terrain/terrainClass'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { coursePose, flightSurface, routes } from './flightCourse'
@@ -33,6 +34,32 @@ describe('Interactive terrain flight', () => {
     const land = { radiusKm, midbandParams: params, surfaceRadiusUnits: () => water + 300 * meter }
     expect(flightSurface(land, equator)).toBe(land.surfaceRadiusUnits())
     if (body === 'Titan') expect(surface(equator)).toBeLessThan(water)
+  })
+
+  it('visits the procedural worlds from orbit to ground and aims the basin views at real depressions', () => {
+    const roots = new Set(Scenarios.map((scenario) => scenario.rootId))
+    const actors = Actor.all().filter((actor) => midbandParamsOf(actor).basinSeed !== undefined).all()
+    expect(actors).toHaveLength(33)
+    for (const actor of actors) {
+      const body = actor.getAttribute('name')!
+      const key = body.toLowerCase().replaceAll(' ', '-')
+      let root = actor
+      while (root.parent && !roots.has(root.getAttribute('id')!)) root = root.parent
+      const params = midbandParamsOf(actor)
+      const landmark = params.landform.startsWith('ice-') && params.landform !== 'ice-craters' ? 'rift' : 'basin'
+      for (const view of ['orbit', landmark, 'descent', 'low', 'ground', 'cliff']) {
+        const path = key + '/' + view
+        const r = routes.find((r) => r.id === path)!
+        expect(r, path).toBeDefined()
+        expect(r.body).toBe(body)
+        expect(r.rootId).toBe(root.getAttribute('id'))
+        if (view === 'basin') {
+          const d = coursePose(r, ground).target.normalize()
+          const bands = basinBands(params.basinSeed!, params.landform)
+          expect(sampleBasins(bands, d, 0, new Vector3(), new Vector3()), path).toBeLessThan(0)
+        }
+      }
+    }
   })
 
   it('covers the entire icy catalog with addressable low flights and descents in their own systems', () => {

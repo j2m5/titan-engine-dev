@@ -3,11 +3,14 @@ import type { IPlanetRenderingObject } from '@/core/models/types'
 import { terrainDataOf } from '@/core/terrain/terrainClassPresets'
 import { resolveWaterCaps, type WaterCaps } from './waterRegions'
 import { isLandform } from './landformProfiles'
+import { validateProceduralSurface } from './proceduralSurfaceParams'
 
 /** Параметры средней полосы и геометрических уступов; переопределяются данными тела. */
 export interface MidbandParams {
   landform: NonNullable<IPlanetRenderingObject['landform']>
   landformSeed: number
+  /** Seed of the synthetic surface. Absent for bodies with mapped albedo. */
+  basinSeed?: number
   /** Сила геометрических уступов, [0,1]; 0 — отключены независимо от средней полосы. */
   bedrockStrength: number
   /** Вертикальный шаг пластов, метры. */
@@ -56,7 +59,7 @@ const MIN_WAVELENGTH_METERS = 800
 const MAX_WAVELENGTH_METERS = 3000
 const TEXEL_TO_WAVELENGTH = 1.2
 
-type Raw = { [K in keyof MidbandParams | 'waterRegions']?: unknown }
+type Raw = { [K in keyof MidbandParams | 'waterRegions' | 'proceduralSurface']?: unknown }
 
 export function resolveMidbandParams(data: unknown, context: string, actorId = 0): MidbandParams {
   const raw = (data ?? {}) as Raw
@@ -102,6 +105,7 @@ export function resolveMidbandParams(data: unknown, context: string, actorId = 0
   const params: MidbandParams = {
     landform,
     landformSeed: landform !== 'none' && Number.isInteger(actorId) ? actorId : 0,
+    ...(raw.proceduralSurface != null && { basinSeed: validateProceduralSurface(raw.proceduralSurface, context).seed }),
     bedrockStrength: num('bedrockStrength', MIDBAND_DEFAULTS.bedrockStrength),
     bedrockStepMeters: num('bedrockStepMeters', MIDBAND_DEFAULTS.bedrockStepMeters),
     bedrockWeathering: num('bedrockWeathering', MIDBAND_DEFAULTS.bedrockWeathering),
@@ -157,6 +161,7 @@ export function midbandCacheKey(params: MidbandParams): string {
   return [
     params.landform,
     params.landformSeed,
+    ...(params.basinSeed !== undefined ? [`basins:${params.basinSeed}`] : []),
     params.bedrockStrength,
     params.bedrockStepMeters,
     params.bedrockWeathering,

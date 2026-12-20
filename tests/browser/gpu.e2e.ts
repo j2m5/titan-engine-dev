@@ -53,6 +53,12 @@ const probes: { title: string; path: string; name: string; args?: unknown[] }[] 
   { title: 'terrain landform continuity and tangent slopes', path: 'terrain/landforms', name: 'checkTerrainLandforms' },
   { title: 'terrain shading from orbit to the ground', path: 'terrain/descent', name: 'checkDescentShading' },
   { title: 'terrain crater agreement during descent', path: 'terrain/orbitalImpacts', name: 'checkOrbitalImpacts' },
+  {
+    title: 'procedural planet albedo and basin alignment',
+    path: 'terrain/proceduralSurface',
+    name: 'checkProceduralSurface',
+    args: [process.env.TITAN_BROWSER_GPU === 'native']
+  },
   { title: 'terrain ice agreement during descent', path: 'terrain/orbitalIce', name: 'checkOrbitalIce' },
   { title: 'terrain terrace shadow', path: 'terrain/terraceShadow', name: 'checkTerraceShadow' },
   { title: 'terrain bedrock normal', path: 'terrain/bedrockNormal', name: 'checkBedrockNormal' },

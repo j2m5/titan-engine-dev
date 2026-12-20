@@ -105,6 +105,7 @@ class Application {
     const generation = this.runGeneration
 
     this.resourceObserver.scenario = scenario
+    this.proceduralSurfaceGenerator?.prepare(this.resourceObserver.map.values())
     await this.resourceObserver.loadPrimaryTextures()
     if (generation !== this.runGeneration) return
 

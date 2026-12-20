@@ -16,6 +16,24 @@ describe('Application.teardown', () => {
     vi.restoreAllMocks()
   })
 
+  it('готовит шейдер процедурных тел во время загрузки и отменяет запуск при смене сцены', async () => {
+    const engine = { dispose: vi.fn(), initialize: vi.fn(), start: vi.fn() } as unknown as Engine
+    const actors = new Map([[93, { id: 93 }]])
+    const observer = {
+      scenario: null, map: actors, loadPrimaryTextures: vi.fn(() => Promise.resolve())
+    } as unknown as ResourceObserver
+    const generator = { dispose: vi.fn(), prepare: vi.fn() }
+    const app = new Application(engine, observer, new Scene(), leakDetector, heightFieldGate, generator as never)
+    const pending = app.run(Scenarios[0])
+    expect(generator.prepare).toHaveBeenCalledTimes(1)
+    expect([...generator.prepare.mock.calls[0][0]]).toEqual([...actors.values()])
+    expect(observer.loadPrimaryTextures).toHaveBeenCalledTimes(1)
+    app.dispose()
+    await pending
+    expect(engine.initialize).not.toHaveBeenCalled()
+    expect(generator.dispose).toHaveBeenCalledTimes(2)
+  })
+
   it('разбирает граф до освобождения текстур', () => {
     const order: string[] = []
     const engine = { dispose: vi.fn(() => order.push('engine')), initialize: vi.fn(), start: vi.fn() } as unknown as Engine

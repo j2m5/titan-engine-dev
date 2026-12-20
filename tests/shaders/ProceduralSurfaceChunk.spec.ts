@@ -21,8 +21,11 @@ describe('ProceduralSurface GLSL', () => {
   })
 
   it('фрагмент генератора: uv → направление в конвенции dirToUv (север = верх текстуры), палитра 4 стопов', () => {
-    expect(proceduralDiffuseFragment).toContain('theta = (1.0 - vUv.y) * PI')
-    expect(proceduralDiffuseFragment).toContain('vec3(-sin(theta) * cos(phi), cos(theta), sin(theta) * sin(phi))')
+    // Углы в четвертях оборота, компоненты пары — синус и косинус.
+    // Точность на реальной текстуре проверяет proceduralSurface.gpu.ts.
+    expect(proceduralDiffuseFragment).toContain('theta = surfaceSinCos(2.0 * (1.0 - vUv.y))')
+    expect(proceduralDiffuseFragment).toContain('phi = surfaceSinCos(4.0 * vUv.x)')
+    expect(proceduralDiffuseFragment).toContain('vec3(-theta.x * phi.y, theta.y, theta.x * phi.x)')
     expect(proceduralDiffuseFragment).toContain('uPalette')
     expect(proceduralDiffuseFragment).toContain('uAlbedoNoise')
   })

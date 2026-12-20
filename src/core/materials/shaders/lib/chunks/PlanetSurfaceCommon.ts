@@ -1,5 +1,6 @@
 import { Color, ShaderChunk, Uniform, Vector3 } from 'three'
 import { createEclipseUniforms } from '@/core/eclipse/eclipseUniforms'
+import { BASIN_HEIGHT_RANGE } from '@/core/terrain/proceduralBasins'
 
 /**
  * Общие куски шаблонов поверхности планет: сфера (SphereSurfaceShaderTemplate)
@@ -124,6 +125,40 @@ export const planetSurfaceDiffuse = `
 
 /** Функции фрагментника: тинт солнца, облачный слой, закон реголита. */
 export const planetSurfaceFragmentFunctions = `
+    #if defined(USE_BASIN_RELIEF) && !defined(USE_TERRAIN_BOULDER)
+      // Linear alpha stores height / radius. Use a constant angular stencil
+      // in both directions. The texel footprint, not longitude, sets its mip.
+      vec2 basinGradient(vec2 uv, float spacing, float lod, float cosLat) {
+        vec2 du = vec2(spacing / (6.28318530718 * cosLat), 0.0);
+        vec2 dv = vec2(0.0, spacing / 3.14159265359);
+        float u = textureLod(diffuseMap, uv + du, lod).a - textureLod(diffuseMap, uv - du, lod).a;
+        float v = textureLod(diffuseMap, uv + dv, lod).a - textureLod(diffuseMap, uv - dv, lod).a;
+        float fade = smoothstep(spacing, 4.0 * spacing, cosLat);
+        return vec2(u, v) * (fade / spacing);
+      }
+
+      vec3 basinSlope(vec3 up, vec2 uv, float weight) {
+        float pixel = max(length(dFdx(up)), length(dFdy(up)));
+        float dx = 6.28318530718 / float(textureSize(diffuseMap, 0).x);
+        float spacing = max(dx * 0.61, pixel * 0.53);
+        vec3 east = vec3(up.z, 0.0, -up.x);
+        float cosLat = length(east);
+        if (weight <= 0.0 || cosLat <= spacing) return vec3(0.0);
+        east /= cosLat;
+        float lod = log2(max(1.0, pixel * 0.78 / dx));
+        vec2 g = basinGradient(uv, spacing, lod, cosLat);
+        // The large, shallow walls need a broader stencil. Match their
+        // angular radius even as the texture switches between 1K and 4K.
+        float wide = 0.0075;
+        float resolved = 1.0 - smoothstep(wide, 2.0 * wide, pixel);
+        if (resolved > 0.0) {
+          float mip = log2(max(1.0, max(0.78 * pixel, 1.25 * wide) / dx));
+          g += 1.65 * resolved * basinGradient(uv, max(spacing, wide), mip, cosLat);
+        }
+        return (g.x * east + g.y * cross(up, east)) * (${BASIN_HEIGHT_RANGE} * 0.5 * weight * 2.75);
+      }
+    #endif
+
     #ifdef USE_SUN_TINT
       #include <sunTransmittanceFunctions>
     #endif
@@ -211,6 +246,11 @@ export const planetSurfaceDirectGain = `
         cloudShadow *= sceneCloudSunVisibility;
       #endif
       float directGain = mix(1.0, occlusion, uTerrainOcclusionDirect) * cloudShadow;
+      #ifdef USE_BASIN_RELIEF
+        // A bright facet cannot keep the full solar disc in view as its
+        // local horizon enters shadow. Leave room for illuminated peaks.
+        directGain *= smoothstep(-0.055, 0.20, sunElevation);
+      #endif
 `
 
 /** Вес прямого света (ламберт или реголит), свёртка с полом, альбедо поверхности. */

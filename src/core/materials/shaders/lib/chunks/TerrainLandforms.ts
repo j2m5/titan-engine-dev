@@ -418,6 +418,10 @@ export const terrainLandformFunctions = /* glsl */ `
       gradient += 0.15 * strata * cos(bed) * beddingNormal
                 + 0.057 * cracks * clamp(9.0 * joint, -1.0, 1.0) * (chip.yzw + 0.63 * grit.yzw);
     }
+    #if defined(USE_BASIN_RELIEF) && defined(USE_TERRAIN_DETAIL) && !defined(USE_TERRAIN_BOULDER)
+      surfaceWear(gradient, color, ao, vDetailPos * uDetailScale, footprint * (40.0 * uDetailScale / uLandformMeters),
+                  slope, fade, region.x, outcrop.x, rubble, chip, grit);
+    #endif
     gradient -= up * dot(gradient, up);
     normalLocal = normalize(normalLocal - gradient * fade);
     color *= mix(vec3(1.0), tint * clamp(1.0 + brightness, 0.38, 1.70), fade);

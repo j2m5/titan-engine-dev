@@ -238,7 +238,7 @@ export function applyPatchBounds(geometry: BufferGeometry, bounds: PatchBounds):
  * midTilt.xy — добавочный наклон полосы (tan) в базисе восток/север;
  * midTilt.z — bedrock-множитель уклона DEM минус 1. Фильтрованный уклон
  * карты умножается в шейдере, не смешивается с её локальной производной.
- * midShade — геометрия полосы для затенения: x — высота полосы в долях её
+ * midShade — геометрия для затенения: x — высота локальной полосы в долях её
  * максимальной амплитуды (−1..1), y — доля октав уровня, взвешенная огибающей
  * (гейт пиксельного fbm: где полоса ЕСТЬ, fbm не дублирует её рельеф; у уреза
  * воды и на равнине огибающая мала — fbm остаётся).
@@ -295,7 +295,8 @@ export function buildTerrainPatchArrays(
     ? bandScratch
     : { heightMeters: 0, tiltE: 0, tiltN: 0, octaveWeightSum: 0, envelope: 0 }
   // нормировка высоты полосы к её потолку: midShade.x безразмерен в шейдере
-  const maxAmplitude = field.midbandMaxAmplitudeMeters
+  const maxAmplitude = field.midbandShadeAmplitudeMeters
+  const shade = (s: MidbandSample) => maxAmplitude > 0 ? (s.heightMeters - (s.basinHeightMeters ?? 0)) / maxAmplitude : 0
 
   const centerDir = cubeFaceDirection(face, s0 + span / 2, t0 + span / 2, new Vector3())
   const center = centerDir.clone().multiplyScalar(field.surfaceRadiusUnits(centerDir))
@@ -341,7 +342,7 @@ export function buildTerrainPatchArrays(
         midTilts[k * 3] = band.tiltE
         midTilts[k * 3 + 1] = band.tiltN
         midTilts[k * 3 + 2] = band.mapSlopeScale ?? 0
-        midShades[k * 2] = maxAmplitude > 0 ? band.heightMeters / maxAmplitude : 0
+        midShades[k * 2] = shade(band)
         // доля октав, взвешенная огибающей: у уреза воды и на равнине (flat 0.15)
         // пиксельный fbm остаётся, на склонах полоса вытесняет его
         midShades[k * 2 + 1] = band.octaveWeightSum * Math.min(1, band.envelope)
@@ -360,7 +361,7 @@ export function buildTerrainPatchArrays(
         morphArrays.midTilts[k * 3] = parentScratch.tiltE
         morphArrays.midTilts[k * 3 + 1] = parentScratch.tiltN
         morphArrays.midTilts[k * 3 + 2] = parentScratch.mapSlopeScale ?? 0
-        morphArrays.midShades[k * 2] = maxAmplitude > 0 ? parentScratch.heightMeters / maxAmplitude : 0
+        morphArrays.midShades[k * 2] = shade(parentScratch)
         morphArrays.midShades[k * 2 + 1] = parentScratch.octaveWeightSum * Math.min(1, parentScratch.envelope)
       }
 

@@ -3,6 +3,7 @@ import { Vector3 } from 'three'
 import { boulderRandom as random } from './boulderScatter'
 import { IMPACT_BAND_CELLS, IMPACT_DENSITY, impactCraters } from './impactCraters'
 import { IceRelief } from './iceRelief'
+import { BASIN_HEADROOM, BASIN_SOFT_LIMIT, basinBands, sampleBasins, type BasinBands } from './proceduralBasins'
 import { isIceLandform } from './landformProfiles'
 import { smooth, derivative, mix, fieldNoise } from './landformNoise'
 import { midbandOctaveWeight, type MidbandSample } from './midbandField'
@@ -46,6 +47,7 @@ interface Band {
  */
 export class LandformField {
   public readonly maxAmplitudeMeters: number
+  public readonly basinAmplitudeMeters: number
   /** Approximate p99 for screen-space refinement only. Measured on 45k
    * directions per profile for both plains and walls, rounded up. */
   public readonly selectionWeight: number
@@ -53,6 +55,7 @@ export class LandformField {
   private readonly profile: Profile
   private readonly provinceSeed: number
   private readonly bands: readonly Band[]
+  private readonly basins: BasinBands | null
   private readonly water: number | null
   private readonly caps?: WaterCaps
   private readonly coastWidth: number
@@ -64,6 +67,7 @@ export class LandformField {
   private readonly gradient = new Vector3()
   private readonly sum = new Vector3()
   private bandDelta = 0
+  private basinHeight = 0
   private slopeDerivative = 0
 
   public constructor(
@@ -89,7 +93,9 @@ export class LandformField {
       const wavelength = this.ice ? this.ice.bands[i][1] * step : length * (impact ? 0.108 : 0.32)
       return { length, seed, axis, density: IMPACT_DENSITY[i], wavelength }
     })
-    this.maxAmplitudeMeters = this.bands.reduce((sum, b, i) => sum + this.amplitude(b, i), 0)
+    this.basins = params.basinSeed === undefined ? null : basinBands(params.basinSeed, this.profile)
+    this.basinAmplitudeMeters = this.basins ? (BASIN_SOFT_LIMIT + BASIN_HEADROOM) * radius * this.gain : 0
+    this.maxAmplitudeMeters = this.bands.reduce((sum, b, i) => sum + this.amplitude(b, i), 0) + this.basinAmplitudeMeters
     this.coastWidth = Math.max(1, 2.5 * this.maxAmplitudeMeters)
   }
 
@@ -98,13 +104,33 @@ export class LandformField {
     return this.gain * band.length * peak
   }
 
-  public residualAmplitudeMeters(stepMeters: number): number {
+  private basinResidual(stepMeters: number): number {
+    let residual = 0
+    if (this.basins) {
+      for (const b of this.basins) {
+        residual += (1 - midbandOctaveWeight(stepMeters / this.radius, b.wavelength)) * b.amplitude * this.radius * this.gain
+      }
+    }
+    return residual
+  }
+
+  private localResidual(stepMeters: number): number {
     let residual = 0
     for (let i = 0; i < this.bands.length; ++i) {
       const band = this.bands[i]
       residual += (1 - midbandOctaveWeight(stepMeters, band.wavelength)) * this.amplitude(band, i)
     }
     return residual
+  }
+
+  public residualAmplitudeMeters(stepMeters: number): number {
+    return this.localResidual(stepMeters) + this.basinResidual(stepMeters)
+  }
+
+  /** The 95th percentile of each sparse band is at most ~11% of its
+   * amplitude on the impact worlds. Bounds and skirts use the full sum. */
+  public selectionErrorMeters(stepMeters: number): number {
+    return this.localResidual(stepMeters) * this.selectionWeight + this.basinResidual(stepMeters) * 0.12
   }
 
   private coverage(map: number, region: number): number {
@@ -168,11 +194,16 @@ export class LandformField {
     return mix(low, high, steep)
   }
 
-  private evaluate(dir: Vector3, slope: number, stepMeters: number): number {
+  private evaluate(dir: Vector3, slope: number, stepMeters: number, localOnly = false): number {
     const steep = smooth(this.slopeWeight(slope))
     this.sum.set(0, 0, 0)
     let height = 0,
       slopeResponse = 0
+    if (this.basins && !localOnly) {
+      height = sampleBasins(this.basins, dir, stepMeters / this.radius, this.gradient, this.sum) * this.radius * this.gain
+      this.basinHeight = height
+      this.sum.multiplyScalar(this.gain)
+    }
     for (let i = 0; i < this.bands.length; ++i) {
       const band = this.bands[i]
       const w = this.gain * midbandOctaveWeight(stepMeters, band.wavelength)
@@ -214,14 +245,14 @@ export class LandformField {
     const deposits = smooth(clamp((n + 0.26) / 0.84))
     const broken = smooth(clamp((slope - 0.06) / 0.38))
     if (this.ice) {
-      const scars = smooth(clamp(Math.abs(this.evaluate(dir, slope, 0)) / (this.step * 0.65)))
+      const scars = smooth(clamp(Math.abs(this.evaluate(dir, slope, 0, true)) / (this.step * 0.65)))
       const rubble = 0.08 + 0.43 * scars + 0.54 * broken
       return this.gain * cover * clamp(0.026 + (0.25 + 0.75 * deposits) * rubble)
     }
     let weight: number
     switch (this.profile) {
       case 'impact': {
-        const rim = smooth(clamp(this.evaluate(dir, slope, 0) / (this.step * 0.26)))
+        const rim = smooth(clamp(this.evaluate(dir, slope, 0, true) / (this.step * 0.26)))
         weight = 0.055 + 0.42 * deposits + 0.54 * rim + 0.23 * broken
         break
       }
@@ -251,9 +282,10 @@ export class LandformField {
   ): void {
     const region = waterRegion(this.caps, dir)
     const cover = this.coverage(map, region)
-    if (!cover || stepMeters >= this.bands[0].wavelength) return
+    if (!cover || (!this.basins && stepMeters >= this.bands[0].wavelength)) return
     const height = this.evaluate(dir, slope, stepMeters)
     target.heightMeters += cover * height
+    if (this.basins) target.basinHeightMeters = cover * this.basinHeight
     if (!withTilt) return
     const c = Math.hypot(dir.x, dir.z)
     if (c < 1e-8) return
@@ -278,7 +310,9 @@ export class LandformField {
     // and the warped chips (< 2.9) fit under 14. The alternate second
     // band of tilted slabs has a smaller gradient at its .55 frequency.
     const onlyBowls = this.profile === 'impact' && slope.max <= this.slopeStart
-    const delta = chord * this.radius * this.gain * (onlyBowls ? 2.4 : 14)
+    // The additional five bands have combined gain < 1.6. A collapsed
+    // floor has radial gradient <= 1.5 * .18 / .48, its rim adds < .49.
+    const delta = chord * this.radius * this.gain * ((onlyBowls ? 2.4 : 14) + (this.basins ? 2 : 0))
     const region = waterRegion(this.caps, dir, chord)
     if (delta >= 2 * this.maxAmplitudeMeters) return region > 0
       ? this.maxAmplitudeMeters * this.coverage(map.max, region)
