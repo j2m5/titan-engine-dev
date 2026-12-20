@@ -76,6 +76,16 @@ describe('профили жидкой поверхности', () => {
     expect(water(4400, data).uWaterColor.value).toEqual(before.uWaterColor.value)
   })
 
+  it('окрашивает удалённый шельф по профилю тропического моря, независимо от имени и радиуса', () => {
+    const tropical = new WaterShader(Actor.find(83)!)
+    const other = new WaterShader({
+      physicalObject: { getAttribute: () => 8500 },
+      renderingObject: { getAttribute: () => ({ waterProfile: 'tropical', waterLevelMeters: 80 }) }
+    } as unknown as Actor)
+    for (const shader of [tropical, other]) expect(shader.defines.USE_TROPICAL_WATER).toBeTruthy()
+    for (const id of [7, 29]) expect(new WaterShader(Actor.find(id)!).defines.USE_TROPICAL_WATER).toBeUndefined()
+  })
+
   it('маскировка облаков на исходной карте берега включается явно на отдельном мире', () => {
     const data = { waterProfile: 'tropical', waterLevelMeters: -12 }
     const bank = water(7200, { ...data, waterBankColor: '#507533' }).uWaterBankColor.value

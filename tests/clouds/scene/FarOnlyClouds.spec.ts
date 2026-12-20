@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DataTexture, PerspectiveCamera, RepeatWrapping, Vector2 } from 'three'
 import { Actor } from '@/core/models/Actor'
+import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { CloudRegistry } from '@/core/services/CloudRegistry'
 import { AtmosphereRegistry } from '@/core/services/AtmosphereRegistry'
 import { DepthVolumeRegistry } from '@/core/services/DepthVolumeRegistry'
@@ -71,13 +72,27 @@ describe('authored cloud endpoints without a ready atmosphere', () => {
     const camera = new PerspectiveCamera()
     camera.position.z = 0.0001
     camera.updateMatrixWorld()
-    const begin = (serial: number) =>
-      runtime.beginFrame(camera, new Vector2(16, 8), serial, 0.016, { serial, slots: [], dropped: [] }, false, 0)
+    const begin = (serial: number, height = 8) =>
+      runtime.beginFrame(camera, new Vector2(2 * height, height), serial, 0.016, { serial, slots: [], dropped: [] }, false, 0)
     const sourcePath = actor.resources.where('id', resourceId).first()!.getAttribute('path')!
     resourceStorage.deleteTexture(sourcePath)
     begin(0)
     expect(material.uniforms.sceneCloudFarEnabled.value).toBe(false)
     expect(runtime.diagnostics.farFallbacks).toEqual([{ actorId, reason: 'resources' }])
+    // Fit the disc to the vertical field of view, then resize across the
+    // 128 px preview limit without moving the observer or loading the map.
+    const radius = toThreeJSUnits(registry.entries()[0].datumRadiusMeters / 1000)
+    camera.position.z = radius / Math.sin(camera.fov * Math.PI / 360)
+    camera.updateMatrixWorld()
+    begin(0.25, 127)
+    expect(material.uniforms.sceneCloudFarEnabled.value).toBe(actorId === 83)
+    if (actorId === 83) expect(material.uniforms.sceneCloudMap.value.name).toBe(`preview:${sourcePath}`)
+    begin(0.5, 129)
+    expect(material.uniforms.sceneCloudMap.value).toBeNull()
+    expect(material.uniforms.sceneCloudFarEnabled.value).toBe(false)
+    camera.position.z = 0.0001
+    camera.updateMatrixWorld()
+    begin(0.75)
     const snapshot = runtime.diagnostics.farFallbacks as Array<{ actorId: number; reason: 'resources' }>
     snapshot[0].actorId = -1
     snapshot.pop()

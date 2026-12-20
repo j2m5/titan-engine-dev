@@ -10,7 +10,7 @@ import { createSkyboxSampleUniforms } from '@/core/materials/shaders/lib/chunks/
 import { WATER_DEFAULT_PIXEL_ANGLE, WATER_FAR_ALPHA2 } from '@/core/materials/shaders/lib/chunks/waterOctavesMath'
 import { SpaceScale } from '@/core/constants'
 import { createEclipseUniforms } from '@/core/eclipse/eclipseUniforms'
-import { waterLightingFunctions, waterOceanFunctions, waterOceanShading } from './chunks/WaterOcean'
+import { waterLightingFunctions, waterOceanFunctions, waterOceanShading, waterTropicalFunctions } from './chunks/WaterOcean'
 import { createWaterSkyUniforms, waterSkyFunctions } from './chunks/WaterSky'
 import { waterBathymetryFunctions } from './chunks/WaterBathymetry'
 
@@ -430,6 +430,7 @@ export const WaterShaderTemplate: ShaderProps = {
       }
 
       ${waterPatternFunctions}
+      ${waterTropicalFunctions}
       ${waterWindFunctions}
       #ifdef USE_WATER_DEPTH
         ${waterBreakerFunctions}
@@ -504,6 +505,9 @@ export const WaterShaderTemplate: ShaderProps = {
           float clarity = min(uWaterAbsorption.r, min(uWaterAbsorption.g, uWaterAbsorption.b));
           float shelf = 0.91 * exp(-depthMeters * (1.55 * clarity + 0.014));
           baseColor = mix(baseColor, uWaterShallowColor, shelf);
+          #if defined(USE_TROPICAL_WATER) && defined(USE_WATER_WAVES) && !defined(SCENE_CLOUD_WATER_DEPTH)
+            baseColor = tropicalWater(baseColor, dirLocal, column.x, length(vViewPosition) * WATER_METERS_PER_UNIT);
+          #endif
         #endif
       #else
         // Без запечённой глубины (карты нет / тело не готово Task 6) —

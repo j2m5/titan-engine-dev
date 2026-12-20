@@ -33,6 +33,15 @@ export type CloudFallbackReason =
   | 'error'
   | 'context-lost'
   | null
+/** Limit the 64×32 fallback to small discs, with at most 2× its width on screen. */
+function canUseCloudPreview(frame: CloudFrame | null): boolean {
+  if (!frame) return false
+  const radius = frame.datumRadiusMeters
+  const distanceSquared = frame.camera.position.lengthSq()
+  const focalDiameter = radius * frame.viewport.y * frame.camera.projectionMatrix.elements[5]
+  return distanceSquared - radius * radius >= (focalDiameter / 128) ** 2
+}
+
 export interface CloudFramePlan {
   frame: CloudFrame
   atmosphere: AtmosphereEntry
@@ -406,8 +415,16 @@ export class SceneCloudRuntime {
       const requiresColor = map?.pattern.encoding !== 'rgb-cloud-map' && map?.color.kind === 'map'
       if (map && (!source || (requiresColor && !color)))
         farFallbacks.push({ actorId: body.actorId, reason: 'resources' })
+      const preview =
+        !source &&
+        map?.form === 'cumulus' &&
+        map.pattern.encoding !== 'rgb-cloud-map' &&
+        map.pattern.decode.channel === 'r' &&
+        canUseCloudPreview(frame)
+          ? owner.sources.farPreview(map.pattern.map.resourceId)
+          : undefined
       for (const receiver of this.registry.receivers(body.actorId)) {
-        receiver.setFarMap(map, source, color)
+        receiver.setFarMap(map, source ?? preview ?? null, color)
         receiver.setEndpoint(frame, null)
       }
     }

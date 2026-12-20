@@ -10,6 +10,7 @@ export interface DiscMaterial {
   readonly diffuse: number
   readonly frost: number
   readonly gloss: number
+  readonly landCover?: 'rainforest'
   readonly bands?: {
     readonly strength: number
     readonly stretch: number
@@ -77,7 +78,7 @@ const materials: Readonly<Partial<Record<number, DiscMaterial>>> = {
   64: giant(0.199, { strength: 0.091, stretch: 5, seed: 16, vortex: [0.513, 0.602, 0.149, -0.46] }, { contrast: 1.56 }),
   73: rock(0.372),
   82: giant(0.215, { strength: 0.114, stretch: 5, seed: 21, vortex: [0.348, 0.435, 0.194, 0.64] }, { saturation: 1.2 }),
-  83: rock(0.205, { detail: 0.14, contrast: 1.04 }),
+  83: rock(0.205, { detail: 0.14, contrast: 1.04, landCover: 'rainforest' }),
   88: rock(0.195),
   90: giant(0.227, { strength: 0.104, stretch: 7, seed: 26, vortex: [0.547, 0.23, 0.139, 0.41] }, { contrast: 1.81 }),
   120: giant(0.225, { strength: 0.119, stretch: 4, seed: 13, vortex: [0.774, 0.611, 0.211, -0.47] }, { contrast: 1.3, saturation: 1.07 }),

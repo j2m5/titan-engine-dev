@@ -2,6 +2,7 @@ import { ShaderProps } from '@/core/materials/shaders/AbstractShader'
 import { ShaderChunk, Uniform, UniformsUtils } from 'three'
 import { AppUniformsChunk } from './chunks'
 import { discBandFunctions } from './chunks/DiscBands'
+import { rainforestFunctions } from './chunks/Rainforest'
 import { waterColorUniforms } from './waterColorUniforms'
 import { WATER_FAR_ALPHA2 } from './chunks/waterOctavesMath'
 import {
@@ -82,6 +83,7 @@ export const SphereSurfaceShaderTemplate: ShaderProps = {
     #if defined(USE_GIANT_DETAIL) || defined(USE_DISC_BANDS)
       #include <noiseFunctions>
     #endif
+    ${rainforestFunctions}
     ${discBandFunctions}
     #ifdef USE_GIANT_DETAIL
       #include <giantDetailFunctions>
@@ -94,6 +96,14 @@ export const SphereSurfaceShaderTemplate: ShaderProps = {
       uniform float uWaterFarAlpha2;
       uniform float uWaterGlintGain;
       #include <waterGlintFunctions>
+
+      float discWaterMask(vec4 texel) {
+        #ifdef USE_OCEAN_DEPTH_MASK
+          return texel.a;
+        #else
+          return texel.r;
+        #endif
+      }
     #endif
     #ifdef USE_DISC_OCEAN
       uniform vec3 uWaterColor;
@@ -107,6 +117,9 @@ export const SphereSurfaceShaderTemplate: ShaderProps = {
       vec2 uv = vUv;
 
       ${planetSurfaceDiffuse}
+      #ifdef USE_RAINFOREST
+        diffuseSample = rainforestAlbedo(diffuseSample, discDir, discPixel, 0.0);
+      #endif
       #ifdef USE_DISC_BANDS
         discBands(diffuseSample, discDir, uv, discPixel, discWeight);
       #endif
@@ -133,7 +146,7 @@ export const SphereSurfaceShaderTemplate: ShaderProps = {
         // Дорожка океана с орбиты: широкий лепесток по шероховатости погасших
         // октав, маска — specular-карта; гаснет у терминатора, в тени кольца и под
         // облаками, тонируется закатным солнцем (как у водной оболочки).
-        float specularIntensity = texture2D(specularMap, uv).r;
+        float specularIntensity = discWaterMask(texture2D(specularMap, uv));
         vec3 glint = specularIntensity * waterGlintGlsl(normal, lightDirection, viewDir, uWaterFarAlpha2) * uWaterGlintGain
                    * sunTintMix
                    * smoothstep(0.0, 0.15, NdotLraw) * ringShadowFactor * terrainShadow * sceneCloudSunVisibility * eclipse;

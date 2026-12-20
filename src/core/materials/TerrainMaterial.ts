@@ -1,6 +1,7 @@
 import { Actor } from '@/core/models/Actor'
 import { TerrainShader } from '@/core/materials/shaders/TerrainShader'
-import { PlanetSurfaceMaterial, type SurfaceMaps } from '@/core/materials/PlanetSurfaceMaterial'
+import { PlanetSurfaceMaterial } from '@/core/materials/PlanetSurfaceMaterial'
+import type { IPlanetRenderingObject } from '@/core/models/types'
 import { Color, NearestFilter, Texture, Uniform, Vector2, Vector3, Vector4 } from 'three'
 import { resourceStorage } from '@/core/services/ResourceStorage'
 import { heightFieldStorage } from '@/core/services/HeightFieldStorage'
@@ -172,7 +173,7 @@ class TerrainMaterial extends PlanetSurfaceMaterial {
     ;(u.uNearCameraXY.value as Vector2).fromArray(state.cameraXY)
   }
 
-  protected updatePath({ planetData }: SurfaceMaps): Record<string, string> {
+  protected updatePath(planetData: IPlanetRenderingObject): Record<string, string> {
     if (planetData.proceduralSurface) {
       Object.assign(this.uniforms, proceduralSurfaceUniforms(surfaceParams(this.model, planetData.proceduralSurface)))
     }

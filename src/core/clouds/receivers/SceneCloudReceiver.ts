@@ -199,6 +199,7 @@ export function bindSceneCloudReceiver(
       currentUniforms()
       const layout = {
         SCENE_CLOUD_FAR_MAP: map ? 1 : undefined,
+        SCENE_CLOUD_FAR_CUMULUS: map?.form === 'cumulus' ? 1 : undefined,
         SCENE_CLOUD_FAR_COLOR:
           map && map.pattern.encoding !== 'rgb-cloud-map' && map.color.kind === 'map' ? 1 : undefined
       }

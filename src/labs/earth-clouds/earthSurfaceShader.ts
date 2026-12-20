@@ -56,10 +56,13 @@ export function buildEarthSurfaceShader(
       'shadow direct'
     )
   }
+  // Apply extinction after the surface shader has selected its water mask.
+  const glint = 'vec3 glint = specularIntensity'
   fragmentShader = replace(
     fragmentShader,
-    'float specularIntensity = texture2D(specularMap, uv).r;',
-    `float specularIntensity = texture2D(specularMap, uv).r * ${mode === 'far' ? '(1.0 - earthCloudCoverage)' : 'earthSunTransmittance'};`,
+    glint,
+    `specularIntensity *= ${mode === 'far' ? '(1.0 - earthCloudCoverage)' : 'earthSunTransmittance'};
+        ${glint}`,
     'specular attenuation'
   )
   return { vertexShader: AbstractShader.prepareSource(vertexSource), fragmentShader }

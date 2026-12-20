@@ -1,5 +1,6 @@
 import type { Texture } from 'three'
 import { resourceStorage } from '@/core/services/ResourceStorage'
+import { createMaskPreview } from '@/core/textures/surfacePreview'
 
 export type CloudSourceStamp = {
   texture: Texture
@@ -19,8 +20,9 @@ const sameStamp = (a: CloudSourceStamp | undefined, b: CloudSourceStamp | undefi
     a.textureVersion === b.textureVersion &&
     a.sourceVersion === b.sourceVersion)
 
-/** Watches borrowed storage entries only. Its owner drops derived bindings in invalidate synchronously. */
+/** Watches borrowed storage entries. Only the small far previews are owned here. */
 export class CloudSources {
+  private readonly previews = new Map<number, Texture | undefined>()
   private readonly stamps = new Map<number, CloudSourceStamp | undefined>()
   // Actor resources also contain terrain, night and water maps. Only an actual
   // cloud read (including a missing source) establishes a dependency.
@@ -51,6 +53,15 @@ export class CloudSources {
     return stamp
   }
 
+  /** Never return these through read(). The volume needs the complete source. */
+  farPreview(resourceId: number): Texture | undefined {
+    if (this.disposed) return
+    const path = this.paths.get(resourceId)
+    if (!path) return
+    if (!this.previews.has(resourceId)) this.previews.set(resourceId, createMaskPreview(path, 'red'))
+    return this.previews.get(resourceId)
+  }
+
   poll(): boolean {
     if (this.disposed) return false
     for (const [id, stamp] of this.stamps) {
@@ -67,6 +78,8 @@ export class CloudSources {
     if (this.disposed) return
     this.disposed = true
     this.stop()
+    for (const texture of this.previews.values()) texture?.dispose()
+    this.previews.clear()
     this.stamps.clear()
     this.dependencies.clear()
   }

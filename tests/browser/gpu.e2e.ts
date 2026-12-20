@@ -36,6 +36,7 @@ const probes: { title: string; path: string; name: string; args?: unknown[] }[] 
   { title: 'water near grid and shore precision', path: 'water/waterGrid', name: 'checkWaterGrid' },
   { title: 'water on new worlds across radii and datums', path: 'water/waterWorlds', name: 'checkWaterWorlds' },
   { title: 'water ocean surface', path: 'water/oceanView', name: 'checkOceanView' },
+  { title: 'Yavin IV preview, ocean and far cumulus', path: 'planet/yavinDisc', name: 'checkYavinDisc' },
   { title: 'water shoreline bathymetry', path: 'water/bathymetry', name: 'checkWaterBathymetry' },
   {
     title: 'near shadow float filtering',

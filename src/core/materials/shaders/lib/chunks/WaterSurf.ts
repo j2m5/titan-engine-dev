@@ -1,32 +1,15 @@
 // Seamless 3D fields in the wrapped, body-fixed coordinates used by the waves.
 // Each octave has an integral number of cells per 40,960 m detail period.
 // No longitude seam and no projection switch when the camera crosses a pole.
+import { latticeNoiseFunctions } from './LatticeNoise'
 import { WATER_DETAIL_WRAP_METERS } from './waterOctavesMath'
 
 export const waterPatternFunctions = /* glsl */ `
-  vec4 waterRandom4(uvec4 h) {
-    h ^= h >> 16u;
-    h *= 0x7feb352du;
-    h ^= h >> 15u;
-    h *= 0x846ca68bu;
-    h ^= h >> 16u;
-    return vec4(h >> 8u) * (2.0 / 16777216.0) - 1.0;
-  }
+  ${latticeNoiseFunctions}
 
   float waterPatternGradient(vec3 p, uint cells, out vec3 gradient) {
     vec3 q = p * (float(cells) / ${WATER_DETAIL_WRAP_METERS.toFixed(1)});
-    uvec3 lo = uvec3(ivec3(floor(q))) & (cells - 1u);
-    uvec3 hi = (lo + 1u) & (cells - 1u);
-    uvec4 h = uvec4(lo.x, hi.x, lo.x, hi.x) + 0x9e3779b9u * uvec4(lo.y, lo.y, hi.y, hi.y);
-    vec3 f = fract(q);
-    vec3 derivative = 6.0 * f * (1.0 - f);
-    f = f * f * (3.0 - 2.0 * f);
-    vec4 loZ = waterRandom4(h + 0x85ebca6bu * lo.z), hiZ = waterRandom4(h + 0x85ebca6bu * hi.z);
-    vec4 r = mix(loZ, hiZ, f.z);
-    vec4 dz = hiZ - loZ;
-    gradient = derivative * vec3(mix(r.y - r.x, r.w - r.z, f.y), mix(r.z - r.x, r.w - r.y, f.x),
-      mix(mix(dz.x, dz.y, f.x), mix(dz.z, dz.w, f.x), f.y));
-    return mix(mix(r.x, r.y, f.x), mix(r.z, r.w, f.x), f.y);
+    return latticeGradient(q, cells, gradient);
   }
 
   float waterPattern(vec3 p, uint cells) {

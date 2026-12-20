@@ -69,6 +69,23 @@ function fixture(kind: 'sphere' | 'terrain' | 'water' = 'sphere') {
   return { frame, output, material, receiver: bindSceneCloudReceiver(material, kind) }
 }
 describe('scene cloud receiver endpoints', () => {
+  it.each(['sphere', 'terrain', 'water'] as const)('switches far cumulus detail with the active map on %s', kind => {
+    const f = fixture(kind)
+    const source = new Texture()
+    try {
+      f.receiver.setFarMap({ ...map, form: 'cumulus' }, source)
+      expect(f.material.defines.SCENE_CLOUD_FAR_CUMULUS).toBe(1)
+      f.receiver.setFarMap(map, source)
+      expect(f.material.defines.SCENE_CLOUD_FAR_CUMULUS).toBeUndefined()
+      f.receiver.setFarMap({ ...map, form: 'cumulus' }, source)
+      f.receiver.setFarMap(null, null)
+      expect(f.material.defines.SCENE_CLOUD_FAR_CUMULUS).toBeUndefined()
+    } finally {
+      source.dispose()
+      f.receiver.dispose()
+    }
+  })
+
   it('rejects a missing live shadow count even when the previous layout was valid', () => {
     const f = fixture()
     try {

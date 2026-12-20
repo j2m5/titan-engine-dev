@@ -1,4 +1,5 @@
 import { rgbCloudMapGLSL } from '@/core/clouds/appearance/rgbCloudMap'
+import { latticeNoiseFunctions } from '@/core/materials/shaders/lib/chunks/LatticeNoise'
 import { sceneCloudLightGLSL } from './sceneCloudLight'
 
 /** Camera-relative inputs project water and its seabed onto one datum and one coverage. */
@@ -38,6 +39,46 @@ vec3 sceneCloudLinearToSrgb(vec3 x) {
   return mix(12.92 * x, 1.055 * pow(max(x, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), x));
 }
 #if !defined(SCENE_CLOUD_NEAR) && defined(SCENE_CLOUD_FAR_MAP)
+#ifdef SCENE_CLOUD_FAR_CUMULUS
+${latticeNoiseFunctions}
+// The mask locates the weather systems. Shape the gaps in body space so
+// the same cells cross the longitude seam, the poles and the coast.
+float sceneCumulusCoverage(float mask, vec3 up, float pixel) {
+  if (mask <= 0.0) return 0.0;
+  float average = 0.55 * mask * mask;
+  if (pixel >= 0.077) return average;
+  float sheet = latticeNoise(up * 8.7 + 37.2);
+  vec3 p = up + sheet * vec3(0.023, -0.015, 0.036);
+  float cell = latticeNoise(p * 33.0) * (1.0 - smoothstep(0.006, 0.021, pixel));
+  float curls = 0.0;
+  if (pixel < 0.008) {
+    p += cell * vec3(-0.006, 0.005, -0.003);
+    curls = latticeNoise(latticeRotation * p * 103.0) * (1.0 - smoothstep(0.0016, 0.008, pixel));
+    if (pixel < 0.0026)
+      curls += 0.57 * latticeNoise(p * 296.0) * (1.0 - smoothstep(0.0007, 0.0026, pixel));
+  }
+  float weather = 0.44 * sheet + 0.36 * cell + 0.31 * curls;
+  float lobes = 0.0;
+  float close = 1.0 - smoothstep(0.00006, 0.0011, pixel);
+  if (close > 0.0) {
+    // At low orbit the map texels span tens of pixels. Resolve the
+    // 10 km towers and their broken edges before the volume takes over.
+    vec3 q = latticeRotation * up + curls * vec3(0.00052, -0.00074, 0.00031);
+    lobes = 0.40 * latticeNoise(q * 612.0);
+    if (pixel < 0.0004)
+      lobes += 0.31 * latticeNoise(latticeRotation * q * 1680.0) * (1.0 - smoothstep(0.00010, 0.0004, pixel));
+    if (pixel < 0.00015)
+      lobes += 0.24 * latticeNoise(q * 4160.0) * (1.0 - smoothstep(0.000033, 0.00015, pixel));
+    if (pixel < 0.000068)
+      lobes += 0.12 * latticeNoise(q.yzx * latticeRotation * 8940.0) * (1.0 - smoothstep(0.000015, 0.000068, pixel));
+  }
+  float body = mask + mix(weather, 0.35 * weather + lobes + 0.025, close);
+  float tufts = smoothstep(0.62, 1.20, body);
+  float cover = mask * (0.035 + 0.946 * tufts);
+  // Unresolved cloud fields tend to their average projected area.
+  return mix(cover, average, smoothstep(0.017, 0.077, pixel));
+}
+#endif
 vec2 sceneCloudMapUv(vec3 direction) {
   float phi = dot(direction.xz, direction.xz) > 1e-12 ? atan(direction.z, -direction.x) : 0.0;
   return vec2(fract((phi + sceneCloudLongitudeOffset) / PI2), 1.0 - acos(clamp(direction.y, -1.0, 1.0)) / PI);
@@ -67,6 +108,10 @@ vec3 sceneCloudFarComposite(vec3 baseColor, vec3 viewPositionSceneUnits, vec3 ra
   dx.x -= round(dx.x);
   dy.x -= round(dy.x);
   RgbCloudSample cloud = sceneCloudWeather(uv, dx, dy);
+  #ifdef SCENE_CLOUD_FAR_CUMULUS
+    float pixel = max(length(dFdx(direction)), length(dFdy(direction)));
+    cloud.coverage = sceneCumulusCoverage(cloud.coverage, direction, pixel);
+  #endif
   #ifdef SCENE_CLOUD_FAR_COLOR
     if (sceneCloudMappedColor) cloud.albedo = mix(vec3(1.0), textureGrad(sceneCloudColorMap, uv, dx, dy).rgb, sceneCloudColorStrength);
   #endif
@@ -102,8 +147,12 @@ vec3 sceneCloudFarComposite(vec3 baseColor, vec3 viewPositionSceneUnits, vec3 ra
     float h = sceneCloudShadowHeightMeters / max(1.0, sceneCloudDatumRadiusMeters);
     float gap = h * (2.0 + h);
     float travel = gap / (muS + sqrt(muS * muS + gap));
-    vec2 litUv = sceneCloudMapUv(normalize(direction + sun * travel));
+    vec3 litDirection = normalize(direction + sun * travel);
+    vec2 litUv = sceneCloudMapUv(litDirection);
     float ahead = sceneCloudWeather(litUv, dx, dy).coverage;
+    #ifdef SCENE_CLOUD_FAR_CUMULUS
+      ahead = sceneCumulusCoverage(ahead, litDirection, pixel);
+    #endif
     float slope = (cloud.coverage - ahead) * smoothstep(0.0, 0.20, muS);
     direct *= 1.0 + clamp(1.05 * slope, -0.56, 0.32);
     baseColor *= 1.0 - 0.56 * max(0.0, -slope) * clamp(visibility, 0.0, 1.0);

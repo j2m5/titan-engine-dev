@@ -1,7 +1,7 @@
 import { SphereSurfaceMaterial } from '@/core/materials/SphereSurfaceMaterial'
 import { Actor } from '@/core/models/Actor'
 import { resourceStorage } from '@/core/services/ResourceStorage'
-import { DataTexture, SRGBColorSpace, Texture } from 'three'
+import { DataTexture, NoColorSpace, RedFormat, RepeatWrapping, SRGBColorSpace, Texture } from 'three'
 import { createSurfacePreview, surfacePreviewColor } from '@/core/textures/surfacePreview'
 import { Resources } from '../../storage/database/resources'
 import { ActorResource } from '../../storage/database/actorResource'
@@ -21,6 +21,49 @@ describe('surface streaming preview', () => {
     })
   })
   afterEach(() => resourceStorage.deleteAllTextures())
+
+  it('сохраняет океан Явина IV на первом кадре, при загрузке карт вразнобой и при выгрузке', () => {
+    const actor = Actor.find(83)!
+    const material = new SphereSurfaceMaterial(actor)
+    const preview = material.uniforms.specularMap.value as DataTexture
+    expect(preview).toBeInstanceOf(DataTexture)
+    expect(preview.format).toBe(RedFormat)
+    expect(preview.colorSpace).toBe(NoColorSpace)
+    expect(preview.flipY).toBe(true)
+    expect(preview.wrapS).toBe(RepeatWrapping)
+    expect(preview.image.data).toHaveLength(64 * 32)
+    const coverage = Array.from(preview.image.data! as Uint8Array)
+    expect(Math.max(...coverage)).toBeGreaterThan(240)
+    expect(Math.min(...coverage)).toBeLessThan(12)
+    const disposed = vi.fn()
+    preview.addEventListener('dispose', disposed)
+    const checkPreview = () => {
+      expect(material.uniforms.specularMap.value).toBe(preview)
+      expect(material.defines.USE_SPECULAR).toBeTruthy()
+      expect(material.defines.USE_DISC_OCEAN).toBeTruthy()
+      expect(material.defines.USE_OCEAN_DEPTH_MASK).toBeUndefined()
+    }
+    checkPreview()
+    const diffuse = new Texture()
+    diffuse.name = actor.resources.where('resourceType', 'diffuse').first()!.getAttribute('path')!
+    resourceStorage.addTexture(diffuse)
+    material.updateMaterial()
+    checkPreview()
+    const slope = new Texture()
+    slope.name = actor.resources.where('resourceType', 'slope').first()!.getAttribute('path')!
+    resourceStorage.addTexture(slope)
+    material.updateMaterial()
+    expect(material.uniforms.specularMap.value).toBe(slope)
+    expect(material.defines.USE_OCEAN_DEPTH_MASK).toBeTruthy()
+    resourceStorage.deleteTexture(slope.name)
+    material.updateMaterial()
+    checkPreview()
+    material.resetMaterial()
+    checkPreview()
+    expect(disposed).not.toHaveBeenCalled()
+    material.dispose()
+    expect(disposed).toHaveBeenCalledOnce()
+  })
 
   it('uses the body preview from construction through update, eviction and reset', () => {
     const actor = Actor.find(13)!

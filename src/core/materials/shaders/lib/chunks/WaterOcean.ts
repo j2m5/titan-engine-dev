@@ -1,4 +1,5 @@
 import { glslFloat } from './WaterGlint'
+import { WATER_DETAIL_WRAP_METERS } from './waterOctavesMath'
 import {
   OCEAN_CREST_SHARPNESS,
   OCEAN_PACKET_BANDS,
@@ -9,6 +10,39 @@ import {
   OCEAN_WARP_K,
   OCEAN_WARP_STRENGTH
 } from './waterOceanMath'
+
+/** На орбите виден цвет взвеси у архипелагов. Берём полную глубину дна,
+ * не ограниченную диапазоном пропускания света в слое воды. */
+export const waterTropicalFunctions = /* glsl */ `
+  #if defined(USE_TROPICAL_WATER) && defined(USE_WATER_HEIGHT) && !defined(SCENE_CLOUD_WATER_DEPTH)
+    vec3 tropicalWater(vec3 color, vec3 up, float depth, float distanceM) {
+      float pixel = max(length(dFdx(up)), length(dFdy(up)));
+      float farWeight = smoothstep(28000.0, 170000.0, distanceM);
+      if (farWeight <= 0.0 || depth <= 0.0) return color;
+      const float period = ${WATER_DETAIL_WRAP_METERS.toFixed(1)};
+      float flow = waterPattern(up * (period * 0.37), 16u);
+      vec3 drift = up + flow * vec3(0.028, -0.035, 0.017);
+      float eddy = waterPattern(drift * (period * 0.43), 64u) * (1.0 - smoothstep(0.009, 0.029, pixel));
+      float plume = clamp(0.58 + 0.36 * flow + 0.41 * eddy, 0.0, 1.0);
+      float basin = smoothstep(400.0, 5200.0, depth + 750.0 * flow);
+      vec3 deep = color * mix(vec3(0.93, 1.28, 1.06), vec3(0.74, 0.49, 0.81), basin);
+      float shelf = exp2(-depth / (210.0 + 635.0 * plume));
+      float sediment = (0.018 + 0.169 * plume * plume) * shelf;
+      if (pixel < 0.003 && depth < 2300.0) {
+        vec3 q = up + eddy * vec3(0.0032, -0.0058, 0.0044);
+        float bank = waterPattern(q * (period * 0.31), 512u);
+        q += bank * vec3(0.0013, -0.0015, 0.0007);
+        float broken = waterPattern(latticeRotation * q * (period * 0.36), 2048u) * (1.0 - smoothstep(0.0002, 0.001, pixel));
+        broken += 0.58 * waterPattern(q * (period * 0.42), 8192u) * (1.0 - smoothstep(0.00004, 0.00022, pixel));
+        float swirls = smoothstep(-0.2, 0.72, bank + 0.65 * broken + 0.16 * eddy);
+        float inshore = (1.0 - smoothstep(0.0002, 0.003, pixel)) * (1.0 - smoothstep(650.0, 2300.0, depth));
+        sediment += inshore * (0.031 + 0.21 * swirls) * exp2(-depth / 400.0);
+      }
+      vec3 offshore = mix(deep, uWaterShallowColor, sediment);
+      return mix(color, offshore, farWeight * smoothstep(0.0, 48.0, depth));
+    }
+  #endif
+`
 
 /** Shared illumination keeps shoreline foam consistent across the ocean LOD blend. */
 export const waterLightingFunctions = /* glsl */ `

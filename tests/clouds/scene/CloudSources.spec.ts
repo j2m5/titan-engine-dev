@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DataTexture } from 'three'
 import { resourceStorage } from '@/core/services/ResourceStorage'
 import { CloudSources } from '@/core/clouds/CloudSources'
+import { Resources } from '@storage/database/resources'
 
 const make = (name = 'scene-cloud-test') => {
   const texture = new DataTexture(new Uint8Array([255, 0, 0, 255]), 1, 1)
@@ -10,6 +11,30 @@ const make = (name = 'scene-cloud-test') => {
 }
 afterEach(() => resourceStorage.deleteAllTextures())
 describe('cloud source generations', () => {
+  it('uses the Yavin preview only for the distant scalar mask and releases it with the owner', () => {
+    const key = Resources.find(resource => resource.id === 256)!.path!
+    const invalidate = vi.fn()
+    const sources = new CloudSources(new Map([[256, key], [26, 'earth.jpg']]), invalidate)
+    expect(sources.read(256)).toBeUndefined()
+    expect(sources.farPreview(26)).toBeUndefined()
+    const preview = sources.farPreview(256)!
+    expect(preview).toBeInstanceOf(DataTexture)
+    expect(preview.image).toMatchObject({ width: 64, height: 32 })
+    expect(preview.generateMipmaps).toBe(true)
+    const disposed = vi.fn()
+    preview.addEventListener('dispose', disposed)
+    expect(sources.read(256)).toBeUndefined()
+    const original = make(key)
+    resourceStorage.addTexture(original)
+    expect(sources.read(256)?.texture).toBe(original)
+    resourceStorage.deleteTexture(key)
+    expect(sources.farPreview(256)).toBe(preview)
+    expect(sources.read(256)).toBeUndefined()
+    sources.dispose()
+    expect(sources.farPreview(256)).toBeUndefined()
+    expect(disposed).toHaveBeenCalledOnce()
+  })
+
   it('retains declared missing source interests across notifications without watching unused actor paths', () => {
     const invalidated = vi.fn()
     const sources = new CloudSources(

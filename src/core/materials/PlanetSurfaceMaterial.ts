@@ -24,12 +24,6 @@ import { sunTangent } from '@/core/materials/shaders/lib/chunks/terrainShadowMat
 import { createSurfacePreview } from '@/core/textures/surfacePreview'
 import { bodyFigureOf, figureAxes, type BodyFigure } from '@/core/renderables/utils/bodyFigure'
 
-/** Карты и данные тела, общие для обоих путей, — вход пути в updateMaterial. */
-export interface SurfaceMaps {
-  planetData: IPlanetRenderingObject
-  specularMap: Texture | undefined
-}
-
 /**
  * Общая база материалов поверхности планеты (сфера и патчи рельефа):
  * атмосфера-ребёнок, радиус, закатный тинт, цвет света звезды, общие карты и дефайны. Свои карты, юниформы и дефайны путь ставит
@@ -157,10 +151,10 @@ abstract class PlanetSurfaceMaterial extends AbstractShaderMaterial {
   }
 
   /** Карты, юниформы и дефайны пути; возвращает дефайны пути поверх общих. */
-  protected abstract updatePath(maps: SurfaceMaps): Record<string, string>
+  protected abstract updatePath(planetData: IPlanetRenderingObject): Record<string, string>
 
-  /** Сброс юниформов пути к состоянию «карт нет». */
-  protected abstract resetPath(): void
+  /** Возврат к встроенным миниатюрам после выгрузки карт. */
+  protected abstract resetPath(): Record<string, string> | void
 
   private previewFor(key: string): Texture {
     if (this.surfacePreview?.name !== `preview:${key}`) {
@@ -182,14 +176,11 @@ abstract class PlanetSurfaceMaterial extends AbstractShaderMaterial {
     const nightMap: Texture | undefined = resourceStorage.getTexture(
       this.model.resources.where('resourceType', 'night').first()?.getAttribute('path') ?? ''
     )
-    const specularMap: Texture | undefined = resourceStorage.getTexture(
-      this.model.resources.where('resourceType', 'specular').first()?.getAttribute('path') ?? ''
-    )
 
     this.uniforms.diffuseMap.value = diffuseMap
     this.uniforms.nightMap.value = nightMap
 
-    const pathDefines = this.updatePath({ planetData, specularMap })
+    const pathDefines = this.updatePath(planetData)
 
     // Набор собирается от снимка конструирования, а не поверх прошлого: только
     // так дефайн ушедшей карты исчезает вместе с ней (см. baseDefines).
@@ -217,11 +208,11 @@ abstract class PlanetSurfaceMaterial extends AbstractShaderMaterial {
       : this.previewFor(this.diffuseKey())
     this.uniforms.nightMap.value = resourceStorage.getTextureOrMake('night.jpg')
 
-    this.resetPath()
+    const resetDefines = this.resetPath()
 
     // Возврат к состоянию «карт нет» — это и есть снимок конструирования:
     // поимённый список дефайнов пришлось бы держать в синхроне вручную
-    this.defines = { ...this.baseDefines, ...sceneCloudReceiverDefines(this) }
+    this.defines = { ...this.baseDefines, ...sceneCloudReceiverDefines(this), ...resetDefines }
     // Снимок конструирования тинта не знает — проводка забывает запись, чтобы
     // ближайший syncSunTint увидел смену и вернул дефайн одним рекомпилом.
     this.sunTint.reset()

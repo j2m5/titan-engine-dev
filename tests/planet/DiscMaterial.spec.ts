@@ -33,6 +33,20 @@ describe('Дальние материалы тел с картами', () => {
     }
   })
 
+  it('использует лесной покров только у Явина IV на сфере и на рельефе', () => {
+    expect(textured.filter(id => discMaterialFor(id)?.landCover === 'rainforest')).toEqual([83])
+    for (const id of [83, 7, 25]) {
+      const actor = Actor.find(id)!
+      for (const mat of [new SphereSurfaceMaterial(actor), new TerrainMaterial(actor)]) {
+        mat.updateMaterial()
+        expect(!!mat.defines.USE_RAINFOREST).toBe(id === 83)
+        mat.resetMaterial()
+        expect(!!mat.defines.USE_RAINFOREST).toBe(id === 83)
+        mat.dispose()
+      }
+    }
+  })
+
   it('различает заиндевевшие равнины Эриды и тёмные участки Дисномии только откликом материала', () => {
     const eris = discMaterialFor(17)!, dysnomia = discMaterialFor(38)!
     expect(eris.frost).toBeGreaterThan(dysnomia.frost)

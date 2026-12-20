@@ -265,12 +265,13 @@ export function resolveSurfaceCloudMap(
 } {
   const reader = new CloudReader(availableResourceIds)
   const data = reader.object(value, 'map')
+  const form = data.form === undefined ? undefined : reader.choice(data.form, 'form', ['cumulus'])
   const pattern = reader.pattern(data.pattern, 'pattern')
   const mapping = reader.mapping(data.mapping)
   const color = reader.color(data.color, 'color')
   if (pattern.kind !== 'mask') reader.issue('pattern.kind', 'Surface clouds require a mask')
   return {
-    far: reader.issues.length === 0 && pattern.kind === 'mask' ? { pattern, mapping, color } : null,
+    far: reader.issues.length === 0 && pattern.kind === 'mask' ? { pattern, mapping, color, ...(form && { form }) } : null,
     issues: reader.issues
   }
 }

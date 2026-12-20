@@ -154,6 +154,7 @@ abstract class PlanetSurfaceShader<K extends string> extends AbstractShader<K> {
     }
     this.defines = {
       ...(disc && { USE_DISC_MATERIAL: '1' }),
+      ...(disc?.landCover === 'rainforest' && { USE_RAINFOREST: '1' }),
       ...(bands && { USE_DISC_BANDS: '1' }),
       ...(USE_RING && { USE_RING: '1' }),
       ...(regolith.regolithMix > 0 && { USE_REGOLITH: '1' })

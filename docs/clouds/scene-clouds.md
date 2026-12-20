@@ -202,6 +202,16 @@ deploying without the generated local file. The generator is offline and
 performs no upload. Missing coverage leaves the terrain and collision intact.
 Actor 82 (Yavin Prime) keeps its own giant profile.
 
+Run `npm run build:surface-previews` after replacing the coverage file. Yavin IV
+uses the optional `form: 'cumulus'` on its distant surface map. While the
+full map loads, discs up to 128 pixels across use a shared 64 × 32 linear
+coverage preview on the sphere, terrain and water. Larger views and volume
+preparation require the full source. The
+receiver shapes breaks in the distant mask in planet coordinates and applies
+the same coverage function to the sunward shadow sample. The detail fades
+with the projected pixel footprint. The three volume layers retain their
+original scalar decode and LOD distances.
+
 ### Titan's generated methane coverage
 
 Build this file before starting Vite or packaging the client. A local

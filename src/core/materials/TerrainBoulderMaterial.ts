@@ -11,6 +11,7 @@ import { SceneCloudNearMaterial, sceneCloudProgramSignature, syncSceneCloudNearM
 export const BOULDER_TEXTURE_METERS = 8
 const excluded = new Set([
   'USE_DISC_MATERIAL',
+  'USE_RAINFOREST',
   'USE_DISC_BANDS',
   'USE_BODY_FIGURE',
   'USE_SLOPE',

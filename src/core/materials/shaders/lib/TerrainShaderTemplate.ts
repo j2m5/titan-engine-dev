@@ -1,4 +1,5 @@
 import { terrainCoastFunctions } from './chunks/TerrainCoast'
+import { rainforestFunctions } from './chunks/Rainforest'
 import { waterRegionFunctions } from './chunks/WaterRegions'
 import { ShaderProps } from '@/core/materials/shaders/AbstractShader'
 import { TERRAIN_PATCH_SEGMENTS } from '@/core/terrain/cubeSphere'
@@ -267,6 +268,7 @@ export const TerrainShaderTemplate: ShaderProps = {
       #endif
     #endif
 
+    ${rainforestFunctions}
     ${planetSurfaceRingShadowPars}
 
     // Блинн-Фонг + френель Шлика (F0 воды 0.02): блеск мокрой кромки берега
@@ -424,6 +426,9 @@ export const TerrainShaderTemplate: ShaderProps = {
         #endif
       #endif
 
+      #ifdef USE_RAINFOREST
+        diffuseSample = rainforestAlbedo(diffuseSample, dirLocal, discPixel, terrainSlopeTan);
+      #endif
       #ifdef USE_WATER_EDGE
         // Мокрая кромка: полоса над уровнем воды темнеет (ниже уреза — дно под
         // мелкой водой, тоже мокрое); гейт по дистанции — тот же fade полосы

@@ -17,6 +17,8 @@ export type CloudColor =
   | { kind: 'map'; map: CloudMapRef; strength: number }
 export type CloudForm = 'cumulus' | 'stratocumulus' | 'cirrus' | 'deck' | 'band'
 export type SurfaceCloudMap = {
+  /** Optional shaping of the distant coverage. Volume layers keep their own profiles. */
+  form?: 'cumulus'
   pattern: Extract<CloudPattern, { kind: 'mask' }>
   mapping: EnabledCloudConfig['mapping']
   color: CloudColor

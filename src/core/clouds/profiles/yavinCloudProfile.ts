@@ -2,6 +2,7 @@ import type { EnabledCloudConfig } from '@/core/clouds/CloudConfig'
 import type { SurfaceCloudMap } from '@/core/clouds/SceneCloudConfig'
 
 export const yavinCloudMap: SurfaceCloudMap = {
+  form: 'cumulus',
   pattern: {
     kind: 'mask',
     encoding: 'scalar',

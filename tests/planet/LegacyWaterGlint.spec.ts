@@ -89,6 +89,37 @@ describe('паритет дальней шероховатости на гейт
   beforeEach(() => seedPlaceholderKeys())
   afterEach(() => resourceStorage.deleteAllTextures())
 
+  it('Явин IV использует запечённую глубину глобального океана до загрузки рельефа', () => {
+    const body = Actor.find(83)!
+    const planet = new SphereSurfaceMaterial(body)
+    const depth = new Texture()
+    depth.name = body.resources.where('resourceType', 'slope').first()!.getAttribute('path')!
+    resourceStorage.addTexture(depth)
+    planet.updateMaterial()
+    expect(planet.uniforms.specularMap.value).toBe(depth)
+    expect(planet.defines.USE_SPECULAR).toBe('1')
+    expect(planet.defines.USE_DISC_OCEAN).toBe('1')
+    expect(planet.defines.USE_OCEAN_DEPTH_MASK).toBe('1')
+    expect(frag).toMatch(/#ifdef USE_OCEAN_DEPTH_MASK\s+return [a-zA-Z]+\.a;/)
+    planet.resetMaterial()
+    expect(planet.uniforms.specularMap.value).not.toBe(depth)
+    expect(planet.defines.USE_OCEAN_DEPTH_MASK).toBeUndefined()
+    planet.dispose()
+  })
+
+  it.each([7, 29, 19])('маска глубины не заменяет авторскую карту Земли, локальные озёра или сухую поверхность (%i)', id => {
+    const body = Actor.find(id)!
+    const planet = new SphereSurfaceMaterial(body)
+    const depth = new Texture()
+    depth.name = body.resources.where('resourceType', 'slope').first()!.getAttribute('path')!
+    resourceStorage.addTexture(depth)
+    planet.updateMaterial()
+    expect(planet.defines.USE_OCEAN_DEPTH_MASK).toBeUndefined()
+    expect(planet.defines.USE_DISC_OCEAN).toBeUndefined()
+    expect(planet.defines.USE_SPECULAR).toBeUndefined()
+    planet.dispose()
+  })
+
   it.each(['ocean', 'tropical'])('глубокая вода на сфере совпадает с оболочкой профиля %s', waterProfile => {
     const actor = stubBodyActor({ waterProfile, waterLevelMeters: 0, waterFresnelTint: 0x456789, waterNightFloor: 0.06 })
     const planet = new SphereSurfaceShader(actor)

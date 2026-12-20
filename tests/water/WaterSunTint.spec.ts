@@ -159,6 +159,21 @@ describe('WaterShader: юниформы тинта (дефолты и кламп
     expect(new WaterShader(stubActor({ sunTintStrength: -1 })).uniforms.uSunTintStrength.value).toBe(0)
   })
 
+  it('облака получают одинаковый рассеянный свет над водой и сушей при любых настройках тела', () => {
+    for (const name of ['', 'default.png', 'night.jpg']) {
+      const texture = new Texture()
+      texture.name = name
+      resourceStorage.addTexture(texture)
+    }
+
+    const bodies = [Actor.find(83)!, Actor.find(7)!, Actor.find(29)!]
+    for (const body of [...bodies, stubActor({ skyAmbientStrength: 0.42 }), stubActor({ skyAmbientStrength: 0 })]) {
+      const sky = new WaterShader(body).uniforms.uSkyAmbientStrength.value
+      expect(sky).toBe(new TerrainShader(body).uniforms.uSkyAmbientStrength.value)
+      expect(sky).toBe(new SphereSurfaceShader(body).uniforms.uSkyAmbientStrength.value)
+    }
+  })
+
   // Дефолт и кламп у палубы и воды — ОДНА функция (clampSunTintStrength):
   // разъехавшись, они дали бы тональный шов на берегу у терминатора.
   it('палуба и вода клампят одинаково — общий clampSunTintStrength, не две копии', () => {

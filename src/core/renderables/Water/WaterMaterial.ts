@@ -198,7 +198,8 @@ class WaterMaterial extends AbstractShaderMaterial {
     )
     this.waterSky = new WaterSkyBinding(this, atmosphereRegistry, atmosphereActorId, datumRadiusKm)
 
-    const { uniforms, defines, vertexShader, fragmentShader } = new WaterShader(this.model, bathymetry?.waterLevelMeters)
+    const data = terrainDataOf(model)
+    const { uniforms, defines, vertexShader, fragmentShader } = new WaterShader(this.model, bathymetry?.waterLevelMeters, data)
 
     this.uniforms = uniforms
     if (bathymetry) {
@@ -223,7 +224,6 @@ class WaterMaterial extends AbstractShaderMaterial {
 
     const useWaterReflection = skyboxTexture !== null && WATER_REFLECTION_ENABLED_BY_OWNER
 
-    const data = terrainDataOf(model)
     const caps = resolveWaterCaps(data.waterRegions, this.model.getAttribute?.('name', '?') ?? '?')
     this.waterCaps = caps
     if (caps) this.uniforms.uWaterCaps = new Uniform(caps.map(c => new Vector4(...c)))

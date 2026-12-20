@@ -4,7 +4,9 @@ import { WaterShaderTemplate as Shader } from '@/core/materials/shaders/lib/Wate
 import { createSkyboxSampleUniforms } from '@/core/materials/shaders/lib/chunks/SkyboxSample'
 import { WATER_DEFAULT_PIXEL_ANGLE, farGlintAlpha2 } from '@/core/materials/shaders/lib/chunks/waterOctavesMath'
 import { Actor } from '@/core/models/Actor'
-import { resolveWaterProfile, type WaterRenderingData } from '@/core/terrain/waterProfile'
+import { resolveWaterProfile } from '@/core/terrain/waterProfile'
+import { terrainDataOf } from '@/core/terrain/terrainClassPresets'
+import { resolveTerrainLightParams } from '@/core/terrain/terrainLightParams'
 import { clampSunTintStrength } from '@/core/materials/SunTintBinding'
 import { resolveWaterFoamParams } from '@/core/terrain/waterFoamParams'
 import { resolveWaterSurfaceParams } from '@/core/terrain/waterSurfaceParams'
@@ -99,9 +101,7 @@ interface WaterUniforms extends WaterSkyUniformValues {
   // AtmosphereRegistry (см. WaterMaterial), здесь только заглушки.
   uAtmoTransmittance: Texture | null
   uAtmoIrradiance: Texture | null
-  // Чанк объявляет ручку небесного амбиента и в водной программе: воде она не
-  // нужна (свой закон), но JS-юниформ должен существовать — иначе активный
-  // юниформ остался бы без значения.
+  // Рассеянный свет дальних облаков. У самой воды свой закон отражения.
   uSkyAmbientStrength: number
   uAtmoBottomRadius: number
   uAtmoTopRadius: number
@@ -125,15 +125,14 @@ interface WaterUniforms extends WaterSkyUniformValues {
 class WaterShader extends AbstractShader<keyof WaterUniforms> {
   private readonly model: Actor
 
-  public constructor(model: Actor, waterLevelMeters?: number) {
+  public constructor(model: Actor, waterLevelMeters?: number, data = terrainDataOf(model)) {
     super(Shader)
     this.model = model
 
     const context = this.model.getAttribute?.('name', '?') ?? '?'
-    const waterData = resolveWaterProfile(
-      (this.model.renderingObject?.getAttribute('data') as WaterRenderingData | undefined) ?? {},
-      context
-    )
+    const waterData = resolveWaterProfile(data, context)
+    if (waterData.waterProfile === 'tropical') this.defines = { ...this.defines, USE_TROPICAL_WATER: '1' }
+    const light = resolveTerrainLightParams(data, context)
 
     // Радиус тела, метры — единственный вход uWaterWaveScale (см. её докблок
     // юниформа в WaterShaderTemplate): дословный аналог worldPosition.xz
@@ -224,7 +223,8 @@ class WaterShader extends AbstractShader<keyof WaterUniforms> {
       // (clampSunTintStrength), разъехаться не могут.
       uAtmoTransmittance: new Uniform(null),
       uAtmoIrradiance: new Uniform(null),
-      uSkyAmbientStrength: new Uniform(0),
+      // Дальний слой облаков пересекает берег и должен получать тот же свет, что над сушей.
+      uSkyAmbientStrength: new Uniform(light.skyAmbientStrength),
       uAtmoBottomRadius: new Uniform(0),
       uAtmoTopRadius: new Uniform(0),
       uAtmoSunAngularRadius: new Uniform(0),

@@ -1,5 +1,6 @@
-import { DataTexture, LinearFilter, RepeatWrapping, SRGBColorSpace } from 'three'
+import { DataTexture, LinearFilter, LinearMipmapLinearFilter, RedFormat, RepeatWrapping, SRGBColorSpace } from 'three'
 import packed from './surfacePreviews.json?raw'
+import packedMasks from './surfaceMaskPreviews.json?raw'
 
 interface Preview {
   rgb: string
@@ -7,7 +8,14 @@ interface Preview {
   mean: string
 }
 
+export interface MaskPreview {
+  mask: string
+  wrapS: boolean
+  channel: 'red' | 'alpha'
+}
+
 const previews: Record<string, Preview> = JSON.parse(packed)
+const masks: Record<string, MaskPreview> = JSON.parse(packedMasks)
 
 function findPreview(key: string): Preview | undefined {
   return Object.hasOwn(previews, key) ? previews[key] : undefined
@@ -15,6 +23,22 @@ function findPreview(key: string): Preview | undefined {
 
 export function surfacePreviewColor(key: string): string | undefined {
   return findPreview(key)?.mean
+}
+
+/** Канал исходной карты проверяем при выборе. В миниатюре всегда читаем R. */
+export function createMaskPreview(key: string, channel: MaskPreview['channel']): DataTexture | undefined {
+  if (!Object.hasOwn(masks, key) || masks[key].channel !== channel) return
+  const entry = masks[key]
+  const bytes = Uint8Array.from(atob(entry.mask), char => char.charCodeAt(0))
+  const texture = new DataTexture(bytes, 64, 32, RedFormat)
+  texture.name = `preview:${key}`
+  texture.flipY = true
+  if (entry.wrapS) texture.wrapS = RepeatWrapping
+  texture.generateMipmaps = true
+  texture.minFilter = LinearMipmapLinearFilter
+  texture.magFilter = LinearFilter
+  texture.needsUpdate = true
+  return texture
 }
 
 function opaquePixels(base64: string): Uint8Array {
