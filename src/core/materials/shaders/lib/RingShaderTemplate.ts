@@ -1,3 +1,4 @@
+import { planetShadowFunctions } from './chunks/PlanetShadow'
 import { ShaderProps } from '@/core/materials/shaders/AbstractShader'
 import { Color, ShaderChunk, Uniform, Vector3 } from 'three'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
@@ -12,6 +13,7 @@ export const RingShaderTemplate: ShaderProps = {
     lightPosition: new Uniform(new Vector3()),
     uLightColor: new Uniform(new Color(1, 1, 1)),
     planetRadius: new Uniform(0),
+    uPlanetAxes: new Uniform(new Vector3(1, 1, 1)),
     minDistance: new Uniform(toThreeJSUnits(1000)),
     maxDistance: new Uniform(toThreeJSUnits(5000)),
     ringEdgeOpacity: new Uniform(0.1),
@@ -64,6 +66,7 @@ export const RingShaderTemplate: ShaderProps = {
     ${ringGapUniforms}
     ${ringGapFunctions}
     uniform float planetRadius;
+    uniform vec3 uPlanetAxes;
     uniform float minDistance;
     uniform float maxDistance;
     uniform float ringEdgeOpacity;
@@ -89,17 +92,7 @@ export const RingShaderTemplate: ShaderProps = {
       return (1.0 - g2) / pow(1.0 + g2 - 2.0 * g * cosTheta, 1.5);
     }
 
-    float getShadowFromSphere(vec3 lightDirLocal, vec3 ringPosLocal, float planetRadius) {
-      vec3 sunDir = normalize(lightDirLocal);
-      float pDotL = dot(ringPosLocal, sunDir);
-      if (pDotL <= 0.0) return 1.0; // солнечная сторона — не в тени
-      // Мягкая кромка полутени (~8% радиуса планеты) вместо жёсткого перехода:
-      // perp — расстояние от точки до оси теневого цилиндра вдоль направления на солнце
-      float perp = sqrt(max(dot(ringPosLocal, ringPosLocal) - pDotL * pDotL, 0.0));
-      float penumbra = planetRadius * 0.08;
-      float shade = smoothstep(planetRadius, planetRadius + penumbra, perp);
-      return mix(0.04, 1.0, shade); // 0.04 в умбре → 1.0 вне тени
-    }
+${planetShadowFunctions}
 
     void main() {
       // Радиус и его экранная производная — первыми, в однородном потоке: после
@@ -140,7 +133,7 @@ export const RingShaderTemplate: ShaderProps = {
       float angleOpacity = mix(ringEdgeOpacity, 1.0, pow(faceCos, ringAngleCurve));
       color.a *= angleOpacity;
 
-      float shadow = getShadowFromSphere(vLightDirectionL, vPosition, planetRadius);
+      float shadow = planetShadowAt(vPosition, -vLightDirectionL, planetRadius, uPlanetAxes.xzy);
 
       // Одна формула на обе стороны: ветвление по стороне давало скачок
       // яркости при переходе камеры через плоскость кольца

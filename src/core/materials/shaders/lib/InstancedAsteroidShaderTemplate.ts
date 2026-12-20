@@ -80,6 +80,7 @@ export const InstancedAsteroidShaderTemplate: ShaderProps = {
     uDustViewWeight: new Uniform(1),
     uDustNearFade: new Uniform(1),
     uDustPlanetRadius: new Uniform(0),
+    uPlanetAxes: new Uniform(new Vector3(1, 1, 1)),
     // Модель освещения камня (см. чанк AsteroidBrdf): реголит + planetshine
     uLunarMix: new Uniform(0.8),
     uOppositionSurge: new Uniform(0.3),

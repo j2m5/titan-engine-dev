@@ -393,15 +393,10 @@ class RenderableFactory {
    * addLevel здесь непригоден — он добавил бы ВТОРОЙ уровень с той же
    * дистанцией; правится сам элемент levels[0].
    *
-   * Материал новой поверхности синхронизируется с уже загруженными текстурами
-   * тела в конце (см. докблок syncRenderableMaterials): конструктор
-   * PlanetSurfaceMaterial сажает в юниформы плейсхолдеры, а ResourceObserver зовёт
-   * updateMaterial только по СВОИМ поводам (загрузка пути, вытеснение пути,
-   * догон нового владельца) — свап ни одним из них не является, владелец и
-   * пути те же. Без этого шага апгрейднутое тело теряло бы диффуз, night,
-   * cloud, specular и slope, давно лежащие в resourceStorage: угловая отсечка
-   * стримера (4 px) на порядок мягче порога гейта карт высот (32 px), так что
-   * к моменту свапа они гарантированно загружены и повторно не приедут.
+   * Конструктор поверхности сразу выбирает доступный диффуз или миниатюру.
+   * Остальные карты, дефайны и дочерние материалы восстанавливаются в конце
+   * через syncRenderableMaterials. При замене поверхности владелец и пути
+   * остаются прежними, поэтому ResourceObserver может не прислать обновление.
    *
    * Порядок в гейте на даунгрейде — сначала свап, потом
    * heightFieldStorage.release: синхронизация видит карту высот ещё в реестре,
@@ -567,7 +562,7 @@ class RenderableFactory {
       config('planetImpostor.lodPixels')
     )
     const lodl1: RenderableObject3D = this.buildPlanetSurface(actor)
-    const lodl2 = new FakePlanet(actor)
+    const lodl2 = new FakePlanet(actor, this.renderer.domElement)
 
     node.name = actor.getAttribute('name', '')
     node.renderable = lodl1

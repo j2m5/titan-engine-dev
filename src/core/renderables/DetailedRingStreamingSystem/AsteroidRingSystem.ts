@@ -15,6 +15,7 @@ import {
 } from 'three'
 import { degToRad, smoothstep } from 'three/src/math/MathUtils'
 import { Actor } from '@/core/models/Actor'
+import { bodyFigureOf, figureAxes, type BodyFigure } from '@/core/renderables/utils/bodyFigure'
 import type { IRingRenderingObject, RingMoonlet } from '@/core/models/types'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { getJ2000SecondsFromJD } from '@/core/helpers/jd'
@@ -440,6 +441,7 @@ class AsteroidRingSystem extends Group {
 
   // Reusable objects
   private readonly _localCamPos = new Vector3()
+  private readonly planetFigure: BodyFigure | undefined
   private readonly _worldPos = new Vector3()
   private readonly _viewProjMatrix = new Matrix4()
   private readonly _lightWorldPos = new Vector3()
@@ -513,6 +515,7 @@ class AsteroidRingSystem extends Group {
     // `IRenderingObject.data` — это `Record<string, unknown>`, форма утверждается локально
     const renderData = model.renderingObject?.getAttribute('data') as IRingRenderingObject | undefined
     this.config = AsteroidRingSystem.resolveConfig(model, configOverrides)
+    if (this.config.frame !== 'system') this.planetFigure = bodyFigureOf(model.parent)
     this.moonlets = resolveRingMoonlets(renderData, model.getAttribute('name', '') as string)
     this.ringGapsTu = ringGapsOf(this.moonlets, toThreeJSUnits)
 
@@ -1123,6 +1126,13 @@ class AsteroidRingSystem extends Group {
     // Позиция камеры в local space системы
     this._localCamPos.copy(camera.getWorldPosition(this._worldPos))
     this.worldToLocal(this._localCamPos)
+    if (this.planetFigure) {
+      const { uPlanetAxes, uDustPlanetRadius } = this.pool.geometryMaterial.uniforms
+      const distance = this._localCamPos.length() / uDustPlanetRadius.value
+      const axes = figureAxes(this.planetFigure, distance, uPlanetAxes.value)
+      this.pool.billboardMaterial.uniforms.uPlanetAxes.value.copy(axes)
+      this.dustVolume?.dustMaterial.uniforms.uPlanetAxes.value.copy(axes)
+    }
 
     // Переезд плавающего начала (только пояс): группа-носитель уезжает за
     // камерой, все живые сектора переписывают своё смещение от нового начала.

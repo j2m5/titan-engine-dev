@@ -1,4 +1,4 @@
-import { BufferGeometry, Mesh, Vector3, type Camera, type Scene, type WebGLRenderer } from 'three'
+import { BufferGeometry, Mesh, Vector3, type Camera, type PerspectiveCamera, type Scene, type WebGLRenderer } from 'three'
 import { Actor } from '@/core/models/Actor'
 import { AbstractShaderMaterial } from '@/core/materials/AbstractShaderMaterial'
 import { SphereSurfaceMaterial } from '@/core/materials/SphereSurfaceMaterial'
@@ -20,6 +20,7 @@ class Planet extends Mesh {
   private sphereDetail!: SphereDetail
 
   private readonly worldScratch = new Vector3()
+  private readonly cameraScratch = new Vector3()
 
   public constructor(model: Actor, atmosphereRegistry?: AtmosphereRegistry) {
     super()
@@ -61,6 +62,12 @@ class Planet extends Mesh {
     this.sphereDetail.update(ctx.camera)
     this.planetMaterial.syncSunTint()
     this.planetMaterial.syncRingShadow(this.getWorldPosition(this.worldScratch))
+  }
+
+  public updateView(camera: PerspectiveCamera): void {
+    if (!this.planetMaterial.figure) return
+    const distance = this.getWorldPosition(this.worldScratch).distanceTo(camera.getWorldPosition(this.cameraScratch))
+    this.planetMaterial.syncFigure(this.scale, distance)
   }
 }
 

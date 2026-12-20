@@ -3,10 +3,12 @@ import { Texture } from 'three'
 import { SphereSurfaceShaderTemplate } from '@/core/materials/shaders/lib/SphereSurfaceShaderTemplate'
 import { TerrainShaderTemplate } from '@/core/materials/shaders/lib/TerrainShaderTemplate'
 import { SphereSurfaceShader } from '@/core/materials/shaders/SphereSurfaceShader'
+import { SphereSurfaceMaterial } from '@/core/materials/SphereSurfaceMaterial'
 import { WaterShader } from '@/core/materials/shaders/WaterShader'
 import { WATER_FAR_ALPHA2, farGlintAlpha2 } from '@/core/materials/shaders/lib/chunks/waterOctavesMath'
 import { Actor } from '@/core/models/Actor'
 import { resourceStorage } from '@/core/services/ResourceStorage'
+import { proceduralDiffuseKey } from '@/core/services/ProceduralSurfaceGenerator'
 
 const frag: string = SphereSurfaceShaderTemplate.fragmentShader
 
@@ -63,7 +65,7 @@ describe('SphereSurfaceShaderTemplate: блик воды на сфере тем 
 // Конструктор SphereSurfaceShader ходит в getTextureOrMake('' | 'default.png' | 'night.jpg') —
 // промах строит PlaceholderTexture на canvas, которого в jsdom нет (как в TerrainLambert.spec.ts)
 function seedPlaceholderKeys(): void {
-  for (const name of ['', 'default.png', 'night.jpg']) {
+  for (const name of ['', 'default.png', 'night.jpg', proceduralDiffuseKey(9999)]) {
     const texture = new Texture()
     texture.name = name
     texture.image = { width: 4, height: 2 }
@@ -72,17 +74,64 @@ function seedPlaceholderKeys(): void {
 }
 
 // Только то, что читают оба конструктора: data, дети (атмосферы нет), ресурсы (нет)
-function stubBodyActor(data: Record<string, unknown>): Actor {
+function stubBodyActor(data: Record<string, unknown>, mask?: string): Actor {
   return {
+    getAttribute: (key: string, fallback: unknown) => key === 'id' ? 9999 : fallback,
     renderingObject: { getAttribute: () => data },
     children: { where: () => ({ first: () => undefined, isNotEmpty: () => false }) },
-    resources: { where: () => ({ first: () => undefined }) }
+    resources: { where: (_: string, type: string) => ({
+      first: () => type === 'specular' && mask ? { getAttribute: () => mask } : undefined
+    }) }
   } as unknown as Actor
 }
 
 describe('паритет дальней шероховатости на гейте карты высот', () => {
   beforeEach(() => seedPlaceholderKeys())
   afterEach(() => resourceStorage.deleteAllTextures())
+
+  it.each(['ocean', 'tropical'])('глубокая вода на сфере совпадает с оболочкой профиля %s', waterProfile => {
+    const actor = stubBodyActor({ waterProfile, waterLevelMeters: 0, waterFresnelTint: 0x456789, waterNightFloor: 0.06 })
+    const planet = new SphereSurfaceShader(actor)
+    const water = new WaterShader(actor)
+    expect(planet.uniforms.uWaterColor.value).toEqual(water.uniforms.uWaterColor.value)
+    expect(planet.uniforms.uWaterFresnelTint.value).toEqual(water.uniforms.uWaterFresnelTint.value)
+    expect(planet.uniforms.uWaterNightFloor.value).toEqual(water.uniforms.uWaterNightFloor.value)
+  })
+
+  it.each([
+    { data: { waterLevelMeters: 3, waterProfile: 'tropical' }, ocean: true },
+    { data: { waterLevelMeters: 0, waterProfile: 'methane', waterRegions: [] }, ocean: false },
+    { data: { waterLevelMeters: 0, proceduralSurface: { seed: 1 } }, ocean: false },
+    { data: {}, ocean: false }
+  ])('карта блика задаёт покрытие только глобального океана ($data)', ({ data, ocean }) => {
+    const mask = new Texture()
+    mask.name = 'test/coverage.png'
+    resourceStorage.addTexture(mask)
+    const material = new SphereSurfaceMaterial(stubBodyActor(data, mask.name))
+    material.updateMaterial()
+    expect(material.defines.USE_SPECULAR).toBe('1')
+    expect(Boolean(material.defines.USE_DISC_OCEAN)).toBe(ocean)
+    material.dispose()
+  })
+
+  it('маска Земли смешивает цвет океана и суши до блика и композитинга облаков', () => {
+    const earth = Actor.find(7)!
+    const planet = new SphereSurfaceMaterial(earth)
+    const mask = new Texture()
+    mask.name = earth.resources.where('resourceType', 'specular').first()!.getAttribute('path')!
+    planet.updateMaterial()
+    expect(planet.defines.USE_DISC_OCEAN).toBeUndefined()
+    resourceStorage.addTexture(mask)
+    planet.updateMaterial()
+    expect(planet.defines.USE_DISC_OCEAN).toBe('1')
+    const merge = frag.indexOf('mix(finalColor, ocean, specularIntensity)')
+    expect(merge).toBeGreaterThan(frag.indexOf('texture2D(specularMap, uv)'))
+    expect(merge).toBeLessThan(frag.indexOf('finalColor += glint'))
+    expect(merge).toBeLessThan(frag.lastIndexOf('sceneCloudFarComposite'))
+    planet.resetMaterial()
+    expect(planet.defines.USE_DISC_OCEAN).toBeUndefined()
+    planet.dispose()
+  })
 
   it('тело с заданной waterRoughness: uWaterFarAlpha2 и gain у SphereSurfaceShader и WaterShader совпадают', () => {
     const data = {

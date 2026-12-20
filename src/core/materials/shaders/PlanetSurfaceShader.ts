@@ -7,6 +7,7 @@ import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { resourceStorage } from '@/core/services/ResourceStorage'
 import { clampSunTintStrength } from '@/core/materials/SunTintBinding'
 import { regolithParamsOf } from '@/core/terrain/regolithParams'
+import { discMaterialFor } from '@/core/materials/discMaterial'
 import { resolveTerrainLightParams, TerrainLightParams } from '@/core/terrain/terrainLightParams'
 import { terrainDataOf } from '@/core/terrain/terrainClassPresets'
 import { ringGapUniformValues } from '@/core/materials/shaders/lib/chunks/RingGap'
@@ -54,6 +55,11 @@ export interface PlanetSurfaceUniforms {
   uAtmoDatumRadius: number
   uSunTintStrength: number
   uBodyRadiusUnits: number
+  uDiscTone: Vector4
+  uDiscResponse: Vector4
+  uDiscBands: Vector3
+  uDiscStorm: Vector3
+  uDiscVortex: Vector4
 }
 
 type PlanetSurfaceUniformKey = keyof PlanetSurfaceUniforms
@@ -102,6 +108,8 @@ abstract class PlanetSurfaceShader<K extends string> extends AbstractShader<K> {
     const light = this.light
     // Закон реголита: доля по атмосфере (ручка данных перекрывает), всплеск — общий резолвер с точкой-импостором
     const regolith = regolithParamsOf(this.model)
+    const disc = planetData.proceduralSurface ? undefined : discMaterialFor(model.getAttribute?.('id', -1))
+    const bands = disc?.bands
 
     this.surfaceUniforms = {
       lightPosition: new Uniform(new Vector3()),
@@ -109,6 +117,11 @@ abstract class PlanetSurfaceShader<K extends string> extends AbstractShader<K> {
       nightMap: new Uniform(resourceStorage.getTextureOrMake('night.jpg')),
       uRegolithMix: new Uniform(regolith.regolithMix),
       uOppositionSurge: new Uniform(regolith.oppositionSurge),
+      uDiscTone: new Uniform(new Vector4(disc?.pivot, disc?.contrast, disc?.detail, disc?.saturation)),
+      uDiscResponse: new Uniform(new Vector4(disc?.brightness, disc?.diffuse, disc?.frost, disc?.gloss)),
+      uDiscBands: new Uniform(new Vector3(bands?.strength, bands?.stretch, bands?.seed)),
+      uDiscStorm: new Uniform(bands?.storm ? new Vector3(...bands.storm) : new Vector3()),
+      uDiscVortex: new Uniform(bands?.vortex ? new Vector4(...bands.vortex) : new Vector4(0, 0, 0, 0)),
       // Затмения: без тел — 0, данные кладёт EclipseSystem (setEclipse материала)
       ...createEclipseUniforms(),
       emission: new Uniform(planetData.emission),
@@ -140,6 +153,8 @@ abstract class PlanetSurfaceShader<K extends string> extends AbstractShader<K> {
       uBodyRadiusUnits: new Uniform(toThreeJSUnits(this.radiusKm))
     }
     this.defines = {
+      ...(disc && { USE_DISC_MATERIAL: '1' }),
+      ...(bands && { USE_DISC_BANDS: '1' }),
       ...(USE_RING && { USE_RING: '1' }),
       ...(regolith.regolithMix > 0 && { USE_REGOLITH: '1' })
     }

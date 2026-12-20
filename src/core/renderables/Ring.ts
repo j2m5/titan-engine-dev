@@ -1,4 +1,5 @@
-import { BufferGeometry, Mesh, RingGeometry } from 'three'
+import { BufferGeometry, Mesh, type PerspectiveCamera, RingGeometry, Vector3 } from 'three'
+import { bodyFigureOf, figureAxes, type BodyFigure } from '@/core/renderables/utils/bodyFigure'
 import { Actor } from '@/core/models/Actor'
 import { AbstractShaderMaterial } from '@/core/materials/AbstractShaderMaterial'
 import { RingMaterial } from '@/core/materials/RingMaterial'
@@ -17,6 +18,9 @@ import { registerRestorableGeometry } from '@/core/lifecycle/retainedSceneGeomet
 export const RING_RENDER_ORDER = 2
 
 class Ring extends Mesh {
+  private readonly figure: BodyFigure | undefined
+  private readonly center = new Vector3()
+  private readonly eye = new Vector3()
   public model: Actor
   declare public geometry: BufferGeometry
   declare public material: AbstractShaderMaterial
@@ -24,8 +28,16 @@ class Ring extends Mesh {
   public constructor(model: Actor) {
     super()
     this.model = model
+    this.figure = bodyFigureOf(model.parent)
 
     this.__setup()
+  }
+
+  public updateView(camera: PerspectiveCamera): void {
+    if (!this.figure) return
+    const u = this.material.uniforms
+    const distance = this.getWorldPosition(this.center).distanceTo(camera.getWorldPosition(this.eye))
+    figureAxes(this.figure, distance / u.planetRadius.value, u.uPlanetAxes.value)
   }
 
   __setup(): void {

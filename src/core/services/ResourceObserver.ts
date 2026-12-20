@@ -18,14 +18,13 @@ import { TextureBudget } from '@/core/streaming/TextureBudget'
 import { decideStreaming } from '@/core/streaming/decideStreaming'
 import type { MapCandidate, StreamDecision } from '@/core/streaming/types'
 import { MAP_TYPE_RANK, mapTypeRank, STEEP_TYPE_RANKS } from '@/core/streaming/types'
-import { minBodyPixelsToPriorityThreshold } from '@/core/streaming/angularCutoff'
+import { worldSizeForPixels } from '@/core/helpers/apparentSize'
 import { steepDetailPathsFor } from '@/core/terrain/steepDetailPaths'
 import { terrainDataOf } from '@/core/terrain/terrainClassPresets'
 import { talusDetailFor } from '@/core/terrain/talusDetail'
 import { heightPathOf } from '@/core/terrain/heightPath'
 import { config } from '@/core/framework/config'
 import type { BackgroundSource } from '@/config/background'
-import { streaming } from '@/config/streaming'
 import { abortError, isAbortError } from '@/core/textures/cancellation'
 
 interface PathLoad {
@@ -50,12 +49,11 @@ const MIN_RESIDENCY_MS: number = 10_000
 /** Защита от деления на ноль, когда камера внутри тела. */
 const MIN_DISTANCE: number = 1e-9
 
-/**
- * Порог `actorPriority`, ниже которого тело субпиксельно (см.
- * `minBodyPixelsToPriorityThreshold`, `config/streaming.minBodyPixels`) — его
- * карты не разворачиваются в кандидатов `collectCandidates` вовсе.
- */
-const MIN_ACTOR_PRIORITY: number = minBodyPixelsToPriorityThreshold(streaming.streaming.minBodyPixels)
+/** Перспектива камеры и физическая высота буфера на момент расчёта спроса. */
+export interface StreamingProjection {
+  fovDegrees: number
+  viewportHeight: number
+}
 
 /** Кубмапа сценария нужна только прежнему фону: небо Gaia её не читает */
 export function sceneCubeIds(skybox: readonly number[], source: BackgroundSource): readonly number[] {
@@ -154,7 +152,8 @@ class ResourceObserver {
     private loadingProgress: LoadingProgressReporter,
     private notifications: NotificationSink,
     private scene: Scene,
-    private budget: TextureBudget
+    private budget: TextureBudget,
+    private readonly projection: () => StreamingProjection = () => ({ fovDegrees: 50, viewportHeight: 1080 })
   ) {
     this._scenario = null
     this._sceneBackground = null
@@ -452,7 +451,7 @@ class ResourceObserver {
    * повторяет тот, что `decideStreaming` делает внутри себя — иначе один
    * шаренный путь посчитался бы дважды на каждого владельца. `cutoffCount` —
    * сколько тел `collectCandidates` не развернул в кандидатов вовсе из-за
-   * угловой отсечки (см. `MIN_ACTOR_PRIORITY`) — они в `candidates` не видны,
+   * угловой отсечки — они в `candidates` не видны,
    * поэтому считаются отдельно и добавляются последней строкой.
    */
   private logDecision(candidates: MapCandidate[], decision: StreamDecision, cutoffCount: number): void {
@@ -500,7 +499,7 @@ class ResourceObserver {
    * каждого наблюдаемого тела. Приоритет тела (радиус/дистанция) считается
    * один раз на актора, а не на карту.
    *
-   * Угловая отсечка: тело с `actorPriority < MIN_ACTOR_PRIORITY` (диаметр на
+   * Угловая отсечка: тело ниже порога видимого размера (диаметр на
    * экране меньше `config/streaming.minBodyPixels`) НЕ разворачивается в
    * кандидатов вовсе — его текстуры неразличимы, плейсхолдер эквивалентен
    * честной карте. Без отсечки диффузы ВСЕХ наблюдаемых тел (в том числе
@@ -530,6 +529,10 @@ class ResourceObserver {
    * материальные привязки до фактического вытеснения, независимо от спроса.
    */
   private collectCandidates(): { candidates: MapCandidate[]; cutoffCount: number } {
+    const { fovDegrees, viewportHeight } = this.projection()
+    // Как в ApparentSizeLod, размер задан в физических пикселях. Приоритет
+    // равен радиусу на единичной дистанции, а порог задаёт диаметр.
+    const minActorPriority = worldSizeForPixels(config('streaming.minBodyPixels'), 1, fovDegrees, viewportHeight) / 2
     const candidates: MapCandidate[] = []
     const previousOwners: Map<string, Set<number>> = new Map(this.pathActors)
     const catchUp: Set<number> = new Set()
@@ -555,7 +558,7 @@ class ResourceObserver {
       const radiusKm: number = actor.physicalObject?.getAttribute('radius', 0) ?? 0
       const actorPriority: number = toThreeJSUnits(radiusKm) / Math.max(record.distance, MIN_DISTANCE)
 
-      if (actorPriority < MIN_ACTOR_PRIORITY) {
+      if (actorPriority < minActorPriority) {
         cutoffCount += 1
         continue
       }

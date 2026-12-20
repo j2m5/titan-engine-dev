@@ -1,5 +1,6 @@
 import { SphereSurfaceShaderTemplate } from '@/core/materials/shaders/lib/SphereSurfaceShaderTemplate'
-import { Texture, Uniform } from 'three'
+import { type Color, Texture, Uniform } from 'three'
+import { waterColorUniforms } from './lib/waterColorUniforms'
 import { Actor } from '@/core/models/Actor'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { resolveWaterProfile } from '@/core/terrain/waterProfile'
@@ -20,6 +21,9 @@ const DEFAULT_GIANT_DETAIL_FADE_RADII = 1.5
 
 interface SphereSurfaceUniforms extends PlanetSurfaceUniforms {
   specularMap: Texture | null
+  uWaterColor: Color
+  uWaterFresnelTint: Color
+  uWaterNightFloor: number
   uWaterFarAlpha2: number
   uWaterGlintGain: number
   uGiantRadiusKm: number
@@ -49,6 +53,7 @@ class SphereSurfaceShader extends PlanetSurfaceShader<SphereSurfaceUniformKey> {
       ...this.surfaceUniforms,
       // Маска «океан/суша» блика воды (USE_SPECULAR) — ставит материал
       specularMap: new Uniform(null),
+      ...waterColorUniforms(liquid),
       uWaterFarAlpha2: new Uniform(farGlintAlpha2(waterSurface.waterRoughness, waterSurface.waterRippleStrength, liquid.waterSwell)),
       uWaterGlintGain: new Uniform(waterSurface.waterGlintGain),
       // Домен шума гиганта задан в км поверхности: клетка не зависит от размера тела

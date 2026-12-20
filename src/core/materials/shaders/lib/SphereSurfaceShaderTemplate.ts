@@ -1,6 +1,8 @@
 import { ShaderProps } from '@/core/materials/shaders/AbstractShader'
 import { ShaderChunk, Uniform, UniformsUtils } from 'three'
 import { AppUniformsChunk } from './chunks'
+import { discBandFunctions } from './chunks/DiscBands'
+import { waterColorUniforms } from './waterColorUniforms'
 import { WATER_FAR_ALPHA2 } from './chunks/waterOctavesMath'
 import {
   planetSurfaceComposite,
@@ -22,6 +24,7 @@ import {
 
 const sphereUniforms = {
   specularMap: new Uniform(null),
+  ...waterColorUniforms(),
   // Блик воды на сфере — тот же закон, что у водной оболочки (waterGlintFunctions):
   // α² при всех погасших октавах и множитель; значения ставит шейдер по данным тела
   uWaterFarAlpha2: new Uniform(WATER_FAR_ALPHA2),
@@ -48,6 +51,9 @@ export const SphereSurfaceShaderTemplate: ShaderProps = {
       // Радиальное направление вершины в системе тела — готовый атрибут normal сферы
       vec3 vertexDir = normal;
       vUv = uv;
+      #ifdef USE_DISC_MATERIAL
+        vDiscDistance = length(modelViewMatrix[3].xyz);
+      #endif
 
       ${planetSurfaceVertexOutputs}
 
@@ -73,8 +79,11 @@ export const SphereSurfaceShaderTemplate: ShaderProps = {
     ${planetSurfaceRingShadowPars}
 
     // Деталь облаков гиганта: чанку нужен snoise(vec3) — шум только под этим гейтом
-    #ifdef USE_GIANT_DETAIL
+    #if defined(USE_GIANT_DETAIL) || defined(USE_DISC_BANDS)
       #include <noiseFunctions>
+    #endif
+    ${discBandFunctions}
+    #ifdef USE_GIANT_DETAIL
       #include <giantDetailFunctions>
     #endif
 
@@ -86,6 +95,11 @@ export const SphereSurfaceShaderTemplate: ShaderProps = {
       uniform float uWaterGlintGain;
       #include <waterGlintFunctions>
     #endif
+    #ifdef USE_DISC_OCEAN
+      uniform vec3 uWaterColor;
+      uniform vec3 uWaterFresnelTint;
+      uniform float uWaterNightFloor;
+    #endif
 
     void main() {
       ${planetSurfaceFragmentPrologue}
@@ -93,6 +107,9 @@ export const SphereSurfaceShaderTemplate: ShaderProps = {
       vec2 uv = vUv;
 
       ${planetSurfaceDiffuse}
+      #ifdef USE_DISC_BANDS
+        discBands(diffuseSample, discDir, uv, discPixel, discWeight);
+      #endif
 
       #ifdef USE_BASIN_RELIEF
         vec3 up = normalize(vLocalDir);
@@ -117,9 +134,22 @@ export const SphereSurfaceShaderTemplate: ShaderProps = {
         // октав, маска — specular-карта; гаснет у терминатора, в тени кольца и под
         // облаками, тонируется закатным солнцем (как у водной оболочки).
         float specularIntensity = texture2D(specularMap, uv).r;
-        finalColor += specularIntensity * waterGlintGlsl(normal, lightDirection, viewDir, uWaterFarAlpha2) * uWaterGlintGain
-                    * sunTintMix
-                    * smoothstep(0.0, 0.15, NdotLraw) * ringShadowFactor * terrainShadow * sceneCloudSunVisibility * eclipse;
+        vec3 glint = specularIntensity * waterGlintGlsl(normal, lightDirection, viewDir, uWaterFarAlpha2) * uWaterGlintGain
+                   * sunTintMix
+                   * smoothstep(0.0, 0.15, NdotLraw) * ringShadowFactor * terrainShadow * sceneCloudSunVisibility * eclipse;
+        #ifdef USE_DISC_OCEAN
+          // Предел глубокой воды из WaterShaderTemplate: волны и шельф
+          // меньше пикселя. Фильтрация маски даёт долю воды вдоль берега.
+          float fresnel = pow(1.0 - clamp(dot(viewDir, normal), 0.0, 1.0), 5.0);
+          vec3 ocean = mix(uWaterColor, uWaterFresnelTint, fresnel);
+          ocean *= mix(vec3(uWaterNightFloor), sunTintMix * sceneCloudSunVisibility * eclipse, dayFactor);
+          ocean *= ringShadowFactor;
+          finalColor = mix(finalColor, ocean, specularIntensity);
+          #ifdef USE_LIGHT_TINT
+            preGlint = finalColor;
+          #endif
+        #endif
+        finalColor += glint;
       #endif
 
       ${planetSurfaceFragmentOutput}

@@ -103,6 +103,7 @@ const probes: { title: string; path: string; name: string; args?: unknown[] }[] 
   { title: 'nebula incremental baking', path: 'nebula/rendering', name: 'checkNebulaIncrementalBaking' },
   { title: 'atmosphere terminator', path: 'atmosphere/terminator', name: 'checkAtmosphereTerminator' },
   { title: 'terrain horizon transmittance', path: 'atmosphere/terrainHorizon', name: 'checkTerrainHorizon' },
+  { title: 'Titan haze horizon', path: 'atmosphere/terrainHorizon', name: 'checkTerrainHorizon', args: [true] },
   { title: 'atmosphere sky visibility', path: 'atmosphere/skyVisibility', name: 'checkAtmosphereSkyVisibility' },
   {
     title: 'black hole depth (0 samples)',

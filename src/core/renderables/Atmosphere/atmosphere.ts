@@ -1230,11 +1230,16 @@ export const atmosphereShader = /* glsl */ `
     // только перед касательной, сохраняя физическое T исходного отрезка.
     Length tangent = sqrt(max(0.0, (r - atmosphere.bottom_radius) * (r + atmosphere.bottom_radius)));
     Number horizon = -tangent / r;
-    Number width = min(0.012, -0.2 * horizon)
-                 * (1.0 - smoothstep(0.18, 0.44, d / max(tangent, 1e-4)))
-                 * (1.0 - smoothstep(35.0, 80.0, d));
+    Number nearby = (1.0 - smoothstep(0.18, 0.44, d / max(tangent, 1e-4)))
+                  * (1.0 - smoothstep(35.0, 80.0, d));
+    // В непрозрачной дымке стык виден и вдоль длинного луча. Для наклона
+    // horizon - width запас квадрата радиуса в конце отрезка равен
+    // (tangent - d)² - 2rd·width. Обе выборки должны оставаться над дном.
+    Number opaque = 1.0 - smoothstep(0.04, 0.16, max(transmittance.r, max(transmittance.g, transmittance.b)));
+    Length margin = max(0.0, tangent - d);
+    Number safe_width = 0.8 * margin * margin / max(2.0 * r * d, 1e-4);
+    Number width = min(safe_width, min(0.012, -0.2 * horizon) * max(nearby, opaque));
     if (abs(mu - horizon) < width) {
-      // При d <= 0.44*tangent даже более крутой луч заканчивается над дном.
       vec3 lower = GetSegmentRadiance(atmosphere, scattering_texture, single_mie_scattering_texture,
           r, horizon - width, mu_s, nu, d, true, shadow_transmittance);
       vec3 upper = GetSegmentRadiance(atmosphere, scattering_texture, single_mie_scattering_texture,

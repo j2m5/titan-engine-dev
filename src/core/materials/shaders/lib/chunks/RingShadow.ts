@@ -13,8 +13,12 @@ export const ringShadowFunctions = `
   vec3 getShadowFromRings(vec3 lightColor, vec3 lightDir) {
     vec3 ringNormal = vec3(0.0, 1.0, 0.0);
     float directionOnNormal = dot(lightDir, ringNormal);
-    float d = directionOnNormal == 0.0 ? 0.0 : dot(vPosition, ringNormal) / directionOnNormal;
-    vec3 pointOnRingPlane = -d * lightDir + vPosition;
+    vec3 surfacePoint = vPosition;
+    #ifdef USE_BODY_FIGURE
+      surfacePoint *= uBodyAxes;
+    #endif
+    float d = directionOnNormal == 0.0 ? 0.0 : dot(surfacePoint, ringNormal) / directionOnNormal;
+    vec3 pointOnRingPlane = -d * lightDir + surfacePoint;
     float distanceOnPlane = length(pointOnRingPlane - dot(pointOnRingPlane, ringNormal) * ringNormal);
     float span = shadowRingsOuterRadius - shadowRingsInnerRadius;
     float u = (distanceOnPlane - shadowRingsInnerRadius) / span;

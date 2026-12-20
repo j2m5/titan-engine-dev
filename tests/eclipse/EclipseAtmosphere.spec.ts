@@ -16,7 +16,10 @@ describe('atmosphereSlotShader: затмение', () => {
     const s = buildSlotGlsl(0)
     expect(s).toContain('uniform int uSlot0_eclipseCount;')
     expect(s).toContain('uniform vec4 uSlot0_eclipseOcc[4];')
-    expect(s).toContain('vec3 eclipseQ = hitSurface ? (dir * t1 - center) : (dir * clamp(b, t0, t1) - center);')
+    // Дистанцию в сферическом пространстве LUT возвращаем в мировые километры:
+    // сжатие атмосферы не должно сдвинуть тень спутника на полюсе.
+    expect(s).toContain('float eclipseT = hitSurface ? t1 : clamp(b, t0, t1);')
+    expect(s).toContain('vec3 eclipseQ = worldRay * (eclipseT / rayScale) - uSlot0_center;')
     expect(s).toContain(
       'scatter *= eclipseLightAt(eclipseQ, uSlot0_eclipseCount, uSlot0_eclipseOcc, uSlot0_eclipseStar, uSlot0_eclipseStarRadius, uSlot0_eclipseUmbra);'
     )

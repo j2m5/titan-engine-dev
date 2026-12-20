@@ -44,6 +44,7 @@ interface InstancedAsteroidUniforms {
   uDustViewWeight: number
   uDustNearFade: number
   uDustPlanetRadius: number
+  uPlanetAxes: Vector3
   uDustRadialMap: Texture | null
   uDustRadialMapScale: number
   uRingBandMap: Texture | null
@@ -119,6 +120,7 @@ class InstancedAsteroidShader extends AbstractShader<keyof InstancedAsteroidUnif
       uDustViewWeight: new Uniform(1),
       uDustNearFade: new Uniform(1),
       uDustPlanetRadius: new Uniform(0),
+      uPlanetAxes: new Uniform(new Vector3(1, 1, 1)),
       // Радиальный профиль пыли из альфы текстуры кольца; scale 0 — выключен
       uDustRadialMap: new Uniform(null),
       uDustRadialMapScale: new Uniform(0),

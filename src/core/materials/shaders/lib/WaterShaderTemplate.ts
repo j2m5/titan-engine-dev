@@ -1,3 +1,4 @@
+import { waterColorUniforms } from './waterColorUniforms'
 import { waterWindFunctions } from './chunks/WaterWind'
 import { waterBreakerFunctions, waterPatternFunctions, waterSurfFunctions } from './chunks/WaterSurf'
 import { waterCoastReflection } from './chunks/WaterCoastReflection'
@@ -34,20 +35,10 @@ const defaultUniforms = {
   uWaterHeightMap: new Uniform(null),
   uWaterHeightSize: new Uniform(new Vector2()),
   uWaterHeightDecode: new Uniform(new Vector4()),
-  uWaterColor: new Uniform(new Color(0x0b3d66)),
+  ...waterColorUniforms(),
   // Для совместимости данных: в режиме глубины не читается (роль у поглощения)
   uWaterShallowColor: new Uniform(new Color(0x2e8b9e)),
   uWaterAlphaDeep: new Uniform(0.85),
-  // 0x4a8ac4 — приёмочная волна 4, №1: прежний 0x87b8d8 (приёмочная волна 2)
-  // читался серовато — насыщенный синий класса «яркий дневной океан» (см.
-  // WaterShader.ts докблок DEFAULT_WATER_FRESNEL_TINT, оба места держат одно
-  // значение — паритетный тест). Дефолт ПОД ПРИЁМКУ, финальный цвет — за
-  // владельцем.
-  uWaterFresnelTint: new Uniform(new Color(0x4a8ac4)),
-  // Пол яркости ночной стороны (см. фрагментник ниже) — сверх исходной спеки
-  // Task 4, находка №5 финального ревью: было зашито константой без ручки,
-  // теперь пятая ручка воды по той же конвенции, что и остальные четыре.
-  uWaterNightFloor: new Uniform(0.08),
   // Поверхность воды (арка «Вода 2»): значения per-body приходят из WaterShader
   uWaterRoughness: new Uniform(0.02),
   // α² блика при всех погасших октавах (орбита, путь без волн) — ставит WaterShader по данным тела

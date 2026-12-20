@@ -3,10 +3,8 @@ import { Color, Vector3 } from 'three'
 /**
  * Цвет и фаза точки-импостора планеты (FakePlanet).
  *
- * Цвет — из Actor.color (цвет орбит и маркеров, обычно яркий): приглушается к
- * собственной люме и нормируется к люме прежнего серого #b6b6b6 — в полной
- * фазе точка той же яркости, что до фичи, только с оттенком тела. Каналы не
- * выше 0.99: тот же bloom-guard, что у диффуза планеты.
+ * Оттенок даёт миниатюра поверхности или Actor.color. Вдали точка
+ * нормируется к яркости серого #b6b6b6. Предел 0.99 защищает от блума.
  */
 export const IMPOSTOR_REFERENCE_HEX = '#b6b6b6'
 export const IMPOSTOR_MAX_CHANNEL = 0.99
@@ -17,7 +15,7 @@ function luma(r: number, g: number, b: number): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
-/** Линейный цвет точки из hex актора; пустой/невалидный/чёрный — опорный серый. */
+/** Линейный цвет точки из hex-кода. Для пустого, некорректного и чёрного — опорный серый. */
 export function impostorColorFromActor(hex: string, saturation: number): Color {
   const reference = new Color(IMPOSTOR_REFERENCE_HEX)
   if (!HEX_RE.test(hex)) return reference

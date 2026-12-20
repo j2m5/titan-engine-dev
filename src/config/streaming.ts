@@ -29,11 +29,12 @@ export interface StreamingConfig {
      * реально видно. Замерено на приёмке: слой диффузов всей сцены 6135 МиБ
      * при бюджете 2048 — регрессия «тайлы на поверхностях планет пропали».
      *
-     * Перевод в порог `actorPriority` — см. `minBodyPixelsToPriorityThreshold`
-     * (src/core/streaming/angularCutoff.ts).
+     * Порог пересчитывается по перспективе камеры и физической высоте drawing
+     * buffer при каждом пересчёте спроса ResourceObserver, включая resize/zoom.
      *
-     * 4 — диаметр примерно на грани заметности: тело меньше уже не читается
-     * как диск, только как точка, текстура ему без надобности.
+     * 3.5 даёт небольшой запас перед переключением планеты с импостора на
+     * диск (~3.83 px). Бюджет и послойное ранжирование по-прежнему ограничивают
+     * загрузку; субпиксельные тела в очередь не попадают.
      */
     minBodyPixels: number
     /**
@@ -77,7 +78,7 @@ export interface StreamingConfig {
 export const streaming: StreamingConfig = {
   streaming: {
     textureBudgetMiB: 2048,
-    minBodyPixels: 4,
+    minBodyPixels: 3.5,
     recomputeIntervalMs: 500,
     retryBackoffMs: 30_000,
     textureTimeoutMs: 120_000,

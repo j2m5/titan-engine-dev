@@ -1,4 +1,5 @@
 import { giantDescent } from '@/config/giantDescent'
+import { bodyFigureOf } from '@/core/renderables/utils/bodyFigure'
 import { withGiantFloor } from './giantFloor'
 import { Object3D, WebGLRenderer } from 'three'
 import { Acceptable } from '@/core/services/visitors/Acceptable'
@@ -76,6 +77,7 @@ class BrunetonAtmosphere extends Object3D implements Acceptable<IObject3DVisitor
       object: this,
       config: adjusted,
       lut,
+      figure: bodyFigureOf(this.model.parent),
       bodyActorId
     })
   }

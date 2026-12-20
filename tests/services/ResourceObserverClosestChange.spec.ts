@@ -229,6 +229,8 @@ describe('ResourceObserver: closestChange end-to-end', () => {
     observer.scenario = SOLAR_SYSTEM
     const actor = [...observer.map.values()].find((actor) => actor.getAttribute('name') === 'Uranus')!
     const material = new SphereSurfaceMaterial(actor)
+    const preview = material.uniforms.diffuseMap.value as Texture
+    expect(preview.name).toBe('preview:planets/uranus/uranus.png')
     const mesh = new Mesh()
     mesh.name = 'Uranus'
 
@@ -253,7 +255,8 @@ describe('ResourceObserver: closestChange end-to-end', () => {
     vi.advanceTimersByTime(11_000)
     await handlers.ClosestChange(record('Uranus', 10000))
     expect(dispose).toHaveBeenCalledOnce()
-    expect(material.uniforms.diffuseMap.value).toBe(resourceStorage.getTexture('default.png'))
+    expect(resourceStorage.getTexture('planets/uranus/uranus.png')).toBeUndefined()
+    expect(material.uniforms.diffuseMap.value).toBe(preview)
     material.dispose()
   })
 

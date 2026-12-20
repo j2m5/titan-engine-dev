@@ -181,7 +181,11 @@ class AppServiceProvider extends ServiceProvider {
           c.get(Tokens.LoadingProgressReporter),
           c.get(Tokens.NotificationSink),
           c.get(Tokens.Scene),
-          c.get(Tokens.TextureBudget)
+          c.get(Tokens.TextureBudget),
+          () => ({
+            fovDegrees: c.get(Tokens.Camera).fov,
+            viewportHeight: c.get(Tokens.Renderer).domElement.height
+          })
         )
     )
 

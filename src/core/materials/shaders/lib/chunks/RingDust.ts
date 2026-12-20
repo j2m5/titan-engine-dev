@@ -1,3 +1,5 @@
+import { planetShadowFunctions } from './PlanetShadow'
+
 /**
  * RingDust — единая GLSL-модель пылевой дымки детального астероидного кольца.
  *
@@ -40,6 +42,7 @@ export const ringDustUniforms = `
   uniform float uDustViewWeight;
   uniform float uDustNearFade;
   uniform float uDustPlanetRadius;
+  uniform vec3 uPlanetAxes;
   uniform sampler2D uDustRadialMap;
   uniform float uDustRadialMapScale;
   // Полосы кольца (RGB — цвет, A — альфа; см. RingBandTexture): 0 — текстуры нет,
@@ -170,19 +173,10 @@ const ringDustCoreGlsl = `
     return ringDustHazeSun(pow(max(dot(rayDir, uDustLightDirRing), 0.0), 4.0));
   }
 
-  // Тень планеты на пыль: аналитический теневой цилиндр вдоль направления на
-  // звезду. uDustLightDirRing — от центра планеты (= начало ring-local) к звезде,
-  // планета в начале координат. Зеркалит getShadowFromSphere из RingShaderTemplate,
-  // чтобы тень пыли совпадала с тенью 2D-кольца; мягкая кромка полутени вместо
-  // жёсткой. Возвращает множитель яркости: 0.04 в умбре → 1.0 вне тени.
+${planetShadowFunctions}
+  // В системе кольца полюс направлен вдоль Y, свет — от центра к звезде.
   float ringDustPlanetShadow(vec3 p) {
-    if (uDustPlanetRadius <= 0.0) return 1.0;
-    float pDotS = dot(p, uDustLightDirRing);
-    if (pDotS >= 0.0) return 1.0; // солнечная сторона — не в тени
-    float perp = sqrt(max(dot(p, p) - pDotS * pDotS, 0.0));
-    float penumbra = uDustPlanetRadius * 0.08;
-    float shade = smoothstep(uDustPlanetRadius, uDustPlanetRadius + penumbra, perp);
-    return mix(0.04, 1.0, shade);
+    return planetShadowAt(p, uDustLightDirRing, uDustPlanetRadius, uPlanetAxes);
   }
 `
 

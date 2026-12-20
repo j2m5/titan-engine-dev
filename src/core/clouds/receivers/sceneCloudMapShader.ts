@@ -56,7 +56,11 @@ RgbCloudSample sceneCloudWeather(vec2 uv, vec2 dx, vec2 dy) {
 vec3 sceneCloudFarComposite(vec3 baseColor, vec3 viewPositionSceneUnits, vec3 radialFallback, vec3 sunFallback) {
   #if !defined(SCENE_CLOUD_NEAR) && defined(SCENE_CLOUD_FAR_MAP)
   if (!sceneCloudFarEnabled) return baseColor;
-  vec3 direction = sceneCloudDatumDirection(viewPositionSceneUnits, radialFallback);
+  #ifdef USE_BODY_FIGURE
+    vec3 direction = normalize(radialFallback);
+  #else
+    vec3 direction = sceneCloudDatumDirection(viewPositionSceneUnits, radialFallback);
+  #endif
   vec2 uv = sceneCloudMapUv(direction);
   // Longitude is periodic. A quad crossing 0/1 still covers neighboring texels.
   vec2 dx = dFdx(uv), dy = dFdy(uv);
@@ -67,6 +71,9 @@ vec3 sceneCloudFarComposite(vec3 baseColor, vec3 viewPositionSceneUnits, vec3 ra
     if (sceneCloudMappedColor) cloud.albedo = mix(vec3(1.0), textureGrad(sceneCloudColorMap, uv, dx, dy).rgb, sceneCloudColorStrength);
   #endif
   vec3 sun = sceneCloudHasFrame ? normalize(mat3(sceneCloudLocalToPlanet) * sceneCloudSunDirection) : normalize(sunFallback);
+  #ifdef USE_BODY_FIGURE
+    sun = normalize(sunFallback / uBodyAxes);
+  #endif
   float muS = dot(direction, sun);
   vec3 tint = vec3(1.0);
   #ifdef USE_SUN_TINT
@@ -83,7 +90,11 @@ vec3 sceneCloudFarComposite(vec3 baseColor, vec3 viewPositionSceneUnits, vec3 ra
   vec3 sky = sceneCloudSkyLight(muS, tint, sceneCloudAmbientSunRef, skyTint, skyStrength);
   vec3 direct, ambient;
   sceneCloudSplitLight(muS, tint, sky, sceneCloudLightColor, sceneCloudLambert, sceneCloudAmbient, direct, ambient);
-  vec3 visibility = eclipseLight(direction * uBodyRadiusUnits);
+  #ifdef USE_BODY_FIGURE
+    vec3 visibility = eclipseLight(direction * uBodyRadiusUnits * uBodyAxes);
+  #else
+    vec3 visibility = eclipseLight(direction * uBodyRadiusUnits);
+  #endif
   // From the datum, intersect the sun ray with the top of the cloud shell.
   // Use units of planet radii and the rationalised positive root. Reuse
   // the map footprint at the seam, without moving the authored coverage.

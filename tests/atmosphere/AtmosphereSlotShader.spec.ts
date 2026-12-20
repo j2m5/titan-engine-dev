@@ -81,6 +81,9 @@ describe('слот', () => {
       'float b = dot(dir, center);',
       'float cc = dot(center, center);',
       'float c = cc - top * top;',
+      'vec3 offset = cross(center, dir);',
+      'float miss2 = dot(offset, offset);',
+      'float disc = top * top - miss2;',
       'if (disc <= 0.0) return;',
       'float tExit = b + root;',
       'if (tExit <= 0.0) return;',
@@ -90,7 +93,7 @@ describe('слот', () => {
       'bool hitSurface = distKm < tExit;',
       'float t1 = hitSurface ? distKm : tExit;',
       'float cBottom = cc - bottom * bottom;',
-      'float discBottom = b * b - cBottom;',
+      'float discBottom = bottom * bottom - miss2;',
       'if (cBottom > 0.0 && discBottom > 0.0) {',
       'float tBottom = b - sqrt(discBottom);',
       'if (tBottom > 0.0 && tBottom < t1) {',
@@ -103,6 +106,8 @@ describe('слот', () => {
 
   it('дно оболочки берётся из bottom_radius слота', () => {
     expect(slot).toContain('float bottom = uSlot1_bottom_radius;')
+    expect(slot).toContain('float deck = bottom + uSlot1_density_origin;')
+    expect(slot).toContain('if (!hitSurface && cc > top * top && deck > bottom) bottom = deck;')
   })
 
   it('обе точки отрезка вытянуты на дно: кламп p1 симметричен клампу p0', () => {

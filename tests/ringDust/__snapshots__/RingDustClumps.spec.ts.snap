@@ -87,6 +87,7 @@ float F_Schlick( const in float f0, const in float f90, const in float dotVH ) {
   uniform float uDustViewWeight;
   uniform float uDustNearFade;
   uniform float uDustPlanetRadius;
+  uniform vec3 uPlanetAxes;
   uniform sampler2D uDustRadialMap;
   uniform float uDustRadialMapScale;
   // Полосы кольца (RGB — цвет, A — альфа; см. RingBandTexture): 0 — текстуры нет,
@@ -214,19 +215,21 @@ float F_Schlick( const in float f0, const in float f90, const in float dotVH ) {
     return ringDustHazeSun(pow(max(dot(rayDir, uDustLightDirRing), 0.0), 4.0));
   }
 
-  // Тень планеты на пыль: аналитический теневой цилиндр вдоль направления на
-  // звезду. uDustLightDirRing — от центра планеты (= начало ring-local) к звезде,
-  // планета в начале координат. Зеркалит getShadowFromSphere из RingShaderTemplate,
-  // чтобы тень пыли совпадала с тенью 2D-кольца; мягкая кромка полутени вместо
-  // жёсткой. Возвращает множитель яркости: 0.04 в умбре → 1.0 вне тени.
+
+  float planetShadowAt(vec3 point, vec3 sun, float radius, vec3 axes) {
+    if (radius <= 0.0) return 1.0;
+    vec3 p = point / axes;
+    vec3 ray = normalize(sun / axes);
+    float along = dot(p, ray);
+    if (along >= 0.0) return 1.0;
+    float perp = length(cross(p, ray));
+    // Прежняя мягкость полутени — 8% местного радиуса.
+    return mix(0.04, 1.0, smoothstep(radius, radius * 1.08, perp));
+  }
+
+  // В системе кольца полюс направлен вдоль Y, свет — от центра к звезде.
   float ringDustPlanetShadow(vec3 p) {
-    if (uDustPlanetRadius <= 0.0) return 1.0;
-    float pDotS = dot(p, uDustLightDirRing);
-    if (pDotS >= 0.0) return 1.0; // солнечная сторона — не в тени
-    float perp = sqrt(max(dot(p, p) - pDotS * pDotS, 0.0));
-    float penumbra = uDustPlanetRadius * 0.08;
-    float shade = smoothstep(uDustPlanetRadius, uDustPlanetRadius + penumbra, perp);
-    return mix(0.04, 1.0, shade);
+    return planetShadowAt(p, uDustLightDirRing, uDustPlanetRadius, uPlanetAxes);
   }
 
 

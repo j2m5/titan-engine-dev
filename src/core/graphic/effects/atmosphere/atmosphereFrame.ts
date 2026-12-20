@@ -1,8 +1,20 @@
-import { Frustum, Matrix4, PerspectiveCamera, Sphere, Vector3 } from 'three'
+import { Frustum, MathUtils, Matrix4, PerspectiveCamera, Sphere, Vector3, Vector4 } from 'three'
+import { figureAxes, inverseAtmosphereFigure } from '@/core/renderables/utils/bodyFigure'
 import { SpaceScale } from '@/core/constants'
 import { AtmosphereRegistry, type AtmosphereEntry } from '@/core/services/AtmosphereRegistry'
 import { orderSlots } from './atmosphereDepthMath'
 import { ATMOSPHERE_SLOTS } from './atmosphereSlotShader'
+
+// Контраст пропадает в равноденствие. Знак меняется вместе с направлением
+// на Солнце, ось берём из экваториальной системы наблюдаемого тела.
+function seasonalHaze(entry: AtmosphereEntry, sun: Vector3): Vector4 | undefined {
+  const contrast = entry.config.seasonalHaze
+  if (!contrast || !Number.isFinite(contrast) || contrast <= 0) return undefined
+  const pole = new Vector3().setFromMatrixColumn(entry.object.matrixWorld, 1).normalize()
+  const season = MathUtils.clamp(-2.4 * pole.dot(sun), -1, 1)
+  if (!season) return undefined
+  return Object.freeze(new Vector4(pole.x, pole.y, pole.z, season * Math.min(contrast, 0.35)))
+}
 
 export interface AtmosphereFrameSnapshot {
   readonly serial: number
@@ -13,6 +25,8 @@ export interface AtmosphereFrameSnapshot {
     readonly generation: number
     readonly centerKm: Vector3
     readonly sunDirection: Vector3
+    readonly figure?: Vector4
+    readonly hazePole?: Vector4
   }[]
 }
 
@@ -32,18 +46,24 @@ export function captureAtmosphereFrame(
     .filter((entry) => {
       if (!entry.ready) return false
       shell.center.setFromMatrixPosition(entry.object.matrixWorld)
-      shell.radius = entry.config.topRadius * SpaceScale
+      // Консервативная граница растянутого экватора, в том числе у края экрана.
+      shell.radius = entry.config.topRadius * SpaceScale * (entry.figure ? Math.exp(entry.figure.x) : 1)
       return shell.containsPoint(cameraWorld) || frustum.intersectsSphere(shell)
     })
     .map((entry) => {
       const centerWorld = new Vector3().setFromMatrixPosition(entry.object.matrixWorld)
+      const datumKm = entry.config.bottomRadius + (entry.config.densityOriginKm ?? 0)
+      const axes = entry.figure
+        ? figureAxes(entry.figure, centerWorld.distanceTo(cameraWorld) / (SpaceScale * datumKm), new Vector3())
+        : undefined
       return {
         entry,
         centerKm: centerWorld
           .clone()
           .sub(cameraWorld)
           .multiplyScalar(1 / SpaceScale),
-        topRadiusKm: entry.config.topRadius,
+        topRadiusKm: entry.config.topRadius * (axes?.x ?? 1),
+        figure: axes && Object.freeze(inverseAtmosphereFigure(axes, entry.object.matrixWorld)),
         sunDirection: centerWorld.negate().normalize()
       }
     })
@@ -54,6 +74,8 @@ export function captureAtmosphereFrame(
       index,
       entry,
       generation: entry.generation,
+      figure: item.figure,
+      hazePole: seasonalHaze(entry, item.sunDirection),
       centerKm: Object.freeze(item.centerKm),
       sunDirection: Object.freeze(item.sunDirection)
     })

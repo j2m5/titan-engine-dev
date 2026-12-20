@@ -3,6 +3,8 @@ import { AdditiveBlending, Color, Object3D, PerspectiveCamera } from 'three'
 import { FakePlanet } from '@/core/renderables/utils/FakePlanet'
 import { IMPOSTOR_MAX_CHANNEL, impostorColorFromActor, lambertPhase, lommelSeeligerPhase } from '@/core/renderables/utils/planetImpostorMath'
 import { config } from '@/core/framework/config'
+import { apparentSizeAtDistance, distanceForApparentSize } from '@/core/helpers/apparentSize'
+import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { Actor } from '@/core/models/Actor'
 import { UpdateContext } from '@/core/UpdateContext'
 import '@/core/framework/TitanThree'
@@ -36,6 +38,60 @@ function planetAt10(color?: string, opts: { atmosphere?: boolean; data?: Record<
 }
 
 describe('FakePlanet: цвет тела и фаза', () => {
+  it('сохраняет явно заданный масштаб точки в сценах без размеров экрана', () => {
+    const sprite = new FakePlanet(Actor.find(10)!, 0.006)
+    sprite.updateView(new PerspectiveCamera(35))
+    expect(sprite.scale.toArray()).toEqual([0.006, 0.006, 0.006])
+    sprite.material.dispose()
+  })
+
+  it('кремовый Юпитер сохраняет размер точки на стыке с диском при смене FOV и высоты буфера', () => {
+    const canvas = { height: 900 }
+    const actor = Actor.find(10)!
+    const sprite = new FakePlanet(actor, canvas)
+    const camera = new PerspectiveCamera()
+    const { r, g, b } = sprite.baseColor
+    expect(r).toBeGreaterThan(g)
+    expect(g).toBeGreaterThan(b)
+    expect(r / g).toBeLessThan(1.3)
+    for (const [height, fov] of [[900, 50], [2160, 50], [1080, 28]]) {
+      canvas.height = height
+      camera.fov = fov
+      camera.updateProjectionMatrix()
+      sprite.updateView(camera)
+      const pixels = apparentSizeAtDistance(sprite.scale.x, 1, fov, canvas.height)
+      expect(pixels).toBeCloseTo(config('planetImpostor.lodPixels'), 5)
+      expect(sprite.scale.x).toBe(sprite.scale.y)
+    }
+    sprite.material.dispose()
+  })
+
+  it('сближает яркость Умбриэля с цветом карты перед переходом к диску', () => {
+    const body = Actor.find(33)!
+    const sprite = new FakePlanet(body, { height: 900 })
+    const camera = new PerspectiveCamera(50)
+    const diameter = toThreeJSUnits(body.physicalObject!.getAttribute('radius')! * 2)
+    function green(pixels: number): number {
+      sprite.position.x = distanceForApparentSize(diameter, pixels, camera.fov, 900)
+      sprite.updateView(camera)
+      return sprite.material.color.g
+    }
+    const dim = green(3.82)
+    const middle = green(2.6)
+    expect(dim).toBeLessThan(0.06)
+    expect(middle).toBeGreaterThan(dim)
+    expect(green(0.5)).toBeGreaterThan(middle)
+    expect(green(3.82)).toBeCloseTo(dim, 8)
+  })
+
+  it('не перекрашивает процедурные миры', () => {
+    const body = stubActor('#ee5243', { data: { proceduralSurface: { seed: 1 } } })
+    const sprite = new FakePlanet(body, { height: 2160 })
+    sprite.updateView(new PerspectiveCamera())
+    expect(sprite.scale.x).toBe(0.003)
+    expect(sprite.baseColor.equals(impostorColorFromActor('#ee5243', config('planetImpostor.saturation')))).toBe(true)
+  })
+
   it('поздний перенос камеры меняет фазу точки в текущем кадре', () => {
     const sprite = planetAt10('#6495ed')
     const ctx = contextAt(20)

@@ -105,6 +105,8 @@ export function buildSlotGlsl(i: number): string {
 
   // Центр оболочки относительно камеры, км (float64-вычитание на CPU)
   uniform vec3 ${u('center')};
+  uniform vec4 ${u('figure')};
+  uniform vec4 ${u('hazePole')};
   uniform vec3 ${u('sunDir')};
   uniform float ${u('exposure')};
   uniform float ${u('hdrKnee')};
@@ -148,13 +150,31 @@ export function buildSlotGlsl(i: number): string {
    */
   void applySlot${i}(vec3 dir, float distKm, inout vec3 color) {
     vec3 center = ${u('center')};
+    vec3 sun = ${u('sunDir')};
+    vec4 figure = ${u('figure')};
+    vec3 worldRay = dir;
+    float rayScale = 1.0;
+    if (figure.w != 1.0) {
+      // LUT хранит сферическую атмосферу. В ней должны совпасть начало
+      // луча, направление, глубина из буфера и направление на звезду.
+      center = atmosphereToSphere(center, figure);
+      dir = atmosphereToSphere(dir, figure);
+      rayScale = length(dir);
+      dir /= rayScale;
+      distKm *= rayScale;
+      sun = normalize(atmosphereToSphere(sun, figure));
+    }
     float top = ${u('top_radius')};
     float bottom = ${u('bottom_radius')};
 
     float b = dot(dir, center);
     float cc = dot(center, center);
     float c = cc - top * top;
-    float disc = b * b - c;
+    // Угловой диаметр в несколько пикселей: вычитание квадратов расстояний
+    // до камеры теряет толщину атмосферы уже в highp. Берём поперечный промах.
+    vec3 offset = cross(center, dir);
+    float miss2 = dot(offset, offset);
+    float disc = top * top - miss2;
     if (disc <= 0.0) return;
     float root = sqrt(disc);
     float tExit = b + root;
@@ -172,8 +192,12 @@ export function buildSlotGlsl(i: number): string {
     // океана (Земля до −10.5 км), а bottom стоит на уровне воды.
     // Камера ниже дна — обрезка не делается: состояние недостижимо
     // (CameraCollision держит камеру выше max(рельеф, вода), bottom = пол рельефа).
+    // У точки нет глубины. Не продолжаем луч до глубокой границы спуска
+    // газового гиганта, когда видимая поверхность находится на уровне облаков.
+    float deck = bottom + ${u('density_origin')};
+    if (!hitSurface && cc > top * top && deck > bottom) bottom = deck;
     float cBottom = cc - bottom * bottom;
-    float discBottom = b * b - cBottom;
+    float discBottom = bottom * bottom - miss2;
     if (cBottom > 0.0 && discBottom > 0.0) {
       float tBottom = b - sqrt(discBottom);
       if (tBottom > 0.0 && tBottom < t1) {
@@ -196,13 +220,13 @@ export function buildSlotGlsl(i: number): string {
       float r1 = length(p1);
       p1 *= max(r1, atm.bottom_radius + 0.01) / max(r1, 1e-6);
       radiance = GetSkyRadianceToPoint(atm, ${u('transmittance')}, ${u('scattering')}, ${u('scattering')},
-        p0, p1, 0.0, ${u('sunDir')}, transmittance);
+        p0, p1, 0.0, sun, transmittance);
     } else {
       // Аналитического диска солнца здесь нет: импостор звезды — меш сцены за
       // оболочкой, и его цвет во входном кадре уже умножается на transmittance
       // ниже. Второй диск давал двойной источник под блумом.
       radiance = GetSkyRadiance(atm, ${u('transmittance')}, ${u('scattering')}, ${u('scattering')},
-        p0, dir, 0.0, ${u('sunDir')}, transmittance);
+        p0, dir, 0.0, sun, transmittance);
     }
 
     if (uDebugView > 0.5) {
@@ -215,8 +239,21 @@ export function buildSlotGlsl(i: number): string {
     // Линейный HDR-выход; колено сжимает только избыток над 1.0; потолок 64
     // держит half-float буфер от переполнения у лимба вблизи солнца
     vec3 scatter = radiance * ${u('exposure')};
+    vec4 haze = ${u('hazePole')};
+    if (haze.w != 0.0) {
+      // Широта в толще аэрозоля. Модулируем только рассеянный свет,
+      // сохраняя цвет грунта и видимость в нижнем километре.
+      vec3 layer = p0 + dir * (0.5 * (t1 - t0));
+      float latitude = dot(normalize(layer), haze.xyz);
+      float zone = 2.0 * smoothstep(-0.49, 0.49, latitude) - 1.0;
+      float opaque = 1.0 - dot(transmittance, vec3(1.0 / 3.0));
+      float contrast = haze.w * mix(zone, latitude, 0.47) * opaque;
+      scatter *= 1.0 + vec3(0.65, 1.0, 1.44) * contrast;
+    }
     // Затмение: рассеяние гаснет в тени тел-соседей — точка поверхности или ближайшая к центру точка луча
-    vec3 eclipseQ = hitSurface ? (dir * t1 - center) : (dir * clamp(b, t0, t1) - center);
+    // Затмевающие тела заданы в мировой системе координат.
+    float eclipseT = hitSurface ? t1 : clamp(b, t0, t1);
+    vec3 eclipseQ = worldRay * (eclipseT / rayScale) - ${u('center')};
     scatter *= eclipseLightAt(eclipseQ, ${u('eclipseCount')}, ${u('eclipseOcc')}, ${u('eclipseStar')}, ${u('eclipseStarRadius')}, ${u('eclipseUmbra')});
     vec3 excess = max(scatter - vec3(1.0), vec3(0.0));
     scatter = min(scatter, vec3(1.0)) + excess * ${u('hdrKnee')};
@@ -233,6 +270,10 @@ export function buildSlotGlsl(i: number): string {
  * (они зовут).
  */
 const SLOT_HELPERS_GLSL = /* glsl */ `
+  vec3 atmosphereToSphere(vec3 v, vec4 figure) {
+    return v * figure.w + figure.xyz * dot(v, figure.xyz);
+  }
+
   DensityProfileLayer buildLayer(float params[5]) {
     return DensityProfileLayer(params[0], params[1], params[2], params[3], params[4]);
   }

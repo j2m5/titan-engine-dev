@@ -23,6 +23,24 @@ const makeFakeActor = (): Actor =>
   }) as unknown as Actor
 
 describe('AsteroidRingSystem dust integration', () => {
+  it('пыль и оба уровня камней используют одинаковый силуэт Урана', () => {
+    const system = new AsteroidRingSystem(Actor.find(40)!, {}, new DepthVolumeRegistry())
+    try {
+      const { dustVolume, pool } = internalsOf(system)
+      const camera = new PerspectiveCamera()
+      const radius = pool.geometryMaterial.uniforms.uDustPlanetRadius.value
+      camera.position.set(0, 0, 2.4 * radius)
+      system.updateView(camera)
+      for (const mat of [pool.geometryMaterial, pool.billboardMaterial, dustVolume!.dustMaterial]) {
+        const axes = mat.uniforms.uPlanetAxes.value as Vector3
+        expect(axes.x / axes.y).toBeCloseTo(25559 / 24973, 6)
+        expect(mat.fragmentShader).toContain('planetShadowAt(p, uDustLightDirRing, uDustPlanetRadius, uPlanetAxes)')
+      }
+    } finally {
+      disposeSceneTree(system)
+    }
+  })
+
   it.each([40, 41])('lights ice ring %i through a single depth-clipped dust volume', (id) => {
     const registry = new DepthVolumeRegistry()
     const system = new AsteroidRingSystem(Actor.find(id)!, {}, registry)

@@ -299,6 +299,7 @@ class RingDustRaymarchMaterial extends ShaderMaterial {
         uDustMaxSteps: { value: 16 },
         /** Радиус планеты в ring-local three-units (0 — тень выключена) */
         uDustPlanetRadius: { value: 0.0 },
+        uPlanetAxes: { value: new Vector3(1, 1, 1) },
         /** Радиальный профиль пыли из альфы текстуры кольца (см. DustRadialProfile) */
         uDustRadialMap: { value: null },
         /** Множитель профиля (среднее модуляции ≈ 1); 0 — профиль выключен */

@@ -131,6 +131,10 @@ export const TerrainShaderTemplate: ShaderProps = {
 
       // Радиальное направление вершины в системе тела — из RTC-позиции и центра патча
       vec3 vertexDir = normalize(morphedPosition + patchCenter);
+      #ifdef USE_DISC_MATERIAL
+        // Начало координат патча смещено относительно центра тела.
+        vDiscDistance = length((modelViewMatrix * vec4(-patchCenter, 1.0)).xyz);
+      #endif
 
       ${planetSurfaceVertexOutputs}
 

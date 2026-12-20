@@ -12,22 +12,13 @@ import { WATER_SHALLOW_RANGE_METERS } from '@/core/terrain/waterLevel'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { createEclipseUniforms } from '@/core/eclipse/eclipseUniforms'
 import { coastTint } from './lib/chunks/TerrainCoast'
+import { waterColorUniforms } from './lib/waterColorUniforms'
 import { createWaterSkyUniforms, type WaterSkyUniformValues } from './lib/chunks/WaterSky'
 
 // Дефолты ручек воды — честно помеченные заглушки (см. IPlanetRenderingObject),
 // приёмка по виду за владельцем (см. память «Flare Visual Checks Are Owner's»).
-const DEFAULT_WATER_COLOR = 0x0b3d66
 const DEFAULT_WATER_SHALLOW_COLOR = 0x2e8b9e
 const DEFAULT_WATER_ALPHA_DEEP = 0.85
-// Приёмочная волна 2, №1 (владелец: молочная вода на подлёте) — прежний
-// 0xbfe9ff почти белый, и на скользящем взгляде (waveReflectance→1,
-// albedo≈0.1+reflection·0.9) читался как сплошное молоко. Затемнён и
-// насыщен до 0x87b8d8. Приёмочная волна 4, №1 (владелец: дневная вода
-// слишком СЕРАЯ) — 0x87b8d8 сероват, поднят до более насыщенного/синего
-// класса. Дефолт ПОД ПРИЁМКУ, финальный подбор цвета/яркости за владельцем
-// (см. память «Flare Visual Checks Are Owner's»).
-const DEFAULT_WATER_FRESNEL_TINT = 0x4a8ac4
-const DEFAULT_WATER_NIGHT_FLOOR = 0.08
 // Дисторсия выборки отражения кубмапы (арка water-shader, Task 2) — аналог
 // distortionScale Water.js (см. WaterShaderTemplate). Инертна без
 // USE_WATER_REFLECTION (гейт по факту доставки кубмапы, см. WaterMaterial).
@@ -174,11 +165,10 @@ class WaterShader extends AbstractShader<keyof WaterUniforms> {
       uWaterHeightMap: new Uniform(null),
       uWaterHeightSize: new Uniform(new Vector2()),
       uWaterHeightDecode: new Uniform(new Vector4()),
-      uWaterColor: new Uniform(new Color(waterData.waterColor ?? DEFAULT_WATER_COLOR)),
+      ...waterColorUniforms(waterData),
       uWaterShallowColor: new Uniform(new Color(waterData.waterShallowColor ?? DEFAULT_WATER_SHALLOW_COLOR)),
       uWaterAlphaDeep: new Uniform(waterData.waterAlphaDeep ?? DEFAULT_WATER_ALPHA_DEEP),
-      uWaterFresnelTint: new Uniform(new Color(waterData.waterFresnelTint ?? DEFAULT_WATER_FRESNEL_TINT)),
-      uWaterNightFloor: new Uniform(waterData.waterNightFloor ?? DEFAULT_WATER_NIGHT_FLOOR),
+
       // Сэмплер и uTime остаются заглушками до первого updateMaterial()
       // (текстура стримится асинхронно, время — по-кадрово, см. WaterMaterial).
       uWaterNormalMap: new Uniform(null),

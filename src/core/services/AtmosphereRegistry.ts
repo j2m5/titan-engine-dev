@@ -1,4 +1,5 @@
 import type { Object3D } from 'three'
+import type { BodyFigure } from '@/core/renderables/utils/bodyFigure'
 import type { AtmosphereConfig } from '@/core/renderables/Atmosphere/AtmosphereConfig'
 import type { EclipseUniformData } from '@/core/eclipse/eclipseUniforms'
 import type { AtmosphereLUTs } from '@/core/renderables/Atmosphere/AtmosphereLUTGenerator'
@@ -16,6 +17,7 @@ export interface AtmosphereEntry {
   lut: AtmosphereLUTs
   /** actorId тела-хозяина оболочки (родитель актора атмосферы) — по нему EclipseSystem находит запись */
   bodyActorId?: number
+  figure?: BodyFigure
   /** Затмение оболочки: центры тел и звезда — относительно центра тела, мировые оси, км (пишет EclipseSystem) */
   eclipse?: EclipseUniformData
 }

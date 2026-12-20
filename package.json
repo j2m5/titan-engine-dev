@@ -17,6 +17,7 @@
     "downscale:cubemap": "vite-node scripts/downscale-cubemap.ts --",
     "fetch:gaia-sky": "vite-node scripts/fetch-gaia-sky.ts --",
     "build:heightmap": "vite-node scripts/build-heightmap.ts --",
+    "build:surface-previews": "vite-node scripts/build-surface-previews.ts",
     "build:slopemap": "vite-node scripts/build-slopemap.ts --",
     "build:slopemaps-all": "vite-node scripts/rebuild-slopemaps.ts --",
     "verify:slopemaps": "vite-node scripts/verify-slopemaps.ts --",

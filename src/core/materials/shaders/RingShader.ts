@@ -17,6 +17,7 @@ interface RingUniforms {
   alphaTest: number
   lightPosition: Vector3
   planetRadius: number
+  uPlanetAxes: Vector3
   minDistance: number
   maxDistance: number
   /** Непрозрачность кольца на ребре (тюнить визуально) */
@@ -53,6 +54,7 @@ class RingShader extends AbstractShader<keyof RingUniforms> {
       alphaTest: new Uniform(ringData.alphaTest),
       lightPosition: new Uniform(new Vector3()),
       planetRadius: new Uniform(toThreeJSUnits(parent.physicalObject?.getAttribute('radius', 1) ?? 1)),
+      uPlanetAxes: new Uniform(new Vector3(1, 1, 1)),
       minDistance: new Uniform(toThreeJSUnits(1000)),
       maxDistance: new Uniform(toThreeJSUnits(5000)),
       ringEdgeOpacity: new Uniform(0.1),

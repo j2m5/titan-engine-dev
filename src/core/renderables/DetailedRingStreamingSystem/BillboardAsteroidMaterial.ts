@@ -248,6 +248,7 @@ class BillboardAsteroidMaterial extends ShaderMaterial {
         uDustViewWeight: { value: 1 },
         uDustNearFade: { value: 1.0 },
         uDustPlanetRadius: { value: 0.0 },
+        uPlanetAxes: { value: new Vector3(1, 1, 1) },
         // Радиальный профиль пыли из альфы текстуры кольца; scale 0 — выключен
         uDustRadialMap: { value: null },
         uDustRadialMapScale: { value: 0.0 },

@@ -1,4 +1,5 @@
 import { Actor } from '@/core/models/Actor'
+import { globalWaterLevelMeters } from '@/core/terrain/waterLevel'
 import { SphereSurfaceShader } from '@/core/materials/shaders/SphereSurfaceShader'
 import { PlanetSurfaceMaterial, type SurfaceMaps } from '@/core/materials/PlanetSurfaceMaterial'
 import type { AtmosphereRegistry } from '@/core/services/AtmosphereRegistry'
@@ -18,10 +19,12 @@ class SphereSurfaceMaterial extends PlanetSurfaceMaterial {
     this.uniforms.specularMap.value = specularMap
 
     return {
-      // Specular-карта — маска «океан/суша»: на сфере блик рисует сама
-      // поверхность (водная оболочка есть только у рельефа) — тем же законом,
-      // что вода (waterGlintFunctions)
+      // Маска задаёт блик. Для глобального океана она также заменяет
+      // покрытие оболочки до загрузки рельефа. Региональные озёра исключены.
       ...(specularMap && { USE_SPECULAR: '1' }),
+      ...(specularMap && !planetData.proceduralSurface && globalWaterLevelMeters(planetData) !== undefined && {
+        USE_DISC_OCEAN: '1'
+      }),
       // Процедурная деталь облаков гиганта: домен — body-локальный vPosition сферы
       ...(planetData.giantDetail === true && { USE_GIANT_DETAIL: '1' })
     }

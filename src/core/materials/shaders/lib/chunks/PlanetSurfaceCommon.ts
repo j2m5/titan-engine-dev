@@ -1,4 +1,5 @@
-import { Color, ShaderChunk, Uniform, Vector3 } from 'three'
+import { Color, ShaderChunk, Uniform, Vector3, Vector4 } from 'three'
+import { discMaterialFunctions } from './DiscMaterial'
 import { createEclipseUniforms } from '@/core/eclipse/eclipseUniforms'
 import { BASIN_HEIGHT_RANGE } from '@/core/terrain/proceduralBasins'
 
@@ -15,6 +16,11 @@ export const planetSurfaceDefaultUniforms = {
   ...createEclipseUniforms(),
   lightPosition: new Uniform(new Vector3()),
   uLightColor: new Uniform(new Color(1, 1, 1)),
+  uDiscTone: new Uniform(new Vector4()),
+  uDiscResponse: new Uniform(new Vector4()),
+  uDiscBands: new Uniform(new Vector3()),
+  uDiscStorm: new Uniform(new Vector3()),
+  uDiscVortex: new Uniform(new Vector4(0, 0, 0, 0)),
   diffuseMap: new Uniform(null),
   nightMap: new Uniform(null),
   emission: new Uniform(1),
@@ -33,12 +39,18 @@ export const planetSurfaceDefaultUniforms = {
 
 /** Varying'и, общие для вершинника и фрагментника обоих путей. */
 export const planetSurfaceVaryings = `
+    #ifdef USE_BODY_FIGURE
+      uniform vec3 uBodyAxes;
+    #endif
     varying vec3 vNormal;
     varying vec3 vPosition;
     varying vec3 vViewLightDirection;
     varying vec3 vLocalLightDirection;
     varying vec3 vViewPosition;
     varying vec3 vLocalDir;
+    #ifdef USE_DISC_MATERIAL
+      varying float vDiscDistance;
+    #endif
 `
 
 /** Пролог вершинника: точность, чанки three, позиция звезды, varying'и. */
@@ -61,9 +73,14 @@ export const planetSurfaceVertexLight = `
       gl_Position = projectionMatrix * mvPosition;
 
       vec3 worldLightDirection = normalize(worldPosition.xyz - lightPosition);
-      // modelMatrix — поворот + трансляция (без scale): обратная для
-      // направления = транспонированная 3×3, без обращения 4×4 на вершину.
+      // Транспонирование даёт обратный поворот с покомпонентным
+      // масштабом тела. Полное обращение 4×4 на вершину не требуется.
       vec3 localLightDirection = transpose(mat3(modelMatrix)) * worldLightDirection;
+      #ifdef USE_BODY_FIGURE
+        // Убрать масштаб из обратного поворота. Кольца и затмения живут
+        // в ортонормированной системе тела.
+        localLightDirection /= uBodyAxes;
+      #endif
       vec4 viewLightDirection = viewMatrix * vec4(lightPosition, 1.0);
 `
 
@@ -121,6 +138,12 @@ export const planetSurfaceDiffuse = `
       #else
         vec3 diffuseSample = texture2D(diffuseMap, uv).rgb;
       #endif
+      #ifdef USE_DISC_MATERIAL
+        float discWeight = smoothstep(1.13, 2.15, vDiscDistance / max(uBodyRadiusUnits, 1e-9));
+        vec3 discDir = normalize(vLocalDir);
+        float discPixel = max(length(dFdx(discDir)), length(dFdy(discDir)));
+        diffuseSample = discAlbedo(diffuseSample, uv, discPixel, discWeight);
+      #endif
 `
 
 /** Функции фрагментника: тинт солнца, облачный слой, закон реголита. */
@@ -174,6 +197,7 @@ export const planetSurfaceFragmentFunctions = `
     // Затмения: доля видимого диска звезды при перекрытии телами-соседями (чанк Eclipse); без тел — 1
     #include <eclipseFunctions>
     #include <eclipseHostFunctions>
+    ${discMaterialFunctions}
 `
 
 /** Тень кольца; щели лунок (ringGapMask) — до функций тени, они её зовут. */
@@ -208,7 +232,11 @@ export const planetSurfaceLightBegin = `
       // Косинус солнца по радиальному направлению тела: общий вход амбиента
       // и тинта солнца. vLocalLightDirection направлен ОТ солнца к точке
       // (см. вершинник) — минус даёт +1 в зените.
-      float muS = dot(normalize(vLocalDir), -normalize(vLocalLightDirection));
+      #ifdef USE_BODY_FIGURE
+        float muS = dot(normalize(vLocalDir), -normalize(vLocalLightDirection / uBodyAxes));
+      #else
+        float muS = dot(normalize(vLocalDir), -normalize(vLocalLightDirection));
+      #endif
 
       // Небо из irradiance-LUT пропускание уже несёт — второй раз его не множить
       vec3 sunTintMix = vec3(1.0);
@@ -217,7 +245,11 @@ export const planetSurfaceLightBegin = `
       #endif
 
       // Затмение: свет звезды в точке датума с учётом тел-соседей (1 — без затмения)
-      vec3 eclipse = eclipseLight(normalize(vLocalDir) * uBodyRadiusUnits);
+      #ifdef USE_BODY_FIGURE
+        vec3 eclipse = eclipseLight(normalize(vLocalDir) * uBodyRadiusUnits * uBodyAxes);
+      #else
+        vec3 eclipse = eclipseLight(normalize(vLocalDir) * uBodyRadiusUnits);
+      #endif
 
       // Собственная тень рельефа; 1 без гейта — блики ниже читают её всегда
       float terrainShadow = 1.0;
@@ -263,6 +295,9 @@ export const planetSurfaceDirectLight = `
         // нормальной картой, иначе прыгала бы к весу 2 (крапинки на серпе, чёрные провалы в тени)
         float regolithMu = max(dot(normal, viewDir), 0.5 * dot(normalize(vNormal), viewDir));
         directWeight = asteroidRegolithDiffuse(NdotLraw, regolithMu, dot(lightDirection, viewDir), uRegolithMix, uOppositionSurge);
+      #endif
+      #ifdef USE_DISC_MATERIAL
+        directWeight = discReflectance(directWeight, NdotLraw, diffuseSample, lightDirection, viewDir, discWeight);
       #endif
       // Форма mix(пол, прямой, вес) до веса 1, сверх него — избыток только на прямом свете (см. lit ниже);
       // в полдень при occlusion = 1 и без тени ровно 1; вес — directWeight (ламберт или реголит)

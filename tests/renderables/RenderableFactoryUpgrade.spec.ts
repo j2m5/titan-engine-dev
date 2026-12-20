@@ -196,30 +196,25 @@ describe('RenderableFactory: подмена нулевого уровня LOD', 
 })
 
 /**
- * Находка №1 финального ревью ветки: конструктор материала поверхности текстуры не
- * читает (в юниформах плейсхолдеры default.png/night.jpg), а ResourceObserver
- * зовёт updateMaterial только по своим поводам — свап поверхности ни одним из
- * них не является. Без синхронизации в swapSurface апгрейднутое тело теряло
- * все давно загруженные карты: угловая отсечка стримера (4 px) на порядок
- * мягче порога гейта карт высот (32 px), так что к моменту свапа они уже
- * лежат в resourceStorage и повторно НЕ приедут.
+ * Замена поверхности не вызывает повторную доставку карт. Доступный диффуз
+ * нужен с первого кадра обеих поверхностей, остальные карты и дефайны
+ * синхронизируются при замене, включая материалы дочерних оболочек.
  */
 describe('RenderableFactory: свап поверхности подтягивает уже загруженные текстуры', () => {
   it('апгрейд отдаёт рельефу реальный диффуз тела, а не плейсхолдер', () => {
     const node = factory.make(moon) as DynamicNode
 
-    // Легаси-сфера построена на плейсхолдере: реальную карту ей отдаёт
-    // ResourceObserver, которого в этом стенде нет — исходное состояние теста
+    const diffuse = resourceStorage.getTexture(pathOf(moon, 'diffuse'))!
     const legacy = lodOf(node).levels[0].object as Planet
     expect(legacy.material).toBeInstanceOf(SphereSurfaceMaterial)
-    expect((legacy.material as SphereSurfaceMaterial).uniforms.diffuseMap.value.name).toBe('default.png')
+    expect((legacy.material as SphereSurfaceMaterial).uniforms.diffuseMap.value).toBe(diffuse)
 
     heightFieldStorage['maps'].set(heightPathOf(moon)!, flatMap())
     factory.upgradePlanetToTerrain(node)
 
     const terrain = lodOf(node).levels[0].object as TerrainSphere
     expect(terrain.material).toBeInstanceOf(TerrainMaterial)
-    expect(terrain.material.uniforms.diffuseMap.value.name).toBe(pathOf(moon, 'diffuse'))
+    expect(terrain.material.uniforms.diffuseMap.value).toBe(diffuse)
   })
 
   it('даунгрейд отдаёт легаси-сфере реальный диффуз тела, а не плейсхолдер', () => {

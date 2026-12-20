@@ -1,16 +1,19 @@
-import { AdditiveBlending, Color, PerspectiveCamera, Sprite, SpriteMaterial, Texture, Vector3 } from 'three'
+import { AdditiveBlending, Color, MathUtils, PerspectiveCamera, Sprite, SpriteMaterial, Vector3 } from 'three'
 import { Actor } from '@/core/models/Actor'
 import { resourceStorage } from '@/core/services/ResourceStorage'
 import { config } from '@/core/framework/config'
 import { IMPOSTOR_MAX_CHANNEL, impostorColorFromActor, impostorPhaseAngle, regolithPhase } from '@/core/renderables/utils/planetImpostorMath'
 import { regolithParamsOf, type RegolithParams } from '@/core/terrain/regolithParams'
+import { worldSizeForPixels } from '@/core/helpers/apparentSize'
+import { toThreeJSUnits } from '@/core/helpers/scaling'
+import { surfacePreviewColor } from '@/core/textures/surfacePreview'
+import { readRenderingData } from '@/core/helpers/renderingData'
+import type { IPlanetRenderingObject } from '@/core/models/types'
 
 /**
- * Точка планеты дальше порога LOD: цвет тела из Actor.color и фаза по углу
- * звезда–тело–камера (звезда в нуле сцены). В полной фазе яркость прежняя —
- * только у тел с атмосферой; безатмосферные в противостоянии вспыхивают в (1 + oppositionSurge)
- * раз, с потолком канала 0.99.
- * Фаза — ламберт; у безатмосферных тел — фаза реголита со всплеском.
+ * У текстурных тел при приближении к порогу LOD переходим от опорной
+ * яркости точки к средней яркости карты. Фаза и затмения действуют
+ * на обе стороны перехода.
  */
 class FakePlanet extends Sprite {
   public model: Actor
@@ -27,22 +30,37 @@ class FakePlanet extends Sprite {
   /** Затмение: множитель цвета точки (свет звезды в центре тела) — пишет EclipseSystem */
   public readonly eclipseLight = new Color(1, 1, 1)
 
-  private readonly scaleFactor: number
+  private readonly viewport?: Pick<HTMLCanvasElement, 'height'>
+  private readonly mappedColor?: Color
+  private readonly diameter: number
   private readonly bodyWorld = new Vector3()
   private readonly cameraWorld = new Vector3()
 
-  public constructor(model: Actor, scaleFactor: number = 0.003) {
+  /** Для явного масштаба сохраняется прежний числовой аргумент. */
+  public constructor(model: Actor, size?: number | Pick<HTMLCanvasElement, 'height'>) {
     super()
     this.model = model
-    this.scaleFactor = scaleFactor
-    this.baseColor = impostorColorFromActor(String(model.getAttribute('color', '')), config('planetImpostor.saturation'))
+    const data = readRenderingData<IPlanetRenderingObject>(model)
+    const map = data?.proceduralSurface
+      ? undefined
+      : model.resources.where('resourceType', 'diffuse').first()?.getAttribute('path')
+    const mean = map && surfacePreviewColor(map)
+    this.diameter = toThreeJSUnits(2 * (model.physicalObject?.getAttribute('radius') ?? 0))
+    const tint = mean || String(model.getAttribute('color', ''))
+    this.baseColor = impostorColorFromActor(tint, mean ? 0.84 : config('planetImpostor.saturation'))
     this.regolith = regolithParamsOf(model)
+    if (mean && typeof size === 'object') {
+      this.viewport = size
+      // Средний отклик освещённого диска у ламбертовой поверхности ниже,
+      // чем у реголита. Доля учитывает и рассеянный свет неба.
+      this.mappedColor = new Color(mean).multiplyScalar(MathUtils.lerp(0.81, 1, this.regolith.regolithMix))
+    }
 
-    this.__setup()
+    this.__setup(typeof size === 'number' ? size : undefined)
   }
 
-  __setup(): void {
-    const map: Texture = resourceStorage.getTexture('star.png')!
+  __setup(scaleFactor = 0.003): void {
+    const map = resourceStorage.getTexture('star.png') ?? null
 
     this.material = new SpriteMaterial({
       map,
@@ -52,10 +70,14 @@ class FakePlanet extends Sprite {
       blending: AdditiveBlending
     })
 
-    this.scale.multiplyScalar(this.scaleFactor)
+    this.scale.setScalar(scaleFactor)
   }
 
   public updateView(camera: PerspectiveCamera): void {
+    if (this.viewport && this.viewport.height > 0) {
+      // SpriteMaterial.sizeAttenuation = false компенсирует дистанцию, но сохраняет FOV.
+      this.scale.setScalar(worldSizeForPixels(config('planetImpostor.lodPixels'), 1, camera.fov, this.viewport.height))
+    }
     this.getWorldPosition(this.bodyWorld)
     camera.getWorldPosition(this.cameraWorld)
 
@@ -64,8 +86,12 @@ class FakePlanet extends Sprite {
     // всплеск — только у тел под законом реголита, как гейт USE_REGOLITH на диске
     const surge = regolithMix > 0 ? oppositionSurge : 0
     const phase = Math.max(regolithPhase(alpha, regolithMix, surge), config('planetImpostor.phaseFloor'))
-    const color = this.material.color.copy(this.baseColor).multiplyScalar(phase)
-    color.multiply(this.eclipseLight)
+    const color = this.material.color.copy(this.baseColor)
+    if (this.mappedColor && this.diameter > 0) {
+      const projected = this.diameter / Math.max(this.bodyWorld.distanceTo(this.cameraWorld), 1e-12)
+      color.lerp(this.mappedColor, MathUtils.smoothstep(projected / this.scale.x, 0.4, 1))
+    }
+    color.multiplyScalar(phase).multiply(this.eclipseLight)
 
     // всплеск не уводит точку в блум: масштаб цвета целиком, оттенок сохраняется
     const peak = Math.max(color.r, color.g, color.b)

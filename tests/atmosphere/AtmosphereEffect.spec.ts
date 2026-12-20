@@ -55,6 +55,49 @@ const renderer = {} as WebGLRenderer
 const buffer = {} as WebGLRenderTarget
 
 describe('AtmosphereEffect', () => {
+  it('меняет градиент дымки при смене сезона в системе полюса тела', () => {
+    const registry = new AtmosphereRegistry()
+    const body = entry(53, new Vector3(0, 0, -18000), 2575, 2875)
+    body.config.seasonalHaze = 0.2
+    registry.register(body)
+    const effect = new AtmosphereEffect(cameraAtOrigin(), registry)
+    const season = (tilt: number): number => {
+      body.object.rotation.x = tilt
+      body.object.updateMatrixWorld(true)
+      effect.update(renderer, buffer)
+      return effect.uniforms.get(slotUniformName(0, 'hazePole'))!.value.w
+    }
+    expect(season(0)).toEqual(0)
+    expect(season(0.5)).toBeCloseTo(-season(-0.5))
+    const frame = captureAtmosphereFrame(cameraAtOrigin(), registry, 1)
+    expect(frame.slots[0].hazePole).toBeDefined()
+    expect(Object.isFrozen(frame.slots[0].hazePole)).toBe(true)
+    expect(Math.abs(season(0.5))).toBeCloseTo(0.2)
+    body.config.seasonalHaze = undefined
+    expect(season(0.5)).toEqual(0)
+    effect.dispose()
+  })
+
+  it('передаёт наклонённый полюс эллипсоида и сбрасывает его при переиспользовании слота', () => {
+    const registry = new AtmosphereRegistry()
+    const giant = entry(17, new Vector3(0, 0, -180000), 58000, 59500)
+    giant.figure = { x: 0.035, y: -0.07, z: 0.035 }
+    giant.object.rotation.z = Math.PI / 2
+    giant.object.updateMatrixWorld(true)
+    registry.register(giant)
+    const effect = new AtmosphereEffect(cameraAtOrigin(), registry)
+    effect.update(renderer, buffer)
+    const axes = effect.uniforms.get(slotUniformName(0, 'figure'))!.value
+    expect(axes.x ** 2 + axes.w).toBeCloseTo(Math.exp(0.07))
+    expect(axes.y).toBeCloseTo(0)
+    expect(axes.w).toBeCloseTo(Math.exp(-0.035))
+    registry.unregister(giant.actorId)
+    registry.register(entry(14, new Vector3(0, 0, -30000), 6371, 6471))
+    effect.update(renderer, buffer)
+    expect(axes.toArray()).toEqual([0, 0, 0, 1])
+    effect.dispose()
+  })
+
   it('behind-camera atmospheres cannot displace the visible shell from the limited slots', () => {
     const registry = new AtmosphereRegistry()
     for (let i = 0; i < ATMOSPHERE_SLOTS; i++) {

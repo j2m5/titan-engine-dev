@@ -21,6 +21,8 @@ import {
   type SceneCloudReceiver
 } from '@/core/clouds/receivers/SceneCloudReceiver'
 import { sunTangent } from '@/core/materials/shaders/lib/chunks/terrainShadowMath'
+import { createSurfacePreview } from '@/core/textures/surfacePreview'
+import { bodyFigureOf, figureAxes, type BodyFigure } from '@/core/renderables/utils/bodyFigure'
 
 /** Карты и данные тела, общие для обоих путей, — вход пути в updateMaterial. */
 export interface SurfaceMaps {
@@ -36,6 +38,8 @@ export interface SurfaceMaps {
 abstract class PlanetSurfaceMaterial extends AbstractShaderMaterial {
   public readonly sceneCloudReceiver: SceneCloudReceiver
   public model: Actor
+  private surfacePreview: Texture | undefined
+  public readonly figure: BodyFigure | undefined
 
   /**
    * Снимок дефайнов, поставленных шейдером при конструировании (тень колец,
@@ -89,12 +93,19 @@ abstract class PlanetSurfaceMaterial extends AbstractShaderMaterial {
     const { uniforms, defines, vertexShader, fragmentShader } = shader
 
     this.uniforms = uniforms
+    this.figure = bodyFigureOf(model)
+    if (this.figure) this.uniforms.uBodyAxes = new Uniform(new Vector3(1, 1, 1))
+    // У стримера ещё не было кадра на синхронизацию, а сфера уже может попасть в кадр.
+    if (!readRenderingData<IPlanetRenderingObject>(model)?.proceduralSurface) {
+      this.uniforms.diffuseMap.value = this.surfaceDiffuse(this.diffuseKey())
+    }
     this.vertexShader = vertexShader
     this.fragmentShader = fragmentShader
     // lightTint статичен — живёт в снимке, как USE_WATER_REFLECTION у воды:
     // переживает и updateMaterial(), и resetMaterial() без досборки
     this.baseDefines = {
       ...defines,
+      ...(this.figure && { USE_BODY_FIGURE: '1' }),
       ...(model.getAttribute?.('id', -1) === 6 && { VENUS_CLOUD_TOPS: '1' }),
       ...(this.lightTint.active && { USE_LIGHT_TINT: '1' })
     }
@@ -104,6 +115,12 @@ abstract class PlanetSurfaceMaterial extends AbstractShaderMaterial {
     // Цвет света звезды — юниформ материала, не шейдера: дефолт белый, значение копируется один раз
     this.uniforms.uLightColor = new Uniform(new Color(1, 1, 1))
     ;(this.uniforms.uLightColor.value as Color).copy(this.lightTint.color)
+  }
+
+  public syncFigure(scale: Vector3, distance: number): void {
+    if (!this.figure) return
+    figureAxes(this.figure, distance / this.uniforms.uBodyRadiusUnits.value, scale)
+    this.uniforms.uBodyAxes.value.copy(scale)
   }
 
   public syncSunTint(): void {
@@ -129,8 +146,7 @@ abstract class PlanetSurfaceMaterial extends AbstractShaderMaterial {
    * Ключ диффуза тела: у процедурного (`data.proceduralSurface`) — синтетический
    * ключ рантайм-генератора (текстуру под ним регистрирует
    * `ProceduralSurfaceGenerator.ensureDiffuse` до постройки материала), у
-   * обычного — путь ресурса из БД. Нет ресурса — пустая строка:
-   * getTextureOrMake отдаёт по ней плейсхолдер.
+   * обычного — путь ресурса из БД. Пустой путь даёт одноцветную миниатюру.
    */
   protected diffuseKey(): string {
     const proceduralSurface = readRenderingData<IPlanetRenderingObject>(this.model)?.proceduralSurface
@@ -146,18 +162,29 @@ abstract class PlanetSurfaceMaterial extends AbstractShaderMaterial {
   /** Сброс юниформов пути к состоянию «карт нет». */
   protected abstract resetPath(): void
 
+  private previewFor(key: string): Texture {
+    if (this.surfacePreview?.name !== `preview:${key}`) {
+      this.surfacePreview?.dispose()
+      this.surfacePreview = createSurfacePreview(key)
+    }
+    return this.surfacePreview
+  }
+
+  private surfaceDiffuse(key: string): Texture {
+    const loaded = key && key !== 'default.png' ? resourceStorage.getTexture(key) : undefined
+    return loaded ?? this.previewFor(key)
+  }
+
   public updateMaterial(): void {
     const key = this.diffuseKey()
-    const diffuseMap: Texture = resourceStorage.getTextureOrMake(key)
+    const planetData = terrainDataOf(this.model)
+    const diffuseMap = planetData.proceduralSurface ? resourceStorage.getTextureOrMake(key) : this.surfaceDiffuse(key)
     const nightMap: Texture | undefined = resourceStorage.getTexture(
       this.model.resources.where('resourceType', 'night').first()?.getAttribute('path') ?? ''
     )
     const specularMap: Texture | undefined = resourceStorage.getTexture(
       this.model.resources.where('resourceType', 'specular').first()?.getAttribute('path') ?? ''
     )
-
-    // Данные облика: пресет класса под данными тела (terrainClassPresets.ts).
-    const planetData: IPlanetRenderingObject = terrainDataOf(this.model)
 
     this.uniforms.diffuseMap.value = diffuseMap
     this.uniforms.nightMap.value = nightMap
@@ -185,7 +212,9 @@ abstract class PlanetSurfaceMaterial extends AbstractShaderMaterial {
   }
 
   public resetMaterial(): void {
-    this.uniforms.diffuseMap.value = resourceStorage.getTextureOrMake('default.png')
+    this.uniforms.diffuseMap.value = readRenderingData<IPlanetRenderingObject>(this.model)?.proceduralSurface
+      ? resourceStorage.getTextureOrMake('default.png')
+      : this.previewFor(this.diffuseKey())
     this.uniforms.nightMap.value = resourceStorage.getTextureOrMake('night.jpg')
 
     this.resetPath()
@@ -200,6 +229,8 @@ abstract class PlanetSurfaceMaterial extends AbstractShaderMaterial {
     this.needsUpdate = true
   }
   public override dispose(): void {
+    this.surfacePreview?.dispose()
+    this.surfacePreview = undefined
     this.sceneCloudReceiver.dispose()
     super.dispose()
   }

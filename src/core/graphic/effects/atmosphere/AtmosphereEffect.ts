@@ -40,6 +40,8 @@ interface SlotItem {
   entry: AtmosphereEntry
   centerKm: Vector3
   sunDir: Vector3
+  figure?: Vector4
+  hazePole?: Vector4
 }
 
 /**
@@ -98,6 +100,8 @@ export class AtmosphereEffect extends Effect {
       uniforms.set(slotUniformName(i, 'scattering'), new Uniform(null))
       uniforms.set(slotUniformName(i, 'irradiance'), new Uniform(null))
       uniforms.set(slotUniformName(i, 'center'), new Uniform(new Vector3()))
+      uniforms.set(slotUniformName(i, 'figure'), new Uniform(new Vector4(0, 0, 0, 1)))
+      uniforms.set(slotUniformName(i, 'hazePole'), new Uniform(new Vector4(0, 0, 0, 0)))
       uniforms.set(slotUniformName(i, 'sunDir'), new Uniform(new Vector3(0, 0, 1)))
       uniforms.set(slotUniformName(i, 'exposure'), new Uniform(1))
       uniforms.set(slotUniformName(i, 'hdrKnee'), new Uniform(1))
@@ -180,7 +184,13 @@ export class AtmosphereEffect extends Effect {
     }
 
     chosen.forEach((slot) =>
-      this.fillSlot(slot.index, { entry: slot.entry, centerKm: slot.centerKm, sunDir: slot.sunDirection })
+      this.fillSlot(slot.index, {
+        entry: slot.entry,
+        centerKm: slot.centerKm,
+        sunDir: slot.sunDirection,
+        figure: slot.figure,
+        hazePole: slot.hazePole
+      })
     )
     this.clearSlotsFrom(chosen.length)
     this.filled = chosen.length
@@ -258,6 +268,12 @@ export class AtmosphereEffect extends Effect {
     u('irradiance').value = entry.lut.irradiance
     ;(u('center').value as Vector3).copy(item.centerKm)
     ;(u('sunDir').value as Vector3).copy(item.sunDir)
+    const figure = u('figure').value as Vector4
+    if (item.figure) figure.copy(item.figure)
+    else figure.set(0, 0, 0, 1)
+    const hazePole = u('hazePole').value as Vector4
+    if (item.hazePole) hazePole.copy(item.hazePole)
+    else hazePole.set(0, 0, 0, 0)
     u('exposure').value = c.exposure ?? 10
     // Колено ниже нуля инвертировало бы избыток над 1.0 (потемнение вместо сжатия)
     u('hdrKnee').value = Math.max(0, c.hdrKnee ?? 1)

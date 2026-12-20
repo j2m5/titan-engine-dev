@@ -138,6 +138,7 @@ class TerrainSphere extends TerrainPatchGroup {
   protected onVisibleUpdate(ctx: UpdateContext): void {
     ctx.camera.getWorldPosition(this.surfaceCameraWorldScratch)
     this.getWorldPosition(this.selfWorldScratch)
+    this.sharedMaterial.syncFigure(this.scale, this.selfWorldScratch.distanceTo(this.surfaceCameraWorldScratch))
     this.sharedMaterial.syncSunTint()
     this.sharedMaterial.syncTerrainShadow(this.selfWorldScratch)
     this.syncNearTile(ctx.delta)

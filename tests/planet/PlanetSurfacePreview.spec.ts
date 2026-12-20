@@ -1,0 +1,117 @@
+import { SphereSurfaceMaterial } from '@/core/materials/SphereSurfaceMaterial'
+import { Actor } from '@/core/models/Actor'
+import { resourceStorage } from '@/core/services/ResourceStorage'
+import { DataTexture, SRGBColorSpace, Texture } from 'three'
+import { createSurfacePreview, surfacePreviewColor } from '@/core/textures/surfacePreview'
+import { Resources } from '../../storage/database/resources'
+import { ActorResource } from '../../storage/database/actorResource'
+
+describe('surface streaming preview', () => {
+  beforeEach(() => {
+    resourceStorage.deleteAllTextures()
+    for (const name of ['', 'default.png', 'night.jpg']) {
+      const texture = new Texture()
+      texture.name = name
+      resourceStorage.addTexture(texture)
+    }
+    Actor.find(13)!.children.where('categoryId', 6).each(child => {
+      const texture = new Texture()
+      texture.name = child.resources.first()!.getAttribute('path')!
+      resourceStorage.addTexture(texture)
+    })
+  })
+  afterEach(() => resourceStorage.deleteAllTextures())
+
+  it('uses the body preview from construction through update, eviction and reset', () => {
+    const actor = Actor.find(13)!
+    const key = actor.resources.where('resourceType', 'diffuse').first()!.getAttribute('path')!
+    const material = new SphereSurfaceMaterial(actor)
+    const preview = material.uniforms.diffuseMap.value as DataTexture
+    expect(preview.name).toBe(`preview:${key}`)
+    expect(preview.colorSpace).toBe(SRGBColorSpace)
+    expect(preview.image.width).toBe(64)
+    expect(preview.image.height).toBe(32)
+    material.updateMaterial()
+    expect(material.uniforms.diffuseMap.value).toBe(preview)
+    const loaded = new Texture()
+    loaded.name = key
+    resourceStorage.addTexture(loaded)
+    material.updateMaterial()
+    expect(material.uniforms.diffuseMap.value).toBe(loaded)
+    resourceStorage.deleteTexture(key)
+    material.updateMaterial()
+    expect(material.uniforms.diffuseMap.value).toBe(preview)
+    material.resetMaterial()
+    expect(material.uniforms.diffuseMap.value).toBe(preview)
+    const disposed = vi.fn()
+    preview.addEventListener('dispose', disposed)
+    material.dispose()
+    expect(disposed).toHaveBeenCalledOnce()
+  })
+
+  it('при смене карты сбрасывает старую миниатюру и освобождает её ровно один раз', () => {
+    const actor = Actor.find(13)!
+    let path = actor.resources.where('resourceType', 'diffuse').first()!.getAttribute('path')!
+    class EditableSurface extends SphereSurfaceMaterial {
+      protected override diffuseKey(): string { return path }
+    }
+    const material = new EditableSurface(actor)
+    const previous = material.uniforms.diffuseMap.value as Texture
+    const disposed = vi.fn()
+    previous.addEventListener('dispose', disposed)
+    path = Actor.find(12)!.resources.where('resourceType', 'diffuse').first()!.getAttribute('path')!
+    material.updateMaterial()
+    expect(material.uniforms.diffuseMap.value.name).toBe(`preview:${path}`)
+    expect(disposed).toHaveBeenCalledOnce()
+    path = ''
+    material.resetMaterial()
+    expect(material.uniforms.diffuseMap.value.image.width).toBe(1)
+    material.dispose()
+    expect(disposed).toHaveBeenCalledOnce()
+  })
+
+  it('covers every streamable diffuse map with opaque, correctly oriented sRGB pixels', () => {
+    for (const resource of Resources.filter(r => r.resourceType === 'diffuse' && r.lifecycle === 'streamable')) {
+      const preview = createSurfacePreview(resource.path!)
+      expect(preview.image.width, resource.path).toBe(64)
+      expect(preview.image.height).toBe(32)
+      expect(preview.image.data!.length).toBe(64 * 32 * 4)
+      const pixels = preview.image.data!
+      let peak = 0
+      let alpha = 255
+      for (let i = 0; i < pixels.length; i += 4) {
+        peak = Math.max(peak, pixels[i], pixels[i + 1], pixels[i + 2])
+        alpha = Math.min(alpha, pixels[i + 3])
+      }
+      expect(peak, resource.path).toBeGreaterThan(16)
+      expect(alpha).toBe(255)
+      expect(surfacePreviewColor(resource.path!), resource.path).toMatch(/^#(?!000000)[a-f0-9]{6}$/)
+      expect(preview.colorSpace).toBe(SRGBColorSpace)
+      expect(preview.flipY).toBe(true)
+      if (resource.wrapS !== undefined) expect(preview.wrapS).toBe(resource.wrapS)
+      preview.dispose()
+    }
+  })
+
+  it('provides a neutral opaque pixel for unavailable maps', () => {
+    expect(surfacePreviewColor('toString')).toBeUndefined()
+    const preview = createSurfacePreview('missing-map.jpg')
+    expect(preview.image.width).toBe(1)
+    expect(Array.from(preview.image.data!)).toEqual([128, 128, 128, 255])
+    preview.dispose()
+  })
+
+  it('covers all 46 audited textured bodies, including bodies sharing a diffuse', () => {
+    const ids = [...Array.from({ length: 34 }, (_, index) => index + 5),
+      44, 57, 62, 63, 64, 73, 82, 83, 88, 90, 120, 130]
+    for (const id of ids) {
+      const links = ActorResource.filter(link => link.actorId === id)
+      const diffuse = Resources.find(resource => resource.resourceType === 'diffuse'
+        && links.some(link => link.resourceId === resource.id))!
+      expect(diffuse, `actor ${id}`).toBeDefined()
+      const preview = createSurfacePreview(diffuse.path!)
+      expect(preview.image.width, `actor ${id}: ${diffuse.path}`).toBe(64)
+      preview.dispose()
+    }
+  })
+})
