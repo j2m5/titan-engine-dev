@@ -1,46 +1,20 @@
 import { BufferAttribute, BufferGeometry, Vector3 } from 'three'
+import { SeededRandom } from '@/core/renderables/DetailedRingStreamingSystem/SeededRandom'
+import { STAR_REGION_COUNT, starSpots } from './starRegions'
 
-/**
- * Геометрия петлевых протуберанцев звезды (см. StarOuterLayer).
- *
- * Одна лента — дуга между ДВУМЯ основаниями петли на единичной сфере: шейдер
- * соединяет основания и выгибает середину наружу. Ленты идут группами: с
- * вероятностью GROUP_RESTART_CHANCE очередная лента перевыбирает якоря, так
- * что подряд идущие ленты растут из одного места и вспыхивают вместе — это и
- * есть одна видимая вспышка.
- *
- * Радиус звезды сюда не входит: всё строится на единичной сфере, масштаб даёт
- * scale меша.
- */
-
-/** Лент в слое — сколько петель строится на звезду */
-export const PROMINENCE_RIBBON_COUNT: number = 2048
-/** Сегментов вдоль дуги одной ленты */
-export const PROMINENCE_SEGMENTS_PER_RIBBON: number = 16
-
-/**
- * Вероятность, с которой очередная лента начинает НОВУЮ группу. При 0.025
- * группа живёт в среднем сорок лент — примерно полсотни вспышек на звезду
- */
-const GROUP_RESTART_CHANCE: number = 0.025
-/** Разлёт оснований петли внутри группы: чем больше, тем шире арка */
-const GROUP_FOOT_SPREAD: number = 0.4
-/** Дрожание оснований ленты вокруг якорей группы — ленты не сливаются в одну */
-const FOOT_A_JITTER: number = 0.02
-const FOOT_B_JITTER: number = 0.075
+// Тот же бюджет в 65 536 вершин, но вдвое больше сечений на изгиб петли.
+export const PROMINENCE_RIBBON_COUNT = 1024
+export const PROMINENCE_SEGMENTS_PER_RIBBON = 32
 
 export interface ProminenceGeometryOptions {
   ribbonCount?: number
   segmentsPerRibbon?: number
-}
-
-/** Случайное направление на единичной сфере (грубая выборка из куба) */
-function randomUnitVector(target: Vector3): Vector3 {
-  return target.set(Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1).normalize()
+  seed?: number
 }
 
 export function buildProminenceGeometry(options?: ProminenceGeometryOptions): BufferGeometry {
   const {
+    seed = 0,
     ribbonCount = PROMINENCE_RIBBON_COUNT,
     segmentsPerRibbon = PROMINENCE_SEGMENTS_PER_RIBBON
   } = { ...options }
@@ -74,7 +48,6 @@ export function buildProminenceGeometry(options?: ProminenceGeometryOptions): Bu
   const groupFootB = new Vector3()
   const currentFootA = new Vector3()
   const currentFootB = new Vector3()
-  const jitter = new Vector3()
 
   let ribbonCursor = 0
   let footACursor = 0
@@ -82,36 +55,40 @@ export function buildProminenceGeometry(options?: ProminenceGeometryOptions): Bu
   let randomCursor = 0
   let indexCursor = 0
 
-  // Фаза и скорость вспышки общие на группу: ленты одной вспышки растут разом
-  let groupEruptionOffset = 0
-  let groupEruptionSpeed = 0
-
+  const spots = starSpots(seed)
+  const rng = new SeededRandom(seed ^ 0x7d1f6bc)
+  // Каждая группа лент связывает пару областей или образует низкую
+  // аркаду около одного полюса. Разброс зависит от размера пятна.
+  const scatter = (target: Vector3, center: Vector3, size: number): void => {
+    target.copy(center)
+    target.x += rng.range(-size, size)
+    target.y += rng.range(-size, size)
+    target.z += rng.range(-size, size)
+    target.normalize()
+  }
+  const center = new Vector3()
+  let groupOffset = 0, groupSpeed = 0, groupSize = 0
+  let nextGroup = 0
   for (let r = 0; r < ribbonCount; r++) {
-    if (r === 0 || Math.random() < GROUP_RESTART_CHANCE) {
-      randomUnitVector(groupFootA)
-      groupFootB
-        .copy(groupFootA)
-        .add(randomUnitVector(jitter).multiplyScalar(GROUP_FOOT_SPREAD))
-        .normalize()
-      groupEruptionOffset = Math.random()
-      groupEruptionSpeed = Math.random()
+    if (r === nextGroup) {
+      nextGroup = r + rng.int(7, 24)
+      const idx = 2 * rng.int(0, STAR_REGION_COUNT - 1)
+      const a = spots[idx]
+      const b = spots[idx + (rng.next() < 0.62 ? 1 : 0)]
+      groupSize = Math.min(a.w, b.w) * rng.range(0.13, 0.34)
+      scatter(groupFootA, center.set(a.x, a.y, a.z), a.w * 1.17)
+      scatter(groupFootB, center.set(b.x, b.y, b.z), b.w * 1.17)
+      groupOffset = rng.next()
+      groupSpeed = rng.next()
     }
 
-    currentFootA
-      .copy(groupFootA)
-      .add(randomUnitVector(jitter).multiplyScalar(FOOT_A_JITTER))
-      .normalize()
-    currentFootB
-      .copy(groupFootB)
-      .add(randomUnitVector(jitter).multiplyScalar(FOOT_B_JITTER))
-      .normalize()
-
-    const colorMix: number = Math.random()
+    scatter(currentFootA, groupFootA, groupSize)
+    scatter(currentFootB, groupFootB, groupSize)
+    const colorMix = rng.next()
 
     for (let segment = 0; segment < segmentsPerRibbon; segment++) {
-      // Середина сегмента, а не его край: фаза никогда не равна 0 или 1, и
-      // выгиб дуги sin(phase * PI) не вырождается в ноль на концах ленты
-      const phase: number = (segment + 0.5) / segmentsPerRibbon
+      // Крайние сечения находятся точно на фотосфере.
+      const phase = segment / (segmentsPerRibbon - 1)
 
       for (let side = 0; side <= 1; side++) {
         ribbon[ribbonCursor++] = phase
@@ -125,8 +102,8 @@ export function buildProminenceGeometry(options?: ProminenceGeometryOptions): Bu
         footB[footBCursor++] = currentFootB.y
         footB[footBCursor++] = currentFootB.z
 
-        ribbonRandom[randomCursor++] = groupEruptionOffset
-        ribbonRandom[randomCursor++] = groupEruptionSpeed
+        ribbonRandom[randomCursor++] = groupOffset
+        ribbonRandom[randomCursor++] = groupSpeed
         ribbonRandom[randomCursor++] = colorMix
       }
 

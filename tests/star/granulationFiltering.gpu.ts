@@ -16,7 +16,7 @@ export const unfilteredStarReference = `
   uniform vec3 spectralColor, uColorCool, uColorHot;
   uniform float time, uGranulation, uCoreIntensity;
   uniform vec3 uLimbCoeff;
-  varying vec3 vPosition, vPositionW, vCenterW;
+  varying vec3 vPosition, vViewNormal, vViewRay;
   void main() {
     vec4 p = vec4(vPosition * 0.05, time);
     float n = 0.0, amplitude = 1.0, norm = 0.0, frequency = 1.0;
@@ -29,7 +29,7 @@ export const unfilteredStarReference = `
     float t = mix(0.5, clamp(0.5 + 4.0 * n / norm, 0.0, 1.0), uGranulation);
     vec3 color = t < 0.5 ? mix(uColorCool, spectralColor, 2.0 * t)
                         : mix(spectralColor, uColorHot, 2.0 * t - 1.0);
-    float mu = clamp(dot(normalize(vPositionW - vCenterW), normalize(cameraPosition - vPositionW)), 0.0, 1.0);
+    float mu = clamp(dot(normalize(vViewNormal), normalize(vViewRay)), 0.0, 1.0);
     vec3 limb = clamp(vec3(1.0) - uLimbCoeff * (1.0 - mu), 0.0, 1.0);
     gl_FragColor = vec4(color * mix(0.55, 3.0, t) * uCoreIntensity * limb, 1.0);
   }
@@ -113,12 +113,12 @@ export function checkStarGranulationFiltering(): { results: FilteringSample[] } 
       // Наклон домена в 3D проверяет меру длины, а не только x/y-компоненты.
       material.vertexShader = `
         uniform vec2 uSpan, uOffset;
-        varying vec3 vPosition, vPositionW, vCenterW;
+        varying vec3 vPosition, vViewNormal, vViewRay;
         void main() {
           vec2 p = (position.xy * 0.5 + 0.5) * uSpan + uOffset;
           vPosition = vec3(p.x * 0.6, p.y, 1.7 + p.x * 0.8) / 0.05;
-          vPositionW = vPosition;
-          vCenterW = vec3(0.0);
+          vViewNormal = vPosition;
+          vViewRay = -vPosition;
           gl_Position = vec4(position.xy, 0.0, 1.0);
         }
       `

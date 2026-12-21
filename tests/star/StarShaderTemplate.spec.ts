@@ -23,9 +23,10 @@ describe('StarShaderTemplate: HDR-поверхность с чёрнотельн
     expect(frag).toContain('min(radiance * limb * uGlowGain, vec3(64.0))')
   })
 
-  it('лимбовое потемнение: uLimbCoeff в фрагменте, vCenterW из вершинника', () => {
+  it('лимбовое потемнение вычисляется в системе координат камеры', () => {
     expect(frag).toContain('uLimbCoeff')
-    expect(vert).toContain('vCenterW')
+    expect(vert).toContain('normalMatrix * normal')
+    expect(vert).toContain('vViewRay = -mvPosition.xyz')
   })
 
   it('грануляция через общий чанк: include на месте, домен 0.05 в шаблоне', () => {

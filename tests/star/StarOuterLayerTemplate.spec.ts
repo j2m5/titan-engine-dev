@@ -56,7 +56,7 @@ describe('StarOuterLayerShaderTemplate: толщина ленты — доля �
     // поэтому обоснование 0.00086 из соседнего теста остаётся в силе
     expect(vert).toContain('float starRadiusV = length((modelViewMatrix * vec4(aFootA, 0.0)).xyz)')
     expect(vert).not.toContain('length(aFootA)')
-    expect(vert).toContain('uWidthFraction * aRibbon.y * (1.0 + animPhase) * starRadiusV')
+    expect(vert).toContain('uWidthFraction * aRibbon.y * breadth * starRadiusV')
   })
 
   it('ширина откладывается от позиции в видовом пространстве', () => {
@@ -64,7 +64,7 @@ describe('StarOuterLayerShaderTemplate: толщина ленты — доля �
     // далеко от начала системы полутолщина ленты (0.51 юнита у Сириуса A) имела
     // всего полтора десятка ступеней квантования. В видовом пространстве камера
     // в начале координат, и вычитать нечего
-    expect(vert).toContain('vec3 viewV       = normalize(pV);')
+    expect(vert).toContain('vec3 viewV = normalize(pV);')
     expect(withoutComments(vert)).not.toContain('cameraPosition')
     expect(vert).toContain('pV += ribbonSideV * width;')
   })
@@ -73,9 +73,8 @@ describe('StarOuterLayerShaderTemplate: толщина ленты — доля �
     // smoothstep(R, R * 1.03, lenW) сравнивал мировую длину с объектной
     // единицей и был тождественно равен 1.0; после его удаления centerW и lenW
     // остались без потребителей
-    expect(vert).not.toContain('smoothstep(')
     expect(vert).not.toContain('lenW')
     expect(vert).not.toContain('centerW')
-    expect(vert).toContain('vOpacity = (1.0 - animPhase) * uOpacity;')
+    expect(vert).toContain('length(cross(modelViewMatrix[3].xyz, viewV)) / starRadiusV')
   })
 })

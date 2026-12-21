@@ -3,6 +3,7 @@ import {
   PerspectiveCamera, ShaderMaterial, UniformsUtils, Vector3, WebGLRenderer
 } from 'three'
 import { starActivityFor } from '@/core/renderables/utils/starActivity'
+import { starSeed } from './starRegions'
 import { Actor } from '@/core/models/Actor'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { StarOuterLayerShaderTemplate } from '@/core/materials/shaders/lib/StarOuterLayerShaderTemplate'
@@ -53,7 +54,7 @@ class StarOuterLayer extends Mesh {
     }
 
     // Ленты строятся на единичной сфере — мировой размер даёт scale ниже
-    this.geometry = buildProminenceGeometry()
+    this.geometry = buildProminenceGeometry({ seed: starSeed(this.model) })
 
     // Юниформы клонируются: шаблонные объекты общие на модуль, а палитра
     // пер-звёздная (двойная система с разными температурами)

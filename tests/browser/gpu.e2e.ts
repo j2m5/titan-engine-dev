@@ -129,6 +129,7 @@ const probes: { title: string; path: string; name: string; args?: unknown[] }[] 
   { title: 'brown dwarf LOD photometry', path: 'brownDwarf/photometry', name: 'checkBrownDwarfPhotometry' },
   { title: 'star granulation filtering', path: 'star/granulationFiltering', name: 'checkStarGranulationFiltering' },
   { title: 'star granulation photometry', path: 'star/granulationPhotometry', name: 'checkStarGranulationPhotometry' },
+  { title: 'star photosphere and spot anchors', path: 'star/photosphere', name: 'checkPhotosphere' },
   { title: 'star camera finalization', path: 'star/cameraFinalization', name: 'checkStarCameraFinalization' },
   { title: 'star prominences', path: 'star/prominences', name: 'checkStarProminences' },
   { title: 'stellar bloom', path: 'graphic/stellarBloom', name: 'checkStellarBloom' },

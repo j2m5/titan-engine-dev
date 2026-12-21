@@ -32,8 +32,10 @@ export const StarOuterLayerShaderTemplate: ShaderProps = {
     attribute float aRibbonOrder; // порядок включения ленты, совпадает с drawRange
 
     varying float vSide;
-    varying float vOpacity;
-    varying vec3  vColor;
+    // У треугольника тоньше пикселя центр фрагмента бывает вне ленты.
+    // Интерполяция по покрытым сэмплам MSAA сохраняет знак эмиссии.
+    centroid varying float vOpacity;
+    centroid varying vec3 vColor;
 
     uniform float uWidthFraction;
     uniform float uAmp;
@@ -46,91 +48,69 @@ export const StarOuterLayerShaderTemplate: ShaderProps = {
     uniform vec3 uColorBase;
     uniform float uProtuberanceIntensity;
 
-    // Фиксированная матрица перемешивания октав искривлённого синус-шума
-    #define TWISTED_NOISE_MIX mat4(0.00, 0.80, 0.60, -0.4, -0.80, 0.36, -0.48, -0.5, -0.60, -0.48, 0.64, 0.2, 0.40, 0.30, 0.20, 0.4)
-
-    vec4 twistedSineNoise(vec4 q, float falloff) {
-      float a = 1.0;
-      float f = 1.0;
-      vec4 sum = vec4(0.0);
-      for (int i = 0; i < 4; i++) {
-        q = TWISTED_NOISE_MIX * q;
-        vec4 s = sin(q.ywxz * f) * a;
-        q += s;
-        sum += s;
-        a *= falloff;
-        f /= falloff;
-      }
-      return sum;
-    }
-
-    // Точка дуги петли: основания соединяются напрямую, середина выгибается
-    // наружу тем сильнее, чем дальше зашла вспышка
-    vec3 arcPoint(float phase, float animPhase){
-      float size = distance(aFootA, aFootB);
-      vec3  n    = normalize((aFootA + aFootB) * 0.5);
-
-      vec3 p = mix(aFootA, aFootB, phase);
-
-      float amp = sin(phase * 3.14159265) * size * uAmp;
-      amp *= animPhase;
-
-      p += n * amp;
-
-      p += twistedSineNoise(vec4(p * uNoiseFrequency, uTime), 0.707).xyz * (amp * uNoiseAmplitude);
-
-      return p;
+    // Группа поднимается вместе. Отдельные нити закручиваются вокруг
+    // общей оси. На обоих концах изгиб затухает, а основания слегка
+    // заглублены в сферу, чтобы полигональный край не оставлял просветов.
+    vec3 arcPoint(float phase, float age) {
+      vec3 chord = aFootB - aFootA;
+      float span = length(chord);
+      vec3 axis = chord / max(span, 1e-6);
+      float arch = sin(PI * phase);
+      float s = mix(phase, 0.5 - 0.5 * cos(PI * phase), 0.68);
+      vec3 normal = normalize(mix(aFootA, aFootB, s));
+      vec3 side = cross(normal, axis);
+      float strand = aRibbonRandom.z;
+      float angle = aRibbonRandom.x * PI2 + uTime * 2.8;
+      float turn = phase * uNoiseFrequency;
+      float lean = 0.93 * sin(angle + turn) + 0.37 * sin(2.9 * turn - angle);
+      float twist = sin(3.1 * turn + 2.0 * angle + 5.7 * strand);
+      float ripple = sin(6.7 * turn - 4.1 * angle + 11.0 * strand);
+      float wave = 0.74 * sin(2.1 * turn + angle) + 0.39 * twist + 0.12 * ripple;
+      float height = span * uAmp * (0.30 + 0.92 * age) * (0.50 + 1.21 * aRibbonRandom.y);
+      height *= 0.81 + 0.37 * strand + uNoiseAmplitude * wave;
+      vec3 bend = side * (lean + 0.50 * twist - 0.17 * ripple) + axis * (1.1 * cos(angle) - 0.54 * wave);
+      return normal * 0.9997 + arch * height * (normal + uNoiseAmplitude * bend);
     }
 
     void main() {
       vSide = aRibbon.y;
+      float phase = aRibbon.x;
+      float age = fract(uTime * (0.19 + 0.66 * aRibbonRandom.y) + aRibbonRandom.x);
+      float pulse = sin(PI * age);
+      vec3 arc = arcPoint(phase, age);
+      vec3 arcAhead = arcPoint(phase + 0.004, age);
 
-      // Пила 0 -> 1 на группу лент: вспышка растёт и одновременно гаснет
-      float animPhase = fract(uTime * 0.3 * (aRibbonRandom.y * 0.5) + aRibbonRandom.x);
-
-      vec3 arc      = arcPoint(aRibbon.x,        animPhase);
-      vec3 arcAhead = arcPoint(aRibbon.x + 0.01, animPhase);
-
-      // ВИДОВОЕ пространство, а не мировое. modelViewMatrix три считает на CPU в
-      // double, и абсолютный мировой сдвиг звезды сокращается с позицией камеры
-      // ДО спуска во float32. Прежняя пара modelMatrix + viewMatrix перемножалась
-      // уже в шейдере: у звезды, стоящей далеко от начала своей системы, вершины
-      // квантовались шагом ULP мировой позиции. У Сириуса A это 0.029 юнита при
-      // полутолщине ленты около 0.51 — то есть на толщину приходилось всего
-      // полтора десятка ступеней, и ленты рябили. Солнце дефекта не показывает:
-      // оно стоит в нуле своей системы, сдвиг нулевой
-      vec3 pV  = (modelViewMatrix * vec4(arc     , 1.0)).xyz;
-      vec3 p1V = (modelViewMatrix * vec4(arcAhead, 1.0)).xyz;
-
-      // Полоса развёрнута к камере: ширина откладывается поперёк дуги и взгляда.
-      // В видовом пространстве камера в начале координат, поэтому направление
-      // взгляда — сама позиция точки, и cameraPosition больше не нужен
-      vec3 tangentV    = normalize(p1V - pV);
-      vec3 viewV       = normalize(pV);
-      vec3 ribbonSideV = normalize(cross(viewV, tangentV));
-
-      // Радиус звезды: aFootA — единичное направление, w = 0 отбрасывает перенос,
-      // а масштаб меша равен радиусу (StarOuterLayer масштабирует себя им же).
-      // Значение то же, что давала modelMatrix: viewMatrix — жёсткое движение и
-      // длину не меняет. Отдельный юниформ не нужен; масштаб обязан оставаться
-      // равномерным, иначе длина зависела бы от направления основания
+      // Перенос в modelViewMatrix учтён на CPU. Касательную короткой
+      // петли преобразуем как направление, отдельно от положения звезды.
+      vec3 pV = (modelViewMatrix * vec4(arc, 1.0)).xyz;
+      vec3 tangentV = mat3(modelViewMatrix) * (arcAhead - arc);
+      vec3 viewV = normalize(pV);
+      vec3 lateral = cross(viewV, tangentV);
+      vec3 ribbonSideV = lateral * inversesqrt(max(dot(lateral, lateral), 1e-14));
       float starRadiusV = length((modelViewMatrix * vec4(aFootA, 0.0)).xyz);
 
-      // Полутолщина — ДОЛЯ радиуса, а не абсолютные единицы: иначе у мелкой
-      // звезды нити втрое толще относительно диска, чем у крупной.
-      // 0.00086 подобрано так, что у Солнца толщина осталась прежней
-      float width = uWidthFraction * aRibbon.y * (1.0 + animPhase) * starRadiusV;
-
+      float strand = aRibbonRandom.z;
+      float flow = phase * (17.0 + 13.0 * strand) - 32.0 * uTime + 11.0 * strand;
+      float knots = sin(flow) + 0.58 * sin(1.86 * flow + 4.0 * aRibbonRandom.x);
+      float body = sin(PI * phase);
+      float haze = smoothstep(0.52, 0.96, strand);
+      float breadth = (0.86 + 0.80 * body) * (0.9 + 3.9 * haze);
+      breadth *= 1.0 + 1.5 * uNoiseAmplitude * knots;
+      float width = uWidthFraction * aRibbon.y * breadth * starRadiusV;
       pV += ribbonSideV * width;
 
-      // Гашение по ходу вспышки: чем выше поднялась лента, тем она прозрачнее
-      vOpacity = (1.0 - animPhase) * uOpacity;
+      // Расстояние от луча до центра в радиусах звезды. За краем диска
+      // видна эмиссия, на его ярком фоне — слабые поглощающие волокна.
+      float impact = length(cross(modelViewMatrix[3].xyz, viewV)) / starRadiusV;
+      float sky = smoothstep(0.984, 1.003, impact);
+      float energy = max(0.038, 0.65 + 4.8 * uNoiseAmplitude * knots) * (1.58 - 0.91 * body);
+      float projectedSlope = dot(lateral, lateral) / max(dot(tangentV, tangentV), 1e-14);
+      energy *= mix(1.0, 0.085, haze) * smoothstep(0.001, 0.080, projectedSlope);
+      vOpacity = uOpacity * pulse * pulse * energy * mix(0.19, 1.0, sky);
       vOpacity *= clamp(uVisibleRibbons - aRibbonOrder, 0.0, 1.0);
-
-      // Палитра ленты — чёрнотельная от температуры звезды (спред задаёт вызывающий
-      // код, см. StarOuterLayer); ribbon premultiplied альфой ≤ uOpacity, поэтому
-      // пик ~ uProtuberanceIntensity * uOpacity — ленты лишь слегка переходят порог блума
-      vColor = mix(uColorCool, uColorBase, aRibbonRandom.z) * uProtuberanceIntensity;
+      vec3 plasma = mix(uColorCool, uColorBase, aRibbonRandom.z);
+      plasma *= vec3(1.0, 0.16, 0.045);
+      vColor = plasma * uProtuberanceIntensity * mix(0.11, 1.0, sky);
 
       gl_Position = projectionMatrix * vec4(pV, 1.0);
 
@@ -143,14 +123,15 @@ export const StarOuterLayerShaderTemplate: ShaderProps = {
     ${ShaderChunk['logdepthbuf_pars_fragment']}
 
     varying float vSide;
-    varying float vOpacity;
-    varying vec3  vColor;
+    centroid varying float vOpacity;
+    centroid varying vec3 vColor;
 
     uniform float uAlphaBlended;
 
     void main() {
-      // Мягкий поперечный край полосы: квадрат делает спад к краям круче
-      float alpha = 1.0 - smoothstep(0.0, 1.0, abs(vSide));
+      // Для тонких нитей учитываем ширину пикселя поперёк полосы.
+      float width = max(1.0, 0.85 * length(vec2(dFdx(vSide), dFdy(vSide))));
+      float alpha = 1.0 - smoothstep(0.0, width, abs(vSide));
       alpha *= alpha;
       alpha *= vOpacity;
 

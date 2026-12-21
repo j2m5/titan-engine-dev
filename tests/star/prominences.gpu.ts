@@ -59,8 +59,8 @@ export function checkStarProminences(): { results: Record<string, number | strin
     }
     return { energy, alpha, triangles, calls }
   }
-  // Две симметричные ленты без взаимного перекрытия: независимый эталон
-  // линейного гашения. Production vertex/fragment shaders и материал.
+  // Две симметричные ленты без взаимного перекрытия, со штатными
+  // вершинным и фрагментным шейдерами.
   const makePair = (activity: number): StarOuterLayer => {
     const layer = new StarOuterLayer(actor(activity), renderer)
     layer.geometry.dispose()
@@ -94,8 +94,8 @@ export function checkStarProminences(): { results: Record<string, number | strin
         ${ShaderChunk['common']}
         ${ShaderChunk['logdepthbuf_pars_vertex']}
         varying float vSide;
-        varying float vOpacity;
-        varying vec3 vColor;
+        centroid varying float vOpacity;
+        centroid varying vec3 vColor;
         uniform float uProbeSide;
         void main() {
           vSide = uProbeSide; vOpacity = 1.0; vColor = vec3(1.0);
@@ -136,18 +136,40 @@ export function checkStarProminences(): { results: Record<string, number | strin
     const pair = makePair(1)
     scene.add(pair)
     try {
-      pair.material.uniforms.uVisibleRibbons.value = 1
+      // MSAA может по-разному покрыть зеркальные треугольники. Измеряем
+      // полную энергию каждой ленты отдельно и проверяем дробный вклад.
+      const indices = pair.geometry.index!.count / 2
+      pair.geometry.setDrawRange(0, indices)
       const one = capture().energy
-      require(one > 0, 'empty fade fixture')
+      pair.geometry.setDrawRange(indices, indices)
+      const two = capture().energy
+      require(one > 0 && two > 0, 'empty fade fixture')
       for (const count of [0, 0.25, 0.5, 0.9999, 1, 1.0001, 1.5, 2]) {
         pair.material.uniforms.uVisibleRibbons.value = count
-        pair.geometry.setDrawRange(0, Math.ceil(count) * pair.geometry.index!.count / 2)
+        pair.geometry.setDrawRange(0, Math.ceil(count) * indices)
         const { energy } = capture()
-        const ratio = energy / one
+        const ratio = count <= 1 ? energy / one : 1 + (energy - one) / two
         require(Math.abs(ratio - count) < 0.004, `fractional ribbon ${count}: ${ratio}`)
         results.push({ kind: 'fade', count, ratio })
       }
     } finally { release(pair) }
+
+    // В начале нового цикла на месте погасшей группы не должно быть вспышки.
+    const pulse = makePair(1)
+    scene.add(pulse)
+    try {
+      const random = pulse.geometry.getAttribute('aRibbonRandom')
+      const at = (phase: number): number => {
+        for (let i = 0; i < random.count; i++) random.setX(i, phase)
+        random.needsUpdate = true
+        return capture().energy / fullEnergy
+      }
+      const before = at(0.99999), after = at(0.00001)
+      require(Math.max(before, after) < 0.001, `phase jump ${before} → ${after}`)
+      const rise = at(0.25), fall = at(0.75)
+      require(Math.min(rise, fall) > 0.1, 'inactive during expansion or decay')
+      results.push({ kind: 'pulse', before, after, rise, fall })
+    } finally { release(pulse) }
 
     const disk = new Star(actor(1)), layer = new StarOuterLayer(actor(1), renderer)
     disk.add(layer)

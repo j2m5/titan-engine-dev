@@ -27,7 +27,7 @@ describe('buildProminenceGeometry: размеры и индексы', () => {
   })
 
   it('индексы 32-битные: 16 бит упирались в потолок ровно на дефолтах', () => {
-    // 2048 * 16 * 2 = 65536 вершин, максимальный индекс 65535 — последнее
+    // 1024 * 32 * 2 = 65536 вершин, максимальный индекс 65535 — последнее
     // число, представимое в Uint16Array. Одна лишняя лента заворачивала
     // индексы в начало буфера, молча и без ошибки
     const geometry = buildProminenceGeometry()
@@ -45,7 +45,7 @@ describe('buildProminenceGeometry: размеры и индексы', () => {
 
   it('вдвое больше лент, чем влезало в Uint16, строится без заворачивания', () => {
     // 4096 лент — 131072 вершины: прежний буфер завернул бы хвост в ноль
-    const geometry = buildProminenceGeometry({ ribbonCount: 4096 })
+    const geometry = buildProminenceGeometry({ ribbonCount: 4096, segmentsPerRibbon: 16 })
 
     expect(attribute(geometry, 'aRibbon').count).toBe(131072)
     expect(maxIndex(geometry)).toBe(131071)
@@ -55,14 +55,14 @@ describe('buildProminenceGeometry: размеры и индексы', () => {
 describe('buildProminenceGeometry: содержимое атрибутов', () => {
   const geometry = buildProminenceGeometry({ ribbonCount: 16, segmentsPerRibbon: 4 })
 
-  it('aRibbon: фаза строго внутри дуги, сторона ±1', () => {
+  it('aRibbon проходит от первого основания до второго без зазора', () => {
     const ribbon = attribute(geometry, 'aRibbon')
 
     expect(ribbon.itemSize).toBe(2)
 
     for (let i = 0; i < ribbon.count; i++) {
-      expect(ribbon.getX(i)).toBeGreaterThan(0)
-      expect(ribbon.getX(i)).toBeLessThan(1)
+      const step = Math.floor(i / 2) % 4
+      expect(ribbon.getX(i)).toBeCloseTo(step / 3, 6)
       expect(Math.abs(ribbon.getY(i))).toBe(1)
     }
   })
