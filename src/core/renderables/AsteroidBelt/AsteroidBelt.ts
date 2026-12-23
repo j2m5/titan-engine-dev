@@ -1,9 +1,12 @@
-import { Color, Group, PerspectiveCamera, Vector3, type WebGLRenderer } from 'three'
+import { Color, type Data3DTexture, Group, PerspectiveCamera, Vector3, type WebGLRenderer } from 'three'
 import type { Actor } from '@/core/models/Actor'
+import { AllowedCategories } from '@/core/models/types'
 import type { UpdateContext } from '@/core/UpdateContext'
 import type { DepthVolumeRegistry } from '@/core/services/DepthVolumeRegistry'
 import { toThreeJSUnits, fromAstronomicalUnits } from '@/core/helpers/scaling'
 import { asteroidBeltParameters, type AsteroidBeltParameters } from './AsteroidBeltParameters'
+import { createBeltNoise, systemBeltDustFragment } from './SystemBeltDust'
+import { SystemBeltPoints } from './SystemBeltPoints'
 import { AsteroidRingSystem, type AsteroidRingConfig } from '@/core/renderables/DetailedRingStreamingSystem'
 import { shapeModelStorage } from '@/core/renderables/DetailedRingStreamingSystem/archetypes/ShapeModelStorage'
 import { deriveCascades, PIXEL_RAD, type CascadeSpec } from '@/core/renderables/DetailedRingStreamingSystem/cascadeScale'
@@ -37,12 +40,8 @@ const MID_THRESHOLD_AU = 1
  *  - Far  — стример ещё не создан (пул ~14 МБ не аллоцируется до первого
  *           приближения).
  *
- * Дальний слой — пылевая лента (RingDustVolume) и точечная россыпь
- * (BeltPointLayer), обе поверх всего тора, видны во всех трёх состояниях; при
- * наличии пыли стример получает dustEnabled: false, чтобы не считать пыль
- * дважды. Точки ВСЕГДА видимы — кроссфейд с L1-биллбордами стримера у порога
- * Near считается per-point прямо в шейдере точек (см. BeltPointsShaderTemplate),
- * не общим множителем на весь слой.
+ * Пылевая лента охватывает весь тор. У глобального пояса точки продолжают
+ * L1 в окрестности камеры, у троянских роёв они распределены по всему объёму.
  */
 class AsteroidBelt extends Group {
   // Не "model": three.js уже объявляет это имя публичным на Object3D (см.
@@ -69,8 +68,9 @@ class AsteroidBelt extends Group {
   private readonly impostorRegistration: RingImpostorRegistration | null
   private disposed = false
   private readonly dustVolume: RingDustVolume | null
-  /** Точечная россыпь дальнего слоя — создана и видима всегда (в отличие от стримера); кроссфейд с L1 — в её шейдере */
-  private readonly pointLayer: BeltPointLayer
+  private readonly dustNoise: Data3DTexture | null
+  private readonly pointLayer: BeltPointLayer | SystemBeltPoints
+  private readonly isSystemBelt: boolean
 
   private readonly _cameraLocal = new Vector3()
   private readonly _worldPos = new Vector3()
@@ -84,6 +84,7 @@ class AsteroidBelt extends Group {
   ) {
     super()
     this.actor = model
+    this.isSystemBelt = model.parent?.getAttribute('categoryId') === AllowedCategories.barycenter
     this.depthVolumeRegistry = depthVolumeRegistry
     this.params = asteroidBeltParameters(model)
     this.densityProfile = buildBeltDensityProfile(this.params.structure)
@@ -98,18 +99,13 @@ class AsteroidBelt extends Group {
       spacingKm: this.params.spacingKm,
       halfThicknessKm: this.params.thicknessKm * 0.5
     })
-    // Порог Near — радиус заселения САМОГО КРУПНОГО каскада: у порога до тора
-    // меньше него пояс виден как отдельные камни, дальше — уже не имеет смысла
-    // держать пул
-    // Порог берётся у самого дальнобойного каскада ровно тем же полем, каким
-    // стример кормит билборд (uMaxDistance): через радиус заселения они совпали
-    // бы только пока порог билборда равен радиусу. Умышленно только САМЫЙ
-    // КРУПНЫЙ каскад — точки гаснут одним общим порогом на весь пояс, тогда
-    // как билборды внутри стримера теперь фейдятся каждый по порогу СВОЕГО
-    // каскада (см. BillboardAsteroidMaterial, instanceMaxDistance); порог точек
-    // с этим не связан и не меняется.
+    // Для входа в Near и смены точек на билборды берём порог L1 крупнейших тел.
+    // Младшие каскады стримера по-прежнему используют свои instanceMaxDistance.
     this.nearThresholdTu = toThreeJSUnits(this.cascades[this.cascades.length - 1].lodThresholdsKm.l1)
 
+    this.dustNoise = this.isSystemBelt && this.params.dustEnabled && this.params.dustClumpStrength > 0
+      ? createBeltNoise(this.params.seed)
+      : null
     this.dustVolume = this.params.dustEnabled ? this.__createDustVolume() : null
     if (this.dustVolume) this.add(this.dustVolume)
 
@@ -133,15 +129,14 @@ class AsteroidBelt extends Group {
     // просвет через ширину (десятки а.е.) делала бы ленту невидимой сверху
     const dustDensity = p.dustTauVertical / (2 * dustScaleHeight)
 
-    return new RingDustVolume({
+    const volume = new RingDustVolume({
       innerRadius: this.innerRadiusTu,
       outerRadius: this.outerRadiusTu,
       dustScaleHeight,
       dustDensity,
       dustColor: new Color(p.dustColor),
-      // Угловой гейт колец (дымка только на просвет с ребра) поясу не нужен:
-      // толстый слой обязан читаться и сверху. Не ровно 0: pow(0, 0) в GLSL
-      // не определён для луча строго в надир; 1e-6 даёт единицу всюду
+      // В общем шейдере эта степень почти убирает угловое гашение.
+      // У системных поясов видимость сразу следует из длины пути через пыль.
       anglePower: 1e-6,
       // Ближнее гашение — доля толщины пояса, как у стримера (dustNearFadeFraction)
       nearFade: 0.25 * toThreeJSUnits(p.thicknessKm),
@@ -153,12 +148,10 @@ class AsteroidBelt extends Group {
       radialProfile: this.densityProfile,
       // Дуги — тот же азимутальный профиль, что у секторов стримера и точек
       angularProfile: this.angularProfile ?? undefined,
-      // Клочья: низкочастотный шум плотности — лента мятая, с просветами и
-      // сгустками, а не ровный градиент; 0 — ровная лента и прежний шейдер
-      clumpStrength: p.dustClumpStrength,
+      // У системного пояса свой компактный 3D-шум. Общая таблица градиентов здесь не нужна.
+      clumpStrength: this.isSystemBelt ? 0 : p.dustClumpStrength,
       clumpScale: toThreeJSUnits(p.dustClumpScaleKm),
-      // Фазовый свет: на просвет к звезде дымка ярче и теплее, спиной — тусклее;
-      // среднее по углам не меняется
+      // На просвет к звезде дымка ярче и окрашена в colorForward.
       phaseG: p.dustPhaseG,
       phaseStrength: p.dustPhaseStrength,
       colorForward: new Color(p.dustColorForward),
@@ -167,14 +160,26 @@ class AsteroidBelt extends Group {
       extinction: p.dustExtinction,
       registry: this.depthVolumeRegistry ?? undefined
     })
+
+    if (this.isSystemBelt) {
+      const material = volume.dustMaterial
+      material.fragmentShader = systemBeltDustFragment
+      if (this.dustNoise) {
+        material.defines.DUST_CLUMPS = '1'
+        material.uniforms.uDustClumpStrength.value = p.dustClumpStrength
+        material.uniforms.uBeltNoise = { value: this.dustNoise }
+      }
+      if (p.dustExtinction > 0) material.defines.BELT_EXTINCTION = '1'
+    }
+    return volume
   }
 
-  private __createPointLayer(): BeltPointLayer {
+  private __createPointLayer(): BeltPointLayer | SystemBeltPoints {
     const p = this.params
     // Тот же выбор профиля породы, что у стримера (см. ASTEROID_PROFILES) — цвет точек совпадает с камнями
     const profileName: AsteroidProfileName = asteroidProfileNameOf(p.profile)
 
-    return new BeltPointLayer({
+    const params = {
       innerR: this.innerRadiusTu,
       outerR: this.outerRadiusTu,
       halfThickness: this.halfThicknessTu,
@@ -184,12 +189,15 @@ class AsteroidBelt extends Group {
       angularProfile: this.angularProfile ?? undefined,
       color: new Color(ASTEROID_PROFILES[profileName].baseColor),
       lightTint: resolveLightTint(this.actor),
-      // Размер точки — физический: типичное тело крупнейшего класса в единицах
-      // сцены на один пиксель. Так точка продолжает билборд ровно с одного
-      // пикселя на его пороге и честно тает дальше; ручка — множитель поверх
+      // Типичное тело крупнейшего класса на пороге L1 занимает примерно пиксель.
       pointScale: (toThreeJSUnits(this.cascades[this.cascades.length - 1].typicalSizeKm) / PIXEL_RAD) * p.pointScale,
-      // Тот же порог, что уходит билборду L1 как uMaxDistance — см. BeltPointsShaderTemplate
       maxDistance: this.nearThresholdTu
+    }
+    if (!this.isSystemBelt) return new BeltPointLayer(params)
+    return new SystemBeltPoints({
+      ...params,
+      iceFraction: p.iceFraction,
+      iceColor: new Color(ASTEROID_PROFILES[p.iceProfile].baseColor)
     })
   }
 
@@ -264,6 +272,7 @@ class AsteroidBelt extends Group {
     this.worldToLocal(this._cameraLocal)
 
     const distance = distanceToTorus(this._cameraLocal, this.innerRadiusTu, this.outerRadiusTu, this.halfThicknessTu)
+    if (this.pointLayer instanceof SystemBeltPoints) this.pointLayer.setObserver(this._cameraLocal, distance)
     this.lodState = nextState(
       this.lodState,
       distance,
@@ -298,6 +307,7 @@ class AsteroidBelt extends Group {
     this.streamer?.dispose()
     this.impostorRegistration?.lease.release()
     this.dustVolume?.dispose()
+    this.dustNoise?.dispose()
     this.pointLayer.dispose()
   }
 }
