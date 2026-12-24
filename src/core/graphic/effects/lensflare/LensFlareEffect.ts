@@ -19,6 +19,7 @@ import { lensFlare } from '@/config/lensFlare'
 import { AnamorphicStreakMaterial } from './AnamorphicStreakMaterial'
 import { DownsampleThresholdMaterial } from './DownsampleThresholdMaterial'
 import { LocalContrastMaterial } from './LocalContrastMaterial'
+import { LocalGlarePass } from './LocalGlarePass'
 import { FlareGridMaterial } from './FlareGridMaterial'
 import { FlareSelectMaterial } from './FlareSelectMaterial'
 import { FlareGhostMaterial } from './FlareGhostMaterial'
@@ -33,13 +34,40 @@ const fragmentShader: string = `
   uniform float ghostAmount;
   uniform float streakAmount;
   uniform float intensity;
+  uniform sampler2D glareCore;
+  uniform sampler2D glareScatter;
+  uniform float glareStrength;
+
+  vec3 applyLocalGlare(vec3 scene, vec2 uv) {
+    const float cutoff = 0.001;
+    vec3 light = texture(glareScatter, uv).rgb;
+    float y = luminance(light);
+    if (y <= cutoff) return scene;
+
+    // В самом источнике сохраняем детали диска и его исходный цвет.
+    vec4 core = textureLod(glareCore, uv, 0.0);
+    float source = smoothstep(0.06, 0.65, luminance(core.rgb));
+    float amount = glareStrength * smoothstep(cutoff, 0.012, y) * (1.0 - source);
+    vec3 halo = light * (0.17 * amount / (1.0 + 4.0 * y));
+
+    // Ослабляем только пики над местным фоном. На светлой поверхности
+    // сохраняем контраст, чтобы не смывать рельеф и рисунок облаков.
+    float localY = max(luminance(scene), 0.0);
+    float peaks = max(0.0, localY - 1.10 * core.a) / max(localY, 0.0001);
+    float surface = smoothstep(0.038, 0.106, core.a);
+    float transmission = pow(1.0 + 9.0 * y, -1.29 * amount);
+    return scene * (1.0 - (1.0 - transmission) * (1.0 - surface) * peaks) + halo;
+  }
 
   void mainImage(const vec4 inputColor, const vec2 uv, out vec4 outputColor) {
+    vec3 scene = inputColor.rgb;
+    if (glareStrength > 0.0) scene = applyLocalGlare(scene, uv);
+
     // Множители здесь, а не в проходах: при пропуске проходов устаревшее
     // содержимое буферов умножается на ноль
     vec3 flare = texture(ghostBuffer, uv).rgb * ghostAmount
       + texture(streakBuffer, uv).rgb * streakAmount;
-    outputColor = vec4(inputColor.rgb + flare * intensity, inputColor.a);
+    outputColor = vec4(scene + flare * intensity, inputColor.a);
   }
 `
 
@@ -56,6 +84,7 @@ export interface LensFlareEffectOptions {
   resolutionX?: number
   resolutionY?: number
   intensity?: number
+  glareStrength?: number
   ghostAmount?: number
   ghostVignette?: number
   ghostChromatic?: number
@@ -70,6 +99,9 @@ export interface LensFlareEffectOptions {
 export interface LensFlareEffectUniforms {
   ghostBuffer: Uniform<Texture | null>
   streakBuffer: Uniform<Texture | null>
+  glareCore: Uniform<Texture | null>
+  glareScatter: Uniform<Texture | null>
+  glareStrength: Uniform<number>
   ghostAmount: Uniform<number>
   streakAmount: Uniform<number>
   intensity: Uniform<number>
@@ -81,6 +113,7 @@ export const lensFlareEffectOptionsDefaults = {
   width: Resolution.AUTO_SIZE,
   height: Resolution.AUTO_SIZE,
   intensity: lensFlare.lensFlare.intensity,
+  glareStrength: lensFlare.lensFlare.glareStrength,
   ghostAmount: 1,
   ghostVignette: 2,
   ghostChromatic: 1,
@@ -107,9 +140,9 @@ function createHalfFloatTarget(name: string): WebGLRenderTarget {
 }
 
 /**
- * Блик объектива: анаморфные призраки — спрайты от ярких ячеек буфера
- * локального контраста, плюс анаморфный штрих. Эффект видит только яркие
- * пиксели кадра и ничего не знает об источниках сцены.
+ * Локальная засветка, призраки и анаморфный штрих используют общий
+ * предразмытый свет текущего кадра. Призраки рисуются спрайтами от
+ * ярких ячеек буфера локального контраста.
  *
  * Reference (штрих и порог): https://www.froyok.fr/blog/2021-09-ue4-custom-lens-flare/
  */
@@ -123,6 +156,7 @@ export class LensFlareEffect extends Effect {
   readonly thresholdMaterial: DownsampleThresholdMaterial
   readonly thresholdPass: ShaderPass
   readonly preBlurPass: KawaseBlurPass
+  readonly glarePass: LocalGlarePass
   readonly localContrastMaterial: LocalContrastMaterial
   readonly localContrastPass: ShaderPass
 
@@ -172,6 +206,7 @@ export class LensFlareEffect extends Effect {
       resolutionX = width,
       resolutionY = height,
       intensity,
+      glareStrength,
       ghostAmount,
       ghostVignette,
       ghostChromatic,
@@ -200,6 +235,9 @@ export class LensFlareEffect extends Effect {
         Object.entries({
           ghostBuffer: new Uniform(null),
           streakBuffer: new Uniform(null),
+          glareCore: new Uniform(null),
+          glareScatter: new Uniform(null),
+          glareStrength: new Uniform(glareStrength),
           ...shared
         } satisfies LensFlareEffectUniforms)
       )
@@ -211,6 +249,7 @@ export class LensFlareEffect extends Effect {
     this.thresholdMaterial = new DownsampleThresholdMaterial()
     this.thresholdPass = new ShaderPass(this.thresholdMaterial)
     this.preBlurPass = new KawaseBlurPass({ kernelSize: KernelSize.SMALL })
+    this.glarePass = new LocalGlarePass(this.renderTarget2.texture)
     this.localContrastMaterial = new LocalContrastMaterial()
     this.localContrastPass = new ShaderPass(this.localContrastMaterial)
 
@@ -252,6 +291,8 @@ export class LensFlareEffect extends Effect {
 
     this.uniforms.get('ghostBuffer').value = this.ghostTarget.texture
     this.uniforms.get('streakBuffer').value = this.streakTarget.texture
+    this.uniforms.get('glareCore').value = this.glarePass.core.texture
+    this.uniforms.get('glareScatter').value = this.glarePass.scatter.texture
 
     this.resolution = new Resolution(this, resolutionX, resolutionY, resolutionScale)
     this.resolution.addEventListener('change', this.onResolutionChange)
@@ -273,6 +314,7 @@ export class LensFlareEffect extends Effect {
     for (const pass of [
       this.thresholdPass,
       this.preBlurPass,
+      this.glarePass,
       this.localContrastPass,
       this.streakSourcePass,
       this.streakPass,
@@ -289,6 +331,7 @@ export class LensFlareEffect extends Effect {
   override update(renderer: WebGLRenderer, inputBuffer: WebGLRenderTarget, _deltaTime?: number): void {
     this.thresholdPass.render(renderer, inputBuffer, this.renderTarget1)
     this.preBlurPass.render(renderer, this.renderTarget1, this.renderTarget2)
+    if (this.glareStrength > 0) this.glarePass.render(renderer, inputBuffer)
 
     // Нулевой штрих — Kawase-источник и 129 выборок на пиксель не платятся
     if (this.streakAmount !== 0) {
@@ -334,6 +377,7 @@ export class LensFlareEffect extends Effect {
     this.renderTarget2.setSize(width, height)
     this.thresholdMaterial.setSize(width, height)
     this.preBlurPass.setSize(width, height)
+    this.glarePass.setSize(baseWidth, baseHeight)
     this.localContrastMaterial.setSize(width, height)
 
     // Четверть базового разрешения: штрих и призраки — мягкие, мелких деталей нет
@@ -381,6 +425,14 @@ export class LensFlareEffect extends Effect {
 
   set intensity(value: number) {
     this.uniforms.get('intensity').value = value
+  }
+
+  get glareStrength(): number {
+    return this.uniforms.get('glareStrength').value
+  }
+
+  set glareStrength(value: number) {
+    this.uniforms.get('glareStrength').value = value
   }
 
   get ghostAmount(): number {

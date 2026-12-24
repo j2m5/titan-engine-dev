@@ -58,6 +58,11 @@ describe('LensFlareEffect: контракт блика объектива', () =
     expect(lensFlareEffectOptionsDefaults.intensity).toBe(lensFlare.lensFlare.intensity)
   })
 
+  it('локальная засветка B в рабочем профиле включена на 100%', () => {
+    expect(lensFlare.lensFlare.glareStrength).toBe(1)
+    expect(new LensFlareEffect().glareStrength).toBe(1)
+  })
+
   it('порог берётся у bloom, а не своей копией числа', () => {
     const effect = new LensFlareEffect({ thresholdLevel: BLOOM_OPTIONS.luminanceThreshold })
 
@@ -85,7 +90,7 @@ describe('LensFlareEffect: композит', () => {
 
     expect(source).toContain('texture(ghostBuffer, uv).rgb * ghostAmount')
     expect(source).toContain('texture(streakBuffer, uv).rgb * streakAmount')
-    expect(source).toContain('outputColor = vec4(inputColor.rgb + flare * intensity, inputColor.a);')
+    expect(source).toContain('outputColor = vec4(scene + flare * intensity, inputColor.a);')
   })
 
   it('лучей starburst нет: ни буфера в композите, ни прохода, ни ручек', () => {
@@ -183,6 +188,35 @@ describe('LensFlareEffect: порядок проходов и адреса за�
 })
 
 describe('LensFlareEffect: пропуск проходов', () => {
+  it('карта засветки использует предразмытие даже при выключенных призраках и штрихе', () => {
+    const effect = new LensFlareEffect({ ghostAmount: 0, streakAmount: 0, glareStrength: 1 })
+    const glare = effect.glarePass
+    effect.setSize(1600, 900)
+    const { setRenderTarget } = runUpdate(effect)
+    const writes = setRenderTarget.mock.calls.map(([target]) => target)
+
+    expect([glare.core.width, glare.core.height]).toEqual([256, 144])
+    expect(writes.indexOf(glare.core)).toBe(writes.indexOf(effect.renderTarget2) + 1)
+    expect(writes.indexOf(glare.scatter)).toBe(writes.indexOf(glare.core) + 2)
+    expect(effect.uniforms.get('glareCore').value).toBe(glare.core.texture)
+    expect(effect.uniforms.get('glareScatter').value).toBe(glare.scatter.texture)
+    const dispose = vi.spyOn(glare, 'dispose')
+    effect.dispose()
+    expect(dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('нулевая сила пропускает сбор и размытие, повторное включение не меняет яркость бликов', () => {
+    const effect = new LensFlareEffect({ glareStrength: 0 })
+    const render = vi.spyOn(effect.glarePass, 'render')
+    runUpdate(effect)
+    expect(render).not.toHaveBeenCalled()
+    effect.glareStrength = 1
+    runUpdate(effect)
+    expect(render).toHaveBeenCalledTimes(1)
+    expect(effect.intensity).toBe(lensFlare.lensFlare.intensity)
+    effect.dispose()
+  })
+
   it('нулевой штрих — оба его прохода не выполняются', () => {
     const effect = new LensFlareEffect({ streakAmount: 0 })
     const written = writeSequence(effect, runUpdate(effect))
@@ -442,6 +476,7 @@ describe('createEffectPasses: ручки блика из конфига', () => 
     const cfg = lensFlare.lensFlare
 
     expect(effect.intensity).toBe(cfg.intensity)
+    expect(effect.glareStrength).toBe(cfg.glareStrength)
     expect(effect.ghostAmount).toBe(cfg.ghostAmount)
     expect(effect.ghostVignette).toBe(cfg.ghostVignette)
     expect(effect.ghostChromatic).toBe(cfg.ghostChromatic)

@@ -108,6 +108,7 @@ function createColorEffects(): readonly [readonly Effect[], readonly Effect[]] {
 
   const lensFlareEffect: LensFlareEffect = new LensFlareEffect({
     intensity: config('lensFlare.intensity'),
+    glareStrength: config('lensFlare.glareStrength'),
     ghostAmount: config('lensFlare.ghostAmount'),
     ghostVignette: config('lensFlare.ghostVignette'),
     ghostChromatic: config('lensFlare.ghostChromatic'),

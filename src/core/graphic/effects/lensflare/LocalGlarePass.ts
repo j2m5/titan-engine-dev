@@ -18,7 +18,7 @@ const SIGMA = 0.061 * ROWS
 // Храним одну половину симметричного ядра. Центральный вес равен единице.
 const taps: Vector2[] = []
 const weight = (x: number): number => Math.exp(-0.5 * (x / SIGMA) ** 2)
-for (let i = 1; i <= 3 * SIGMA; i += 2) {
+for (let i = 1; i <= Math.ceil(3 * SIGMA); i += 2) {
   const pair = weight(i) + weight(i + 1)
   taps.push(new Vector2(i + weight(i + 1) / pair, pair))
 }

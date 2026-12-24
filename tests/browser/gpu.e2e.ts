@@ -34,6 +34,7 @@ const probes: { title: string; path: string; name: string; args?: unknown[] }[] 
   { title: 'asteroid geometry visibility', path: 'asteroidBelt/geometryVisibility', name: 'checkGeometryVisibility' },
   { title: 'asteroid archetype indexing', path: 'asteroidArchetypes/indexing', name: 'checkArchetypeIndexing' },
   { title: 'lens flare filter symmetry', path: 'graphic/downsampleThreshold', name: 'checkDownsampleThreshold' },
+  { title: 'local glare', path: 'graphic/localGlare', name: 'checkLocalGlare' },
   { title: 'eclipse distance order', path: 'eclipse/distance', name: 'checkEclipseDistance' },
   { title: 'ring shadow gradients', path: 'eclipse/ringShadowGradients', name: 'checkRingShadowGradients' },
   { title: 'water near grid and shore precision', path: 'water/waterGrid', name: 'checkWaterGrid' },
