@@ -1,5 +1,6 @@
 import { PerspectiveCamera, Vector3 } from 'three'
-import type { Effect, EffectPass } from 'postprocessing'
+import type { BloomEffect, Effect, EffectPass } from 'postprocessing'
+import type { LensFlareEffect } from '@/core/graphic/effects/lensflare/LensFlareEffect'
 import { ExposureEffect } from '@/core/graphic/effects/grading/ExposureEffect'
 import { ColorGradeEffect } from '@/core/graphic/effects/grading/ColorGradeEffect'
 import { HDR_EFFECT_ORDER, LDR_EFFECT_ORDER, createEffectPasses } from '@/core/graphic/Postprocessing'
@@ -108,16 +109,25 @@ describe('ExposureEffect', () => {
     expect(effect.uniforms.get('gain')!.value.y).toBeGreaterThan(green)
   })
 
-  it('шейдер только умножает — никакой цветовой математики в GLSL', () => {
-    // Планковский локус и адаптация живут в чистых функциях, потому что в
-    // шейдере их нельзя ни проверить, ни отладить
+  it('без профиля камеры поправки для средних тонов и светов выключены', () => {
     const effect = new ExposureEffect()
 
-    expect(effect.getFragmentShader()).toContain('inputColor.rgb * gain')
+    expect(effect.uniforms.get('midtoneExposure')?.value).toBe(0)
+    expect(effect.uniforms.get('highlightExposure')?.value).toBe(0)
   })
 })
 
 describe('Конфиг грейдинга', () => {
+  it('применяет выбранную калибровку камеры в рабочих проходах', () => {
+    const [hdr, ldr] = createEffectPasses(new PerspectiveCamera())
+    const [flare, bloom, exposure] = passEffects(hdr) as [LensFlareEffect, BloomEffect, ExposureEffect]
+    const grade = passEffects(ldr)[1] as ColorGradeEffect
+
+    expect([bloom.intensity, flare.intensity, grade.saturation, grade.contrast]).toEqual([0.36, 0.046, 0.975, 1.33])
+    expect(exposure.uniforms.get('midtoneExposure')?.value).toBe(0.26)
+    expect(exposure.uniforms.get('highlightExposure')?.value).toBe(-1.25)
+  })
+
   it('экспозиция и температура отгружаются нейтральными', () => {
     // Яркость и баланс белого без решения владельца не меняются
     expect(grading.grading.exposure).toBe(0)
@@ -135,7 +145,7 @@ describe('ColorGradeEffect', () => {
     // перестановку внутри тела функции
     const shader: string = new ColorGradeEffect().getFragmentShader()
     const positions: number[] = [
-      shader.indexOf('(color - 0.5) * contrast + 0.5'),
+      shader.indexOf('gradeContrast(inputColor.rgb)'),
       shader.indexOf('mix(vec3(gradeLuminance(color)), color, saturation)'),
       shader.indexOf('shadowTint * (shadowLift * shadowWeight)'),
       shader.indexOf('highlightGain * highlightWeight')
@@ -160,8 +170,8 @@ describe('ColorGradeEffect', () => {
     expect(shader).toContain('smoothstep(0.5, 1.0, gradeLuminance(color))')
   })
 
-  it('контраст считается вокруг опорной точки 0.5', () => {
-    expect(new ColorGradeEffect().getFragmentShader()).toContain('(color - 0.5) * contrast + 0.5')
+  it('по умолчанию наклон кривой нейтрален', () => {
+    expect(new ColorGradeEffect().contrast).toBe(1)
   })
 
   it('насыщенность считается относительно яркости, а не покомпонентно', () => {
@@ -171,8 +181,7 @@ describe('ColorGradeEffect', () => {
   })
 
   it('результат не уходит в отрицательные значения', () => {
-    // Подъём теней и контраст порознь могут дать минус; отрицательное в
-    // half-float таргете даёт мусор после дизеринга
+    // Отрицательные каналы после тонировки дают мусор после дизеринга
     expect(new ColorGradeEffect().getFragmentShader()).toContain('max(color, vec3(0.0))')
   })
 
@@ -193,13 +202,15 @@ describe('ColorGradeEffect', () => {
 })
 
 describe('Проводка конфига в конвейер', () => {
-  it('все девять ручек доезжают до эффектов внутри собранных пассов', async () => {
-    // Конфиг подменяется зондом: все девять значений отличаются от дефолтов
+  it('настройки доезжают до эффектов внутри собранных пассов', async () => {
+    // Конфиг подменяется зондом: все значения отличаются от дефолтов
     // конструкторов, поэтому удаление ЛЮБОЙ строки config('grading.*') в
     // Postprocessing.ts роняет эффект на дефолт и красит тест
     const probe = {
       grading: {
         exposure: 0.37,
+        midtoneExposure: 0.18,
+        highlightExposure: -0.75,
         temperature: 4123,
         tint: 0.29,
         contrast: 1.23,
@@ -224,6 +235,8 @@ describe('Проводка конфига в конвейер', () => {
       const grade = passEffects(ldrPass).find((e: Effect): boolean => e.name === 'ColorGradeEffect') as ColorGradeEffect
 
       expect(exposure.exposure).toBe(probe.grading.exposure)
+      expect(exposure.uniforms.get('midtoneExposure')?.value).toBe(probe.grading.midtoneExposure)
+      expect(exposure.uniforms.get('highlightExposure')?.value).toBe(probe.grading.highlightExposure)
       expect(exposure.temperature).toBe(probe.grading.temperature)
       expect(exposure.tint).toBe(probe.grading.tint)
       expect(grade.contrast).toBe(probe.grading.contrast)

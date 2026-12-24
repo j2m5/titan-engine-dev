@@ -52,12 +52,12 @@ export interface LensFlareConfig {
 }
 
 /**
- * Фотографичная оптика с заметными отражениями внутри объектива; анаморфный штрих
- * выключен. Калибровка формы и относительной энергии призраков — в flareGhosts.ts.
+ * Слабые отражения внутри объектива, анаморфный штрих выключен.
+ * Калибровка формы и относительной энергии призраков — в flareGhosts.ts.
  */
 export const lensFlare: LensFlareConfig = {
   lensFlare: {
-    intensity: 0.14,
+    intensity: 0.046,
     ghostAmount: 1,
     ghostVignette: 2,
     ghostChromatic: 1,

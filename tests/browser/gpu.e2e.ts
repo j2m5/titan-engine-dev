@@ -15,6 +15,7 @@ const probes: { title: string; path: string; name: string; args?: unknown[] }[] 
   { title: 'boulder linear shadow depth', path: 'terrain/boulderShadows', name: 'checkBoulderShadowDepth' },
   { title: 'atmosphere output', path: 'graphic/atmosphereOutput', name: 'checkAtmosphereOutput' },
   { title: 'terminal HDR output', path: 'graphic/terminalEffects', name: 'checkTerminalEffects' },
+  { title: 'frame grading', path: 'graphic/grading', name: 'checkGrading' },
   { title: 'volume MSAA batch', path: 'graphic/volumeBatch', name: 'checkVolumeBatch' },
   { title: 'front volume MSAA batch', path: 'graphic/volumeBatch', name: 'checkVolumeBatch', args: [true] },
   { title: 'volume reflection order', path: 'graphic/volumeOrder', name: 'checkVolumeReflectionOrder' },

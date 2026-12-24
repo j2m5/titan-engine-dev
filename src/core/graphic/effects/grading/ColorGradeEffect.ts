@@ -7,10 +7,9 @@ import { SRGBColorSpace, Uniform, Vector3 } from 'three'
  * (опора 0.5, границы окон) заданы в ЭКРАННЫХ, sRGB-кодированных величинах,
  * поэтому эффект объявляет `inputColorSpace = SRGBColorSpace` — фреймворк сам
  * кодирует вход и раскодирует выход. Без объявления опора 0.5 попадала бы на
- * 188/255 экрана, а всё ниже 32/255 срезалось клампом в ноль.
+ * 188/255 экрана, а границы защиты теней сдвинулись бы к средним тонам.
  *
- * Экспозиция и баланс белого сюда не входят — они свойства съёмки и
- * применяются до кривой (см. `ExposureEffect`).
+ * Экспозиция и баланс белого применяются до AgX (см. `ExposureEffect`).
  *
  * Собственная `gradeLuminance` вместо функции из пролога: веса должны быть
  * видны здесь же, их правка не должна зависеть от версии three.
@@ -27,10 +26,20 @@ const fragmentShader = /* glsl */ `
     return dot(color, vec3(0.2126, 0.7152, 0.0722));
   }
 
-  void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
-    vec3 color = inputColor.rgb;
+  // S-кривая сохраняет чёрный, середину и белый. У 0.5 её наклон равен
+  // contrast. Плавное включение от 0.015 бережёт слабые детали неба.
+  vec3 gradeContrast(const in vec3 color) {
+    float y = clamp(gradeLuminance(color), 0.0, 1.0);
+    float strength = 2.0 * (clamp(contrast, 0.0, 1.5) - 1.0);
+    float delta = strength * smoothstep(0.015, 0.22, y) * (2.0 * y - 1.0) * (1.0 - y);
+    // Ограничиваем усиление по самому яркому каналу, сохраняя соотношение RGB.
+    float peak = max(color.r, max(color.g, color.b));
+    float headroom = max(0.0, 1.0 / max(peak, 0.0001) - 1.0);
+    return color * (1.0 + min(delta, headroom));
+  }
 
-    color = (color - 0.5) * contrast + 0.5;
+  void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
+    vec3 color = gradeContrast(inputColor.rgb);
     color = mix(vec3(gradeLuminance(color)), color, saturation);
 
     // Подъём теней аддитивный: умножением тень к оттенку не увести — ноль

@@ -15,6 +15,7 @@ import {
   type WebGLRenderer
 } from 'three'
 
+import { lensFlare } from '@/config/lensFlare'
 import { AnamorphicStreakMaterial } from './AnamorphicStreakMaterial'
 import { DownsampleThresholdMaterial } from './DownsampleThresholdMaterial'
 import { LocalContrastMaterial } from './LocalContrastMaterial'
@@ -79,7 +80,7 @@ export const lensFlareEffectOptionsDefaults = {
   resolutionScale: 0.5,
   width: Resolution.AUTO_SIZE,
   height: Resolution.AUTO_SIZE,
-  intensity: 0.14,
+  intensity: lensFlare.lensFlare.intensity,
   ghostAmount: 1,
   ghostVignette: 2,
   ghostChromatic: 1,

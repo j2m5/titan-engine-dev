@@ -145,8 +145,7 @@ export function checkStellarBloom(): { results: BloomMeasurement[] } {
             const maxAdditionToPeak = maxAddition / peak
             const key = `${fixture.name}, DPR ${pixelRatio}, coverage ${coverage}`
             results.push({ name: fixture.name, pixelRatio, coverage, cornerToPeak, maxDimming, maxAdditionToPeak, exteriorGlow })
-            // Принятый bloom (7 уровней, intensity 0.6): фон до 2%, добавка до 60% пика.
-            // SwiftShader: максимумы 1.66% и 55.6%; бюджеты оставляют запас для других GPU.
+            // Сохраняем верхние границы засветки для разных GPU при ослабленном гало.
             if (cornerToPeak > 0.02) failures.push(`${key}: background ${cornerToPeak} > 0.02`)
             // Допуск затемнения 0.2% по-прежнему покрывает только half-float округление.
             if (maxDimming > 0.002) failures.push(`${key}: dimming ${maxDimming} > 0.002`)

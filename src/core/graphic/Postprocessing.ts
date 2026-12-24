@@ -64,7 +64,7 @@ export const BLOOM_OPTIONS = {
   mipmapBlur: true,
   luminanceThreshold: 1,
   luminanceSmoothing: 0.0025,
-  intensity: 0.6
+  intensity: 0.36
 } as const
 
 // A/B-сравнение кривой: заменить mode на ToneMappingMode.ACES_FILMIC
@@ -122,6 +122,8 @@ function createColorEffects(): readonly [readonly Effect[], readonly Effect[]] {
 
   const exposureEffect: ExposureEffect = new ExposureEffect({
     exposure: config('grading.exposure'),
+    midtoneExposure: config('grading.midtoneExposure'),
+    highlightExposure: config('grading.highlightExposure'),
     temperature: config('grading.temperature'),
     tint: config('grading.tint')
   })
