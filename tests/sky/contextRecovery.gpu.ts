@@ -1,4 +1,4 @@
-import { FloatType, PerspectiveCamera, RawShaderMaterial, Scene, WebGLRenderer, WebGLRenderTarget } from 'three'
+import { FloatType, PerspectiveCamera, RawShaderMaterial, Scene, Uniform, WebGLRenderer, WebGLRenderTarget } from 'three'
 import { GaiaSky } from '@/core/sky/GaiaSky'
 import { createGaiaSkyUniforms, type GaiaSkyUniforms } from '@/core/sky/gaiaSkyUniforms'
 import { gaiaTileByteLength, gaiaTiles, splitGaiaTile, type GaiaTile } from '@/core/sky/gaiaTiles'
@@ -109,10 +109,17 @@ export async function checkGaiaContextRecovery(): Promise<unknown> {
     document.body.appendChild(renderer.domElement)
     await sky.start()
     const before = captureSky(renderer, uniforms)
-    for (const capture of before) {
+    const full = captureSky(renderer, { ...uniforms, uGaiaStarGain: new Uniform(1) })
+    for (const [i, capture] of before.entries()) {
       const starChannel = capture.mode === 'fine' ? 1 : 2
       if (!(capture.mean[0] > 0 && capture.mean[starChannel] > 0) || capture.pixels.some(value => !Number.isFinite(value))) {
         throw new Error(`Initial Gaia fixture is empty or invalid: ${JSON.stringify({ mode: capture.mode, face: capture.face, mean: capture.mean })}`)
+      }
+      // The fixture is below the soft ceiling. Only the star channel should change.
+      const starRatio = capture.mean[starChannel] / full[i].mean[starChannel]
+      const galaxyDelta = Math.abs(capture.mean[0] - full[i].mean[0])
+      if (!(Math.abs(starRatio - 0.7) <= 1e-4 && galaxyDelta <= 1e-6)) {
+        throw new Error(`Gaia ${capture.mode} face ${capture.face}: star ratio ${starRatio}, galaxy delta ${galaxyDelta}`)
       }
     }
     results.push({

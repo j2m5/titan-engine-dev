@@ -16,6 +16,7 @@ const gaiaUniforms = `
   uniform mat3 uGaiaOrientation;
   uniform float uGaiaMinLod;
   uniform float uGaiaExposure;
+  uniform float uGaiaStarGain;
   uniform float uGaiaStarCeiling;
 `
 
@@ -35,12 +36,13 @@ const gaiaFunctions = `
     return y > uGaiaStarCeiling ? color * (uGaiaStarCeiling * (1.0 + log(y / uGaiaStarCeiling)) / y) : color;
   }
 
-  // Звёзды в отпечатке пикселя (порт DefaultStarColor), scale — экспозиция на
-  // площадь пикселя. Звезда — точка с треугольным весом в экранных пикселях,
+  // Звёзды в отпечатке пикселя (порт DefaultStarColor).
+  // Звезда — точка с треугольным весом в экранных пикселях,
   // позиция в текселе — хеш битов её цвета. Потолок — на звезду ДО раскладки по
   // пикселям: иначе энергия яркой звезды зависела бы от субпиксельной позиции и
   // свечение блума дышало бы при повороте. Грубые уровни — средние, уже яркость
-  vec3 gaiaStars(vec3 dir, vec3 dxDir, vec3 dyDir, float scale) {
+  vec3 gaiaStars(vec3 dir, vec3 dxDir, vec3 dyDir, float amplification, float pixelArea) {
+    float starExposure = uGaiaExposure * uGaiaStarGain;
     vec3 absDir = abs(dir);
     float maxComp = max(absDir.x, max(absDir.y, absDir.z));
     // Наибольшая компонента — в z; обе перестановки самообратны
@@ -65,8 +67,9 @@ const gaiaFunctions = `
     vec3 result = vec3(0.0);
     if (lod > GAIA_MAX_FOOTPRINT_LOD || abs(det) <= 1e-6 * dot(dUv, dUv)) {
       // Исходное направление — у Брунетона здесь переставленное
-      result = textureGrad(uGaiaStarsCoarse, dir, dxDir, dyDir).rgb * uGaiaExposure;
+      result = textureGrad(uGaiaStarsCoarse, dir, dxDir, dyDir).rgb * starExposure;
     } else {
+      float scale = starExposure * amplification / pixelArea;
       float lodWidth = (0.5 * GAIA_CUBE_SIZE) / exp2(lod);
       mat2 toScreenPixels = inverse(mat2(dxUv, dyUv));
       ivec2 ij0 = ivec2(floor((uv - dUv) * lodWidth));
@@ -104,7 +107,7 @@ const gaiaFunctions = `
     float amplification = min(omega / max(omegaPrime, 1e-30), 1e6);
     // Поток звёзд → яркость: площадь пикселя в текселях, не меньше одного
     float pixelArea = max(omega * GAIA_TEXEL_AREA_INV, 1.0);
-    return (galaxy * uGaiaExposure + gaiaStars(d, dx, dy, uGaiaExposure * amplification / pixelArea))
+    return (galaxy * uGaiaExposure + gaiaStars(d, dx, dy, amplification, pixelArea))
       * uSkyAtmosphereVisibility;
   }
 

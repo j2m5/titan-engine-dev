@@ -72,11 +72,11 @@ describe('SkySample: общий чанк неба', () => {
       expect(code.slice(code.indexOf('vec3 sampleSky('))).not.toContain('gaiaCeiling(')
     })
 
-    it('экспозиция — у галактики, у звёзд через scale (с усилением) и у грубых уровней', () => {
+    it('линза усиливает точечные звёзды после настройки их потока, галактика сохраняет общую экспозицию', () => {
       const code = stripComments(functions)
       expect(code).toContain('galaxy * uGaiaExposure')
-      expect(code).toContain('uGaiaExposure * amplification / pixelArea')
-      expect(code).toContain('textureGrad(uGaiaStarsCoarse, dir, dxDir, dyDir).rgb * uGaiaExposure')
+      expect(code).toContain('uGaiaExposure * uGaiaStarGain')
+      expect(code).toContain('starExposure * amplification / pixelArea')
     })
 
     it('контракт линзы: sampleSkyLensed(луч, производные луча, производные пикселя); sampleSky — обёртка', () => {
@@ -143,6 +143,7 @@ describe('SkySample: общий чанк неба', () => {
       const a = createSkyUniforms('gaia')
       const b = createSkyUniforms('gaia')
       expect(a.uGaiaMinLod).toBe(gaiaSkyUniforms.uGaiaMinLod)
+      expect(a.uGaiaStarGain).toBe(gaiaSkyUniforms.uGaiaStarGain)
       expect(b.uGaiaGalaxy).toBe(a.uGaiaGalaxy)
     })
 

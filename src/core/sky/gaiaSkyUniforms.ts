@@ -12,6 +12,7 @@ export interface GaiaSkyUniforms {
   /** Наименьший полностью загруженный уровень; GAIA_LEVELS — ничего */
   uGaiaMinLod: Uniform<number>
   uGaiaExposure: Uniform<number>
+  uGaiaStarGain: Uniform<number>
   uGaiaStarCeiling: Uniform<number>
 }
 
@@ -23,6 +24,7 @@ export function createGaiaSkyUniforms(): GaiaSkyUniforms {
     uGaiaOrientation: new Uniform(SCENE_TO_GALACTIC.clone()),
     uGaiaMinLod: new Uniform(GAIA_LEVELS),
     uGaiaExposure: new Uniform(2 ** config('background.gaia.exposureStops')),
+    uGaiaStarGain: new Uniform(config('background.gaia.starGain')),
     uGaiaStarCeiling: new Uniform(config('background.gaia.starCeiling'))
   }
 }

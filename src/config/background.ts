@@ -23,8 +23,10 @@ export interface BackgroundConfig {
     /** Из VITE_SKY_SOURCE, смена — пересборкой; грузится только выбранный источник */
     source: BackgroundSource
     gaia: {
-      /** Сдвиг яркости неба Gaia в стопах; пропорции звёзд и полосы — из данных */
+      /** Общая экспозиция звёзд и Млечного Пути в стопах */
       exposureStops: number
+      /** Доля исходного потока каталожных звёзд до мягкого потолка */
+      starGain: number
       /**
        * Мягкий потолок яркости одной звезды до раскладки по пикселям:
        * выше — логарифм. Ограничивает вклад ярчайших звёзд в призраки
@@ -67,6 +69,7 @@ export const background: BackgroundConfig = {
     source: resolveBackgroundSource(import.meta.env.VITE_SKY_SOURCE),
     gaia: {
       exposureStops: -5,
+      starGain: 0.7,
       // Сириус без линзы: ≤ 64 px·яркость сверх порога 1 при 1080p и FOV 50°
       starCeiling: 13
     },

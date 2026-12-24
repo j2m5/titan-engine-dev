@@ -106,6 +106,12 @@ const idOf = (call: Call): number => (call.bound as { id: number }).id
 afterEach(() => vi.restoreAllMocks())
 
 describe('gaiaSkyUniforms', () => {
+  it('приглушает звёзды до 70% при исходной экспозиции галактики', () => {
+    const uniforms = createGaiaSkyUniforms()
+    expect(uniforms.uGaiaExposure.value).toBe(2 ** -5)
+    expect(uniforms.uGaiaStarGain).toMatchObject({ value: 0.7 })
+  })
+
   it('значения из конфига: экспозиция 2^стопов, потолок, ориентация, уровень «ничего»', () => {
     const uniforms = createGaiaSkyUniforms()
     expect(uniforms.uGaiaExposure.value).toBe(2 ** config('background.gaia.exposureStops'))
