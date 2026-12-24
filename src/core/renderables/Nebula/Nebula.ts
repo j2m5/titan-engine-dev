@@ -8,7 +8,8 @@ import { IMPOSTOR_FRAME_FILL, NebulaView, selectLOD } from '@/core/renderables/N
 import { tinyDensityTexture } from './volume/tinyDensityTexture'
 import type { DepthVolumeRegistry } from '@/core/services/DepthVolumeRegistry'
 
-const REBAKE_ANGLE = 0.15 // rad (~8.6°): rebake the impostor past this view-dir change
+const MAX_VIEW_DRIFT = 0.15
+const REBAKE_DRIFT_PX = 3
 const IMPOSTOR_RESOLUTION = 512
 
 /**
@@ -30,6 +31,8 @@ class Nebula extends Object3D {
   private readonly densityJob = {}
   private readonly impostorJob = {}
   private desiredBlend = 1
+  private viewTolerance = MAX_VIEW_DRIFT
+  private refreshedWhileMoving = false
   private bakeFailed = false
   private disposed = false
   private readonly boundingRadius: number
@@ -155,6 +158,7 @@ class Nebula extends Object3D {
 
   private clearTextures(): void {
     this.impostorWeight = 0
+    this.refreshedWhileMoving = false
     this.volume.material.setBakedDensityTexture(this.tinyDensity)
     this.volume.material.uniforms.uImpostorMap.value = null
     this.volume.material.uniforms.uLodBlend.value = 1
@@ -178,6 +182,7 @@ class Nebula extends Object3D {
     }
     if (adaptive && (!this.visible || !this.view.inView(camera, this._center, this.boundingRadius * this.volume.boundingRadius))) {
       this.volume.visible = false
+      this.refreshedWhileMoving = false
       // Density is view-independent. Keep completed slices, but let visible
       // clouds use the queue until this one re-enters the frame.
       if (this.densityPending) this.bakeQueue.cancel(this.densityJob)
@@ -191,7 +196,12 @@ class Nebula extends Object3D {
     this.volume.visible = true
     const moving = adaptive && this.view.moving(camera, this._center, this._cameraWorld, this.boundingRadius)
     const u = this.volume.material.uniforms
-    const steps = moving ? Math.min(48, q.maxSteps) : q.maxSteps
+    if (!moving) this.refreshedWhileMoving = false
+    // A reduced, baked field can resolve thin sheets even in flight. Cutting
+    // samples when the camera starts moving exposes noise just as history resets.
+    const guided = q.resolutionScale < 1 && this.volume.material.guidedSampling
+    const motionSteps = this.params.morphology === 'diffuse' ? 48 : Math.min(80, Math.round(48 / q.resolutionScale))
+    const steps = moving ? Math.min(guided ? 96 : motionSteps, q.maxSteps) : q.maxSteps
     const lightSteps = moving ? Math.min(4, q.lightSteps) : q.lightSteps
     if (steps !== u.uMaxSteps.value || lightSteps !== u.uLightSteps.value) this.volume.material.temporalRevision++
     u.uMaxSteps.value = steps
@@ -203,8 +213,14 @@ class Nebula extends Object3D {
     this.ensureBakers()
     const baker = this.baker
     // Finish density first: every tile in an impostor must see the same field.
-    const stale = !baker || baker.shouldRebake(this._center, this._cameraWorld, REBAKE_ANGLE)
-    if (blend < 1 && baker && !this.densityPending && !baker.pending && stale) {
+    // Align fine strands in the transition band without continuously
+    // refreshing subpixel clouds. Use the same tolerance on the final tile.
+    this.viewTolerance = Math.min(MAX_VIEW_DRIFT, REBAKE_DRIFT_PX / Math.max(1, radius))
+    const stale = !baker || baker.shouldRebake(this._center, this._cameraWorld, this.viewTolerance)
+    // Respond immediately to a jump. If the camera keeps moving, use the
+    // live volume until it settles instead of baking already obsolete views.
+    if (blend < 1 && baker && !this.densityPending && !baker.pending && stale && !this.refreshedWhileMoving) {
+      this.refreshedWhileMoving = moving
       baker.begin(this.volume, camera, this._center, this.boundingRadius)
       this.bakeQueue.enqueue(this.impostorJob, () => this.stepImpostor(baker))
     }
@@ -250,7 +266,7 @@ class Nebula extends Object3D {
       u.uLodBlend.value = this.bakeFailed ? 1 : prevBlend
     }
     // The camera may have moved again since the first tile was submitted.
-    if (complete) this.applyBlend(baker.shouldRebake(this._center, this._cameraWorld, REBAKE_ANGLE))
+    if (complete) this.applyBlend(baker.shouldRebake(this._center, this._cameraWorld, this.viewTolerance))
     return complete
   }
 

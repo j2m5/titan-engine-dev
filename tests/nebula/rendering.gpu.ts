@@ -1,10 +1,12 @@
 import {
-  Color, Data3DTexture, DataTexture, DataUtils, FloatType, HalfFloatType, PerspectiveCamera, RedFormat, Scene, Vector2, Vector3,
+  Color, Data3DTexture, DataTexture, DataUtils, FloatType, HalfFloatType, Object3D, PerspectiveCamera, RedFormat, Scene, Vector2, Vector3,
   WebGL3DRenderTarget, WebGLRenderer, WebGLRenderTarget
 } from 'three'
 import { mergeNebulaParams, type DeepPartial, type NebulaParams } from '@/core/renderables/Nebula/NebulaParams'
 import { NebulaVolume } from '@/core/renderables/Nebula/volume/NebulaVolume'
 import { NebulaDensityBaker } from '@/core/renderables/Nebula/volume/NebulaDensityBaker'
+import { tinyDensityTexture } from '@/core/renderables/Nebula/volume/tinyDensityTexture'
+import { IMPOSTOR_FRAME_FILL } from '@/core/renderables/Nebula/volume/lod'
 import { ImpostorBaker } from '@/core/renderables/Nebula/volume/ImpostorBaker'
 import { DEPTH_VOLUME_LAYER } from '@/core/graphic/passes/DepthVolume'
 import { Nebula } from '@/core/renderables/Nebula'
@@ -16,13 +18,13 @@ import { fromAstronomicalUnits } from '@/core/helpers/scaling'
 
 const SIZE = 64
 
-function capture(renderer: WebGLRenderer, scene: Scene, camera: PerspectiveCamera, requireSignal = true): Float32Array {
-  const target = new WebGLRenderTarget(SIZE, SIZE, { type: HalfFloatType })
+function capture(renderer: WebGLRenderer, scene: Scene, camera: PerspectiveCamera, requireSignal = true, size = SIZE): Float32Array {
+  const target = new WebGLRenderTarget(size, size, { type: HalfFloatType })
   try {
     renderer.setRenderTarget(target)
     renderer.render(scene, camera)
-    const half = new Uint16Array(SIZE * SIZE * 4)
-    renderer.readRenderTargetPixels(target, 0, 0, SIZE, SIZE, half)
+    const half = new Uint16Array(size * size * 4)
+    renderer.readRenderTargetPixels(target, 0, 0, size, size, half)
     if (renderer.getContext().getError()) throw new Error('Nebula: WebGL error during capture')
     const pixels = Float32Array.from(half, value => DataUtils.fromHalfFloat(value))
     if (pixels.some(value => !Number.isFinite(value) || value < 0)) throw new Error('Nebula: invalid HDR channel')
@@ -32,6 +34,161 @@ function capture(renderer: WebGLRenderer, scene: Scene, camera: PerspectiveCamer
     renderer.setRenderTarget(null)
     target.dispose()
   }
+}
+
+/** At the four-pixel handoff, integrated light matters more than exact texel positions. */
+export function checkNebulaDeferredLight(): number[] {
+  const renderer = new WebGLRenderer()
+  renderer.setClearColor(0, 0)
+  const camera = new PerspectiveCamera(50, 1, 0.01, 100)
+  camera.layers.enable(DEPTH_VOLUME_LAYER)
+  const scene = new Scene()
+  const baker = new NebulaDensityBaker(renderer, 128)
+  const ratios: number[] = []
+  const energy = () => capture(renderer, scene, camera).reduce((s, value, i) => s + (i % 4 === 3 ? 0 : value), 0)
+  try {
+    for (const id of [137, 138]) {
+      const params = nebulaParamsFromData(RenderingObjects.find(row => row.actorId === id)!.data)
+      const volume = new NebulaVolume(params)
+      const tiny = tinyDensityTexture(params)
+      scene.add(volume)
+      try {
+        const texture = baker.bake(params)
+        for (const direction of [new Vector3(0, 1, 1), new Vector3(1, 0, 0)]) {
+          camera.position.copy(direction).setLength(5)
+          camera.lookAt(0, 0, 0)
+          volume.material.setBakedDensityTexture(texture)
+          const reference = energy()
+          volume.material.setBakedDensityTexture(tiny)
+          ratios.push(energy() / reference)
+        }
+      } finally { scene.remove(volume); tiny.dispose(); disposeVolume(volume) }
+    }
+    if (!ratios.every(ratio => ratio > 0.75 && ratio < 1.25)) throw new Error(`Deferred gas light: ${ratios}`)
+    return ratios
+  } finally { baker.dispose(); renderer.dispose(); renderer.forceContextLoss() }
+}
+
+/**
+ * With the shock field and its colours held fixed, the shape affects only
+ * sample placement. Compare both paths to a dense reference.
+ */
+export function checkNebulaShellSampling(): number[] {
+  const renderer = new WebGLRenderer()
+  renderer.setClearColor(0, 0)
+  const camera = new PerspectiveCamera(50, 1, 0.01, 100)
+  camera.layers.enable(DEPTH_VOLUME_LAYER)
+  const scene = new Scene()
+  const baker = new NebulaDensityBaker(renderer, 128)
+  const params = nebulaParamsFromData(RenderingObjects.find(row => row.actorId === 143)!.data)
+  const volume = new NebulaVolume(params)
+  scene.add(volume)
+  try {
+    volume.material.setBakedDensityTexture(baker.bake(params))
+    const sample = (shape: 'shell' | 'ellipsoid', maxSteps: number) => {
+      volume.material.setUniformsFromParams(mergeNebulaParams({ shape, quality: { maxSteps } }, params))
+      return capture(renderer, scene, camera)
+    }
+    const ratios: number[] = []
+    for (const z of [2.4, 0.25]) {
+      camera.position.set(0.13, 0.1, z)
+      const reference = sample('ellipsoid', 256)
+      const linear = relativeError(reference, sample('ellipsoid', 64))
+      const focused = relativeError(reference, sample('shell', 64))
+      ratios.push(focused / linear)
+    }
+    if (!ratios.every(v => v < 0.85)) throw new Error(`Insufficient shell sampling gain: ${ratios}`)
+    return ratios
+  } finally { disposeVolume(volume); baker.dispose(); renderer.dispose(); renderer.forceContextLoss() }
+}
+
+/** Measure a small, rolled Crab against the same impostor integrated over
+ * each output pixel. The reference uses an independent, finer screen grid. */
+export function checkNebulaDistantSampling(): number {
+  const renderer = new WebGLRenderer()
+  renderer.setClearColor(0, 0)
+  const camera = new PerspectiveCamera(50, 1, 0.01, 100)
+  camera.layers.enable(DEPTH_VOLUME_LAYER)
+  camera.position.set(0, 4, 4)
+  camera.lookAt(0, 0, 0)
+  camera.rotateZ(0.31)
+  const scene = new Scene()
+  const params = nebulaParamsFromData(RenderingObjects.find(row => row.actorId === 143)!.data)
+  const volume = new NebulaVolume(params)
+  const field = new NebulaDensityBaker(renderer, 128)
+  const baker = new ImpostorBaker(renderer, 256)
+  try {
+    volume.material.setBakedDensityTexture(field.bake(params))
+    const texture = baker.bake(volume, camera, new Vector3(), 1)
+    const plane = new Object3D()
+    plane.scale.setScalar(1 / IMPOSTOR_FRAME_FILL)
+    plane.quaternion.copy(baker.orientation)
+    volume.setImpostor(texture, plane)
+    volume.material.uniforms.uLodBlend.value = 0
+    scene.add(volume)
+    const factor = 8, large = SIZE * factor
+    const dense = capture(renderer, scene, camera, true, large)
+    const far = capture(renderer, scene, camera)
+    const reference = new Float32Array(far.length)
+    for (let y = 0; y < large; y++) for (let x = 0; x < large; x++) {
+      const index = 4 * (Math.floor(y / factor) * SIZE + Math.floor(x / factor))
+      for (let c = 0; c < 3; c++) reference[index + c] += dense[4 * (y * large + x) + c] / (factor * factor)
+    }
+    let error = 0, signal = 0
+    for (let i = 0; i < far.length; i++) if (i % 4 !== 3) {
+      error += Math.abs(far[i] - reference[i])
+      signal += reference[i]
+    }
+    const ratio = error / signal
+    if (!(ratio < 0.08)) throw new Error(`Distant filament sampling error: ${ratio}`)
+    return ratio
+  } finally {
+    baker.dispose(); field.dispose(); disposeVolume(volume)
+    renderer.dispose(); renderer.forceContextLoss()
+  }
+}
+
+/** The flight budget must resolve thin emitting layers in a single frame,
+ * before temporal history or reduced-resolution reconstruction can help. */
+export function checkNebulaFlightSampling(): Record<string, number> {
+  const renderer = new WebGLRenderer()
+  renderer.setClearColor(0, 0)
+  const camera = new PerspectiveCamera(35, 1, 0.01, 100)
+  camera.layers.enable(DEPTH_VOLUME_LAYER)
+  const scene = new Scene()
+  const baker = new NebulaDensityBaker(renderer, 128)
+  const errors: Record<string, number> = {}
+  try {
+    for (const [id, eye, look] of [
+      [143, [0.32, 0.25, 1.1], [-0.03, 0.22, 0]],
+      [112, [0.24, -0.08, 0.64], [0.9, 0.63, 0.36]],
+      [115, [-0.08, 0.31, 1.056], [-0.32, 0.56, 0]],
+      [100, [0, 1.31, 1.79], [0, 0, 0]]
+    ] as const) {
+      const params = nebulaParamsFromData(RenderingObjects.find(row => row.actorId === id)!.data)
+      const volume = new NebulaVolume(params)
+      scene.add(volume)
+      try {
+        camera.position.fromArray(eye)
+        camera.lookAt(new Vector3().fromArray(look))
+        volume.material.setBakedDensityTexture(baker.bake(params))
+        const steps = volume.material.uniforms.uMaxSteps
+        steps.value = 256
+        const dense = capture(renderer, scene, camera)
+        steps.value = 80
+        const flight = capture(renderer, scene, camera)
+        // A smooth absorption channel can mask large errors in the light.
+        let error = 0, signal = 0
+        for (let i = 0; i < dense.length; i++) if (i % 4 !== 3) {
+          error += Math.abs(dense[i] - flight[i])
+          signal += dense[i]
+        }
+        errors[id] = error / signal
+      } finally { disposeVolume(volume) }
+    }
+    if (Object.values(errors).some(e => !Number.isFinite(e) || e > 0.05)) throw new Error(`Flight sampling error: ${JSON.stringify(errors)}`)
+    return errors
+  } finally { baker.dispose(); renderer.dispose(); renderer.forceContextLoss() }
 }
 
 /** A previous view turns edge-on while the new 16-tile impostor is unpublished. */
@@ -117,7 +274,8 @@ export function checkNebulaAbsorption(): { expectedAlpha: number; alphas: number
   const camera = new PerspectiveCamera(50, 1, 0.01, 100)
   camera.position.z = 3
   camera.layers.enable(DEPTH_VOLUME_LAYER)
-  const texture = new Data3DTexture(new Float32Array(8).fill(0.5), 2, 2, 2)
+  const field = new Float32Array(8).fill(0.5)
+  const texture = new Data3DTexture(field, 2, 2, 2)
   texture.format = RedFormat
   texture.type = FloatType
   texture.needsUpdate = true
@@ -133,6 +291,26 @@ export function checkNebulaAbsorption(): { expectedAlpha: number; alphas: number
     for (const steps of [8, 32, 128]) {
       volume.material.uniforms.uMaxSteps.value = steps
       alphas.push(capture(renderer, scene, camera)[center])
+    }
+    // A warped shell can extend outside either analytic boundary. Focusing
+    // samples must still integrate the complete path, even through the centre.
+    const filled = capture(renderer, scene, camera)
+    volume.material.setUniformsFromParams(mergeNebulaParams({
+      shape: 'shell', morphology: 'shock', density: 0.8, dust: { strength: 0 }, quality: { maxSteps: 32 }
+    }))
+    const weighted = capture(renderer, scene, camera)
+    for (let i = 3; i < weighted.length; i += 4) {
+      if (Math.abs(weighted[i] - filled[i]) > 0.001) throw new Error('Shell sampling changed the integration length')
+    }
+    // A very faint field exercises the shortened sampling budget. Scale
+    // extinction inversely to keep the optical thickness measurable.
+    field.fill(0.0023)
+    texture.needsUpdate = true
+    volume.material.uniforms.uDensityScale.value = 0.4 / field[0]
+    for (const steps of [8, 16, 19, 96, 255]) {
+      volume.material.uniforms.uMaxSteps.value = steps
+      const alpha = capture(renderer, scene, camera)[center]
+      if (Math.abs(alpha - expectedAlpha) > 0.001) throw new Error(`Incomplete sparse path at ${steps} steps: ${alpha}`)
     }
     volume.material.uniforms.uDensityScale.value = 0
     const empty = capture(renderer, scene, camera, false)

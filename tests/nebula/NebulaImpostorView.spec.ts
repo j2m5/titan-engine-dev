@@ -141,7 +141,9 @@ describe('Импостор туманности: ориентация квада
       const before = impostor.quaternion.clone()
       const volume = nebula.children[0] as NebulaVolume
       volume.onBeforeRender(fakeRenderer, new Scene(), rolledCamera, volume.geometry, volume.material, new Group())
-      expect(impostor.quaternion.angleTo(before)).toBe(0)
+      // Check the components exactly. acos(dot(q, q)) can be nonzero even
+      // for an unchanged quaternion when the squared norm rounds below one.
+      expect(impostor.quaternion.equals(before)).toBe(true)
     } finally { nebula.dispose() }
   })
 

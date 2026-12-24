@@ -50,6 +50,9 @@ test('native nebula GPU cost across quality settings', async ({ page }, testInfo
             const probe: Probe = await import(/* @vite-ignore */ modulePath)
             return probe.runCase(item, options, preview)
           }, { modulePath, item, options, preview: round === 0 && item.view === 'close' })
+          if (item.profile.name === 'current') {
+            expect(row.settings.map(s => s.quality)).toEqual(scene.original.map(s => s.quality))
+          }
           rows.push({ round, ...row })
           if (preview) await writeFile(`${directory}/${name}-${item.profile.name}.png`, Buffer.from(preview.split(',')[1], 'base64'))
           console.log(`${name}/${item.view}/${item.profile.name} round ${round + 1}: GPU p50=${row.gpuMs.p50.toFixed(3)} p95=${row.gpuMs.p95.toFixed(3)} ms`)

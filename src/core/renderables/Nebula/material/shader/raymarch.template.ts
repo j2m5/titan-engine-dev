@@ -1,7 +1,11 @@
 import { Color, IUniform, Matrix3, Matrix4, Uniform, Vector2, Vector3, Vector4 } from 'three'
 import { ShaderProps } from '@/core/materials/shaders/AbstractShader'
 import { nebulaNoiseChunk } from './chunks/NebulaNoise'
+import { nebulaShapeUniforms } from './chunks/NebulaMorphology'
 import { nebulaDensityChunk } from './chunks/NebulaDensity'
+import { nebulaDetailChunk } from './chunks/NebulaDetail'
+import { nebulaSamplingChunk } from './chunks/NebulaSampling'
+import { nebulaShellSamplingChunk } from './chunks/NebulaShellSampling'
 import { nebulaColorChunk } from './chunks/NebulaColor'
 import { nebulaUpsamplingChunk } from './chunks/NebulaUpsampling'
 import { NEBULA_BLUE_NOISE_SIZE } from '../blueNoiseData'
@@ -28,6 +32,7 @@ export function createNebulaUniforms(): Record<string, IUniform> {
     uStructureDirection: new Uniform(new Vector3(0, 1, 0)),
     uStructureStretch: new Uniform(1),
     uShape: new Uniform(0),
+    uMorphology: new Uniform(0),
     uInvAxis: new Uniform(new Vector3(1, 1, 1)),
     uShapeThickness: new Uniform(0.35),
     uShapeRotation: new Uniform(new Matrix3()),
@@ -133,6 +138,7 @@ export const nebulaRaymarchFragment = `
     // Complete RG8 field: exclude procedural noise from the compiled program,
     // including the secondary light march. The material selects this variant
     // only while a completed texture is bound.
+    ${nebulaShapeUniforms}
     uniform highp sampler3D uDensityTex;
     vec2 nebulaMedium(vec3 p) {
       return textureLod(uDensityTex, p * 0.5 + 0.5, 0.0).rg;
@@ -143,6 +149,9 @@ export const nebulaRaymarchFragment = `
     ${nebulaDensityChunk}
   #endif
   ${nebulaColorChunk}
+  ${nebulaDetailChunk}
+  ${nebulaShellSamplingChunk}
+  ${nebulaSamplingChunk}
 
   varying vec3 vLocalPos;
   uniform float uMaxSteps;
@@ -199,10 +208,37 @@ export const nebulaRaymarchFragment = `
     if (tf <= tn) return vec4(0.0);
 
     int steps = int(uMaxSteps);
-    float dt = (tf - tn) / uMaxSteps;
     bool temporalRay = uTemporalCapture > 0.5 && uSceneDepthEnabled > 0.5 &&
       texture(uSceneDepth, gl_FragCoord.xy / uResolution).r >= 1.0 - 1e-6;
-    float t = tn + dt * dither(gl_FragCoord.xy, temporalRay);
+    float jitter = dither(gl_FragCoord.xy, temporalRay);
+  #ifdef NEB_SAMPLE_FIELD
+    float cumulative[NEB_BINS];
+    float binSize = (tf - tn) / float(NEB_BINS);
+    float extra = 0.0;
+    float upper = uMaxSteps;
+    float spacing = (tf - tn) / uMaxSteps;
+    if (steps > NEB_BINS) {
+      float total = nebSampleDistribution(roLocal + rdLocal * tn, rdLocal * binSize, cumulative);
+      // Reserve a step per bin so an inverse lookup crosses at most one
+      // boundary. A nearly empty ray keeps at least half the extra steps.
+      float bins = float(NEB_BINS);
+      extra = (uMaxSteps - bins) / max(total, 2.0 * bins);
+      steps = min(steps, int(ceil(bins + total * extra)));
+      upper = 1.0 + cumulative[0] * extra;
+      spacing = binSize / upper;
+    }
+    int bin = 0;
+    float lower = 0.0;
+  #elif defined(NEB_SHELL_SAMPLING)
+    vec4 intervals = nebShellIntervals(roLocal + rdLocal * tn, rdLocal, tf - tn);
+    float sampleStep = (tf - tn + intervals.z + intervals.w) / uMaxSteps;
+  #endif
+  #if defined(NEB_SAMPLE_FIELD) || defined(NEB_SHELL_SAMPLING)
+    float previous = 0.0;
+  #else
+    float dt = (tf - tn) / uMaxSteps;
+    float t = tn + dt * jitter;
+  #endif
 
     float transmittance = 1.0;
     float alpha = 0.0;
@@ -211,6 +247,26 @@ export const nebulaRaymarchFragment = `
     float positionWeight = 0.0;
     for (int i = 0; i < 256; i++) {
       if (i >= steps) break;
+    #ifdef NEB_SAMPLE_FIELD
+      // Invert the continuous cumulative distribution at step boundaries.
+      // Rounding a count per bin would move a whole row of samples at once.
+      float s = float(i + 1);
+      if (s > upper && bin < NEB_BINS - 1) {
+        bin++;
+        lower = upper;
+        upper = float(bin + 1) + cumulative[bin] * extra;
+        spacing = binSize / (upper - lower);
+      }
+      // Include the fractional last cell without integrating beyond the hit.
+      float edge = i + 1 == steps ? tf - tn : float(bin) * binSize + (s - lower) * spacing;
+    #elif defined(NEB_SHELL_SAMPLING)
+      float edge = nebShellEdge(float(i + 1) * sampleStep, intervals);
+    #endif
+    #if defined(NEB_SAMPLE_FIELD) || defined(NEB_SHELL_SAMPLING)
+      float dt = edge - previous;
+      float t = tn + previous + dt * jitter;
+      previous = edge;
+    #endif
       vec3 p = roLocal + rdLocal * t;
       vec2 medium = nebulaMedium(p);
       float gas = medium.r * uDensityScale;
@@ -231,7 +287,10 @@ export const nebulaRaymarchFragment = `
         }
         float scatter = nebulaStarLight(p, rdLocal);
         vec3 source = dust * nebulaDustColor(scatter);
-        if (gas > 0.0) source += gas * nebulaGasColor(medium.r, p, scatter) * uEmissiveIntensity;
+        if (gas > 0.0) {
+          float emission = uEmissiveIntensity * nebFineEmission(p, vec2(medium.r, min(dust, 1.0)), t);
+          source += gas * nebulaGasColor(medium.r, p, scatter, dust) * emission;
+        }
         if (temporalRay) {
           // Extinction covers black dust; radiance covers transparent emission.
           float contribution = transmittance * (a + max(source.r, max(source.g, source.b)) * weight);
@@ -244,7 +303,9 @@ export const nebulaRaymarchFragment = `
         transmittance = 1.0 - alpha;
         if (transmittance < 0.01) break;
       }
+    #if !defined(NEB_SHELL_SAMPLING) && !defined(NEB_SAMPLE_FIELD)
       t += dt;
+    #endif
     }
     if (positionWeight > 1e-8) representative = vec4(positionSum / positionWeight, 1.0);
     return vec4(accum, alpha);
@@ -255,12 +316,18 @@ export const nebulaRaymarchFragment = `
     // This reproduces its orientation without rotating the texture with camera roll.
     vec3 origin = (uLocalToImpostor * vec4(ro, 1.0)).xyz;
     vec3 direction = mat3(uLocalToImpostor) * rd;
-    if (abs(direction.z) < 1e-6) return vec4(0.0);
-    float t = -origin.z / direction.z;
-    if (t < 0.0 || t > sceneDepthRayT(mat3(modelViewMatrix) * rd)) return vec4(0.0);
+    float t = abs(direction.z) < 1e-6 ? -1.0 : -origin.z / direction.z;
     vec2 uv = (origin.xy + direction.xy * t) * 0.5 + 0.5;
+    // A distant pixel can span many texels. Integrate its projected footprint
+    // including camera roll, with derivatives taken before depth/edge rejection.
+    vec2 dx = dFdx(uv) / 3.0, dy = dFdy(uv) / 3.0;
+    if (t < 0.0 || t > sceneDepthRayT(mat3(modelViewMatrix) * rd)) return vec4(0.0);
     if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec4(0.0);
-    return texture(uImpostorMap, uv);
+    vec4 sum = vec4(0.0);
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+      sum += textureLod(uImpostorMap, uv + float(x) * dx + float(y) * dy, 0.0);
+    }
+    return sum / 9.0;
   }
 
   void main() {

@@ -164,6 +164,60 @@ describe('temporal depth volumes', () => {
     } finally { pass.dispose(); s.dispose() }
   })
 
+  it.each([[1920, 1080, 1440, 810], [2560, 1440, 1920, 1080], [3840, 2160, 1920, 1080]])(
+    'keeps the first shell accumulating after its bake at %i × %i',
+    (width, height, expectedWidth, expectedHeight) => {
+      const s = setup()
+      const shell = new NebulaVolume(mergeNebulaParams({
+        shape: 'shell', morphology: 'shock',
+        quality: { adaptive: true, temporalBlend: 0.9, resolutionScale: 0.75 }
+      }))
+      const density = new Texture()
+      try {
+        s.size.set(width, height)
+        s.output.setSize(width, height)
+        // The small inner glow already has a history while the outer shell bakes.
+        s.frame([shell, s.volume])
+        shell.material.setBakedDensityTexture(density)
+        s.frame([shell, s.volume])
+        s.frame([shell, s.volume])
+        const capture = s.draws.find(draw => draw.object === shell)!
+        expect([capture.target!.width, capture.target!.height]).toEqual([expectedWidth, expectedHeight])
+        expect(capture.phase).toBe(0.5)
+        expect(s.draws).toHaveLength(width === 1920 ? 6 : 5)
+      } finally {
+        shell.dispose(); shell.geometry.dispose(); shell.material.dispose(); density.dispose(); s.dispose()
+      }
+    }
+  )
+
+  it('keeps the reduced 4K viewport stable through LOD blending without overriding manual resolution', () => {
+    const s = setup()
+    const params = mergeNebulaParams({ quality: { adaptive: true, temporalBlend: 0.9, resolutionScale: 0.75 } })
+    const cloud = new NebulaVolume(params)
+    const density = new Texture()
+    cloud.material.setBakedDensityTexture(density)
+    const captureWidth = () => {
+      s.frame([cloud])
+      return s.draws[0].target!.width
+    }
+    try {
+      s.size.set(3840, 2160)
+      s.output.setSize(3840, 2160)
+      cloud.material.uniforms.uLodBlend.value = 0.75
+      expect(captureWidth()).toBe(1920)
+      cloud.material.uniforms.uLodBlend.value = 1
+      expect(captureWidth()).toBe(1920)
+      params.quality.forceLOD = 'raymarch'
+      expect(captureWidth()).toBe(2880)
+      params.quality.forceLOD = 'auto'
+      params.quality.temporalBlend = 0
+      expect(captureWidth()).toBe(2880)
+    } finally {
+      cloud.dispose(); cloud.geometry.dispose(); cloud.material.dispose(); density.dispose(); s.dispose()
+    }
+  })
+
   it('bounds history memory across volumes and reuses capacity when one leaves', () => {
     const s = setup(0.85, 0.5, 40 * 40 * 32)
     const second = new NebulaVolume(mergeNebulaParams({ quality: { resolutionScale: 0.5, temporalBlend: 0.85 } }))

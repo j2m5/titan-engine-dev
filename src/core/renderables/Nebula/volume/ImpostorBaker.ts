@@ -22,7 +22,7 @@ import { DEPTH_VOLUME_LAYER } from '@/core/graphic/passes/DepthVolume'
  * Bakes the raymarched volume into a render target from the current view direction,
  * so the far-LOD billboard can display it cheaply. Self-contained: owns its own RT
  * and bake camera, renders the volume standalone (no scene/postprocessing changes).
- * Rebakes only when the view direction changed past a threshold (the form is static).
+ * Refreshes when a new direction or distance would shift visible features.
  */
 class ImpostorBaker {
   private target: WebGLRenderTarget
@@ -40,7 +40,17 @@ class ImpostorBaker {
   private nextTile = 0
   private tileSize = 128
 
-  private static readonly BAKE_FOV = 45
+  private lastRadius = 0
+  private lastPerspective = 0
+  private pendingRadius = 0
+  private pendingPerspective = 0
+
+  // Radius / eye distance controls the relative magnification of front and
+  // back filaments. Stay outside the volume, and cap far-away captures before
+  // subtracting nearly equal floats in the local ray starts losing precision.
+  private perspective(radius: number, distance: number): number {
+    return MathUtils.clamp(radius / distance, 1 / 128, 1 / 2.4)
+  }
 
   public constructor(
     private readonly renderer: WebGLRenderer,
@@ -55,7 +65,7 @@ class ImpostorBaker {
       depthBuffer: false
     })
     this.staging = this.target.clone()
-    this.bakeCamera = new PerspectiveCamera(ImpostorBaker.BAKE_FOV, 1, 0.01, 100)
+    this.bakeCamera = new PerspectiveCamera()
     // The volume sits on the DepthVolumePass layer, invisible to a default camera;
     // the bake renders it standalone and must see that layer. No scene depth is
     // bound here, so the marcher runs uncut (uSceneDepthEnabled = 0).
@@ -79,13 +89,17 @@ class ImpostorBaker {
     this.pendingVolume = null
   }
 
-  /** True if no bake yet, or the view direction has rotated past the threshold. */
-  public shouldRebake(center: Vector3, cameraPosition: Vector3, thresholdRad: number): boolean {
+  /** True when no image is ready or the estimated drift exceeds the allowed fraction of the radius. */
+  public shouldRebake(center: Vector3, cameraPosition: Vector3, tolerance: number): boolean {
     if (!this.baked) return true
     this.viewDir.subVectors(cameraPosition, center)
-    if (this.viewDir.lengthSq() < 1e-12) return false
-    this.viewDir.normalize()
-    return this.lastDir.angleTo(this.viewDir) > thresholdRad
+    const distance = this.viewDir.length()
+    if (distance < 1e-6) return false
+    // At first order the radial shift is x*z times the perspective change.
+    // |x*z| peaks at 1/2 on a unit sphere. A straight flight changes this
+    // even when the angle to the centre is exactly zero.
+    const parallax = 0.5 * Math.abs(this.perspective(this.lastRadius, distance) - this.lastPerspective)
+    return this.lastDir.angleTo(this.viewDir) + parallax > tolerance
   }
 
   /**
@@ -99,9 +113,11 @@ class ImpostorBaker {
     const dist = this.viewDir.length() || 1
     this.viewDir.divideScalar(dist)
 
-    // place the bake camera so the sphere fills ~80% of the square frame
-    const halfFov = MathUtils.degToRad(ImpostorBaker.BAKE_FOV) * 0.5
-    const camDist = radius / Math.tan(halfFov) / IMPOSTOR_FRAME_FILL
+    // Match the eye, changing the lens to keep the centre plane the same size.
+    this.pendingRadius = radius
+    this.pendingPerspective = this.perspective(radius, dist)
+    const camDist = radius / this.pendingPerspective
+    this.bakeCamera.fov = MathUtils.radToDeg(2 * Math.atan(this.pendingPerspective / IMPOSTOR_FRAME_FILL))
     this.bakeCamera.position.copy(center).addScaledVector(this.viewDir, camDist)
     this.bakeCamera.up.copy(camera.up)
     this.bakeCamera.lookAt(center)
@@ -166,6 +182,8 @@ class ImpostorBaker {
       this.target.scissorTest = false
       this.completedOrientation.copy(this.bakeCamera.quaternion)
       this.lastDir.copy(this.pendingDirection)
+      this.lastRadius = this.pendingRadius
+      this.lastPerspective = this.pendingPerspective
       this.baked = true
       this.pendingVolume = null
     }

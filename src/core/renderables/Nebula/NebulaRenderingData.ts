@@ -26,6 +26,7 @@ export interface NebulaRenderingData {
   /** Полуразмер облака в АСТРОНОМИЧЕСКИХ ЕДИНИЦАХ (в NebulaParams — уже Three-юниты) */
   size?: number
   shape?: NebulaShape
+  morphology?: NebulaParams['morphology']
   /** Толщина формы; смысл зависит от формы — см. NebulaParams.shapeThickness */
   shapeThickness?: number
   /** Поворот формы, эйлеровы углы XYZ в ГРАДУСАХ (в NebulaParams — уже радианы) */
@@ -84,6 +85,7 @@ export function nebulaParamsFromData(data: NebulaRenderingData): NebulaParams {
   if (data.seed !== undefined) overrides.seed = data.seed
   if (data.size !== undefined) overrides.size = fromAstronomicalUnits(data.size)
   if (data.shape !== undefined) overrides.shape = data.shape
+  if (data.morphology !== undefined) overrides.morphology = data.morphology
   if (data.shapeThickness !== undefined) overrides.shapeThickness = data.shapeThickness
   // Градусы в данных, радианы в параметрах — как у всех углов в базе
   if (data.shapeRotation)

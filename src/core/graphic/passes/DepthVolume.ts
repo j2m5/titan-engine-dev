@@ -114,6 +114,10 @@ export function isStencilDepthVolume(volume: DepthVolume): volume is StencilDept
 export interface TemporalDepthVolume extends ScaledDepthVolume {
   readonly temporalBlend: number
   readonly temporalRevision: number
+  /** Set false if a single depth cannot track separated layers during camera motion. */
+  readonly reprojectHistory?: boolean
+  /** Allow a reduced target to fit the history budget at high display resolutions. */
+  readonly adaptiveResolution?: boolean
   bindTemporalCapture(jitter: number): void
   unbindTemporalCapture(): void
 }

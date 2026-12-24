@@ -3,11 +3,6 @@ import { isScaledDepthVolume, isTemporalDepthVolume, type DepthVolume } from './
 import { createVolumeTarget, DepthVolumeHistory, temporalWeight } from './DepthVolumeHistory'
 import { DepthVolumeReconstructionRenderer } from './DepthVolumeReconstructionRenderer'
 
-function scaleOf(volume: DepthVolume): number {
-  if (!isScaledDepthVolume(volume) || !Number.isFinite(volume.resolutionScale)) return 1
-  return Math.max(0.25, Math.min(1, volume.resolutionScale))
-}
-
 /** One transient HDR target per pass, shared across all scaled volumes in draw order. */
 export class DepthVolumeResolutionRenderer {
   private target: WebGLRenderTarget | null = null
@@ -27,7 +22,7 @@ export class DepthVolumeResolutionRenderer {
     let largestScale = 0
     let count = 1
     for (const volume of volumes) {
-      const scale = scaleOf(volume)
+      const scale = this.history.scaleOf(volume, resolution)
       const temporal = temporalWeight(volume) > 0
       if (scale < 1 || temporal) largestScale = Math.max(largestScale, scale)
       if (temporal) count = 2
@@ -47,7 +42,7 @@ export class DepthVolumeResolutionRenderer {
     renderer: WebGLRenderer, output: WebGLRenderTarget | null, camera: PerspectiveCamera,
     volume: DepthVolume, sceneDepth: Texture, resolution: Vector2, logFarFactor: number
   ): void {
-    const scale = scaleOf(volume), low = this.target
+    const scale = this.history.scaleOf(volume, resolution), low = this.target
     const temporal = isTemporalDepthVolume(volume) && temporalWeight(volume) > 0 ? volume : null
     if ((scale === 1 && !temporal) || !low || !isScaledDepthVolume(volume)) {
       renderer.render(volume, camera)

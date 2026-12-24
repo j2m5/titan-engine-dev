@@ -21,6 +21,16 @@ export const NEBULA_SHAPE_IDS: Readonly<Record<NebulaShape, number>> = {
 }
 export type NebulaLOD = 'raymarch' | 'impostor' | 'auto'
 
+/** Internal gas structure is independent of the enclosing shape and the colour preset. */
+export const NEBULA_MORPHOLOGY_IDS = {
+  diffuse: 0,
+  ionized: 1,
+  shock: 2,
+  filamentary: 3,
+  synchrotron: 4
+} as const
+export type NebulaMorphology = keyof typeof NEBULA_MORPHOLOGY_IDS
+
 /** Shared shader array capacity for additive lobes and subtractive cavities. */
 export const NEBULA_MAX_LOBES = 8
 
@@ -47,6 +57,7 @@ export interface NebulaParams {
 
   size: number // proxy half-extent, Three.js units
   shape: NebulaShape
+  morphology: NebulaMorphology
   /**
    * Толщина формы в локальных единицах. Смысл РАЗНЫЙ у разных форм, и это не
    * экономия, а следствие того, что формы взаимоисключающие — живёт всегда
@@ -170,6 +181,7 @@ function cloneNebulaParams(src: NebulaParams): NebulaParams {
     seed: src.seed,
     size: src.size,
     shape: src.shape,
+    morphology: src.morphology,
     shapeThickness: src.shapeThickness,
     shapeRotation: src.shapeRotation.clone(),
     axisRatios: src.axisRatios.clone(),
@@ -208,6 +220,7 @@ export function makeDefaultNebulaParams(): NebulaParams {
     seed: 1337,
     size: 1000,
     shape: 'ellipsoid',
+    morphology: 'diffuse',
     shapeThickness: 0.35,
     shapeRotation: new Vector3(0, 0, 0),
     axisRatios: new Vector3(1, 0.8, 1),
@@ -301,6 +314,7 @@ export function mergeNebulaParams(
   if (o.seed !== undefined) result.seed = o.seed
   if (o.size !== undefined) result.size = o.size
   if (o.shape !== undefined) result.shape = o.shape
+  if (o.morphology !== undefined && Object.hasOwn(NEBULA_MORPHOLOGY_IDS, o.morphology)) result.morphology = o.morphology
   // Кламп несущий: нулевая толщина делит на ноль в торе, единичная схлопывает
   // оболочку в точку, а отрицательная выворачивает талию песочных часов
   if (o.shapeThickness !== undefined) result.shapeThickness = clamp(o.shapeThickness, 0.02, 0.98)

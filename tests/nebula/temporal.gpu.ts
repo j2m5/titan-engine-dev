@@ -1,4 +1,4 @@
-import { Color, DataTexture, DataUtils, FloatType, HalfFloatType, PerspectiveCamera, RedFormat, Vector2, WebGLRenderer, WebGLRenderTarget } from 'three'
+import { Color, Data3DTexture, DataTexture, DataUtils, FloatType, HalfFloatType, LinearFilter, PerspectiveCamera, RedFormat, RGFormat, Vector2, WebGLRenderer, WebGLRenderTarget } from 'three'
 import { mergeNebulaParams } from '@/core/renderables/Nebula/NebulaParams'
 import { NebulaVolume } from '@/core/renderables/Nebula/volume/NebulaVolume'
 import { NebulaDensityBaker } from '@/core/renderables/Nebula/volume/NebulaDensityBaker'
@@ -157,6 +157,33 @@ export function checkNebulaTemporal(baked = true): Record<string, number> {
     const resized = render(), resizedFresh = render(fresh, 0)
     result.resizeError = error(resized, resizedFresh)
     if (result.resizeError !== 0) throw new Error('Resize retained incompatible history')
+    if (baked) {
+      // A ray through two thin walls (as in the Crab) alternately samples
+      // more near or far gas. Its mean depth can jump even at a fixed pose.
+      const field = new Uint8Array(64 * 2)
+      for (let i = 0; i < 64; i++) field[i * 2] = (i >= 7 && i < 11) || (i >= 51 && i < 55) ? 210 : 5
+      const walls = new Data3DTexture(field, 1, 1, 64)
+      walls.format = RGFormat
+      walls.minFilter = walls.magFilter = LinearFilter
+      walls.needsUpdate = true
+      try {
+        volume.material.setUniformsFromParams(mergeNebulaParams({ morphology: 'shock', shape: 'shell' }, params))
+        camera.position.set(0, 0, 1.1)
+        volume.material.setBakedDensityTexture(walls)
+        for (let i = 0; i < 17; i++) render()
+        const rawBefore = capture!, resolvedBefore = resolved!
+        render()
+        const rawChange = error(rawBefore, capture!)
+        result.wallFlicker = error(resolvedBefore, resolved!) / rawChange
+        if (!(rawChange > 0.05 && result.wallFlicker < 0.35)) {
+          throw new Error(`Static walls did not settle: ${JSON.stringify({ rawChange, ratio: result.wallFlicker })}`)
+        }
+        // A single reprojected position cannot align both moving walls.
+        camera.position.x += 0.015
+        result.parallaxError = error(render(), render(fresh, 0))
+        if (result.parallaxError !== 0) throw new Error(`Reprojected unrelated shell walls: ${result.parallaxError}`)
+      } finally { walls.dispose() }
+    }
     return result
   } finally {
     renderer.render = draw

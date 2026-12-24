@@ -69,6 +69,14 @@ beforeEach(() => {
 })
 afterEach(() => { act(() => root.unmount()); container.remove() })
 
+it('edits the gas morphology without replacing the shape or palette', () => {
+  expect(field('Morphology').value).toBe('diffuse')
+  const original = data()
+  edit('Morphology', 'ionized')
+  expect(data()).toEqual({ ...original, morphology: 'ionized' })
+  expect(nebulaParamsFromData(data()).morphology).toBe('ionized')
+})
+
 it('keeps editing available when the browser lacks WebGL2', () => {
   expect(container.textContent).toContain('Preview requires WebGL2')
   edit('Gas density', '0.8')

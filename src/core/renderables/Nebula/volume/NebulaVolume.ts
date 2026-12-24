@@ -107,7 +107,13 @@ class NebulaVolume extends Mesh implements TemporalDepthVolume, Disposable {
 
   /** Far impostors are already cheap texture draws; keep them at native resolution. */
   public get resolutionScale(): number {
-    return this.material.uniforms.uLodBlend.value <= 0 ? 1 : this.quality.resolutionScale
+    const u = this.material.uniforms
+    if (u.uLodBlend.value <= 0) return 1
+    const { resolutionScale } = this.quality
+    // Evaluating procedural noise for every sample is expensive during a bake.
+    // Only use a half-size preview when the adaptive profile can accumulate it.
+    const preview = this.adaptiveResolution && resolutionScale < 1 && u.uDensityReady?.value === 0
+    return preview ? Math.min(0.5, resolutionScale) : resolutionScale
   }
 
   /** A convex box encloses all viewport rays when its near-plane rectangle is
@@ -160,6 +166,16 @@ class NebulaVolume extends Mesh implements TemporalDepthVolume, Disposable {
 
   public get temporalBlend(): number {
     return this.material.uniforms.uLodBlend.value >= 1 ? this.quality.temporalBlend : 0
+  }
+
+  public get adaptiveResolution(): boolean {
+    // Use the configured weight even when accumulation pauses for an LOD blend.
+    return this.quality.adaptive && this.quality.forceLOD === 'auto' && this.quality.temporalBlend > 0
+  }
+
+  public get reprojectHistory(): boolean {
+    // Bright near and far shell walls move by different amounts on screen.
+    return this.material.defines.NEB_SHELL_SAMPLING === undefined
   }
 
   public get temporalRevision(): number {

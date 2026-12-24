@@ -1,7 +1,7 @@
 import { AdditiveBlending, BackSide, Color, Matrix4, ShaderMaterial, Vector2, Vector3 } from 'three'
 import { sceneDepthFunctions, sceneDepthUniforms } from '@/core/materials/shaders/lib/chunks/SceneDepth'
 
-/** Шагов марша: конус аналитический, текстур нет — 24 хватает без полос */
+/** Бюджет на одну видимую часть луча камеры по одну сторону от ближайшей к центру точки. */
 const STEPS = 24
 /** Потолок HDR — как у белого карлика */
 const HDR_CEILING = 32
@@ -9,7 +9,7 @@ const HDR_CEILING = 32
 /**
  * Лучи-маяк пульсара: два гауссовых конуса вдоль магнитной оси (оба знака),
  * квадратичный спад по длине, ближнее гашение 2% длины (там светит гало).
- * Марш в кадре узла лучей, прокси — сфера радиуса uLength·1.05 (BackSide),
+ * Интегрирование в кадре узла лучей, прокси — сфера радиуса uLength·1.05 (BackSide),
  * отрезок луча камеры режется по глубине сцены (чанк SceneDepth). Аддитивно,
  * без записи глубины. CPU-зеркало плотности — beamKinematics.beamDensity.
  */
@@ -64,31 +64,56 @@ export class PulsarBeamsMaterial extends ShaderMaterial {
           return uIntensity * angular * radial * near;
         }
 
+        // s отсчитывается от ближайшей к пульсару точки. Кубическая замена
+        // переменной сгущает отсчёты у узкого основания и сохраняет длину
+        // каждого интервала. Положение выборок не зависит от пиксельной сетки.
+        float integrateBeam(vec3 closest, vec3 dir, float start, float end) {
+          if (end <= start) return 0.0;
+          const float du = 1.0 / float(${STEPS});
+          float sum = 0.0;
+          for (int i = 0; i < ${STEPS}; i++) {
+            float u = (float(i) + 0.5) * du;
+            float s = mix(start, end, u * u * u);
+            float weight = 3.0 * u * u + 0.25 * du * du;
+            sum += weight * beamDensity(closest + dir * s);
+          }
+          return sum * du * ((end - start) / uLength);
+        }
+
         void main() {
           vec3 rayDir = normalize(vLocal - uCameraLocal);
-          // Пересечение луча со сферой прокси радиуса R = uLength·1.05; камера
-          // внутри — отрезок от нуля
-          float R = uLength * 1.05;
-          float b = dot(uCameraLocal, rayDir);
-          float c = dot(uCameraLocal, uCameraLocal) - R * R;
-          float disc = b * b - c;
-          if (disc <= 0.0) discard;
-          float s = sqrt(disc);
-          float t0 = max(-b - s, 0.0);
-          float t1 = -b + s;
-          t1 = min(t1, sceneDepthRayT(mat3(modelViewMatrix) * rayDir));
-          if (t1 <= t0) discard;
+          float eye = dot(uCameraLocal, rayDir);
+          vec3 closest = uCameraLocal - eye * rayDir;
+          float d2 = dot(closest, closest);
+          float span2 = uLength * uLength - d2;
+          if (span2 <= 0.0) discard;
+          float span = sqrt(span2);
+          float lo = max(-span, eye);
+          float hi = min(span, eye + sceneDepthRayT(mat3(modelViewMatrix) * rayDir));
 
-          float dt = (t1 - t0) / float(${STEPS});
-          // Джиттер старта по gl_FragCoord (не по varying — тот даёт сетку): у
-          // основания конус уже шага, без джиттера шаги его перескакивают полосами
-          float jitter = fract(52.9829189 * fract(0.06711056 * gl_FragCoord.x + 0.00583715 * gl_FragCoord.y));
-          vec3 accum = vec3(0.0);
-          for (int i = 0; i < ${STEPS}; i++) {
-            float t = t0 + (float(i) + jitter) * dt;
-            accum += uColor * beamDensity(uCameraLocal + rayDir * t) * dt / uLength;
+          // Вне 3.4 полууглов вклад гауссианы меньше 0.001%. Ограничиваем
+          // поперечный луч двойным конусом |p × axis|² <= sin²(angle) |p|².
+          // Для взгляда вдоль конуса сохраняем обе половины хорды полностью.
+          float limit = sin(min(3.4 * uHalfAngle, 1.57079633));
+          vec3 side = cross(rayDir, uAxis);
+          float a = dot(side, side) - limit * limit;
+          if (a > 0.0) {
+            vec3 offset = cross(closest, uAxis);
+            float b = dot(offset, side);
+            float c = dot(offset, offset) - limit * limit * d2;
+            float disc = b * b - a * c;
+            if (disc <= 0.0) discard;
+            // Второй корень через произведение корней, чтобы не вычитать
+            // почти равные числа при скользящем пересечении.
+            float q = -b - (b >= 0.0 ? sqrt(disc) : -sqrt(disc));
+            vec2 roots = vec2(q / a, c / q);
+            lo = max(lo, min(roots.x, roots.y));
+            hi = min(hi, max(roots.x, roots.y));
           }
-          gl_FragColor = vec4(min(accum, vec3(${HDR_CEILING}.0)), 1.0);
+          if (hi <= lo) discard;
+          float radiance = integrateBeam(closest, -rayDir, max(-hi, 0.0), -lo)
+                         + integrateBeam(closest,  rayDir, max( lo, 0.0),  hi);
+          gl_FragColor = vec4(min(uColor * radiance, vec3(${HDR_CEILING}.0)), 1.0);
         }
       `,
       side: BackSide,

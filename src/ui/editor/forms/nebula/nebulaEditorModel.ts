@@ -1,6 +1,6 @@
 import { Color, Vector3 } from 'three'
 import { toAstronomicalUnits } from '@/core/helpers/scaling'
-import { makeDefaultNebulaParams, NEBULA_SHAPE_IDS } from '@/core/renderables/Nebula/NebulaParams'
+import { makeDefaultNebulaParams, NEBULA_MORPHOLOGY_IDS, NEBULA_SHAPE_IDS } from '@/core/renderables/Nebula/NebulaParams'
 import { makeNebulaParams } from '@/core/renderables/Nebula/presets'
 import { nebulaDataProblems } from '@/core/renderables/Nebula/nebulaDataProblems'
 import type { NebulaRenderingData } from '@/core/renderables/Nebula/NebulaRenderingData'
@@ -31,6 +31,8 @@ export const NEBULA_EDITOR_GROUPS: Group[] = [
     { path: 'preset', label: 'Preset', kind: 'select', options: [{ value: '', label: 'Engine defaults' }, ...options(['emission', 'reflection', 'dark'])] },
     number('seed', 'Seed', { integer: true }), number('size', 'Half-size (AU)', { positive: true, required: true }),
     { path: 'shape', label: 'Shape', kind: 'select', options: options(Object.keys(NEBULA_SHAPE_IDS)) },
+    { path: 'morphology', label: 'Morphology', kind: 'select', options: options(Object.keys(NEBULA_MORPHOLOGY_IDS)),
+      help: 'Internal structure of the gas. Diffuse keeps the original field. Ionized follows the walls of shells, tori and hourglasses.' },
     number('shapeThickness', 'Shape thickness', { min: 0.02, max: 0.98, help: 'Shell wall, torus tube or hourglass waist; unused for ellipsoid and disk.' }),
     { path: 'axisRatios', label: 'Axis ratio', kind: 'vector', positive: true },
     { path: 'shapeRotation', label: 'Shape rotation', kind: 'vector', unit: '°' },

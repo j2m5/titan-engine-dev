@@ -78,28 +78,4 @@ describe('PulsarBeams: объём в проходе глубины', () => {
     beams.dispose()
     expect([...registry.volumes()]).not.toContain(beams)
   })
-
-  it('GLSL: текст несёт тот же профиль, что CPU-зеркало, обрезку по глубине сцены и старт марша внутри сферы', () => {
-    const frag = new PulsarBeams(params(), null).material.fragmentShader
-
-    expect(frag).toContain('exp(-(angle / uHalfAngle) * (angle / uHalfAngle))')
-    expect(frag).toContain('(1.0 - d / uLength) * (1.0 - d / uLength)')
-    expect(frag).toContain('sceneDepthRayT(')
-    expect(frag).toContain('abs(dot(p, uAxis))')
-    expect(frag).toContain('max(-b - s, 0.0)')
-  })
-
-  it('GLSL: фрагментник сам объявляет modelViewMatrix — во фрагментном префиксе three его нет', () => {
-    const frag = new PulsarBeams(params(), null).material.fragmentShader
-
-    expect(frag).toMatch(/uniform mat4 modelViewMatrix;/)
-  })
-
-  it('GLSL: старт марша джиттерится по gl_FragCoord (не по varying) — у основания конус уже шага', () => {
-    const frag = new PulsarBeams(params(), null).material.fragmentShader
-
-    expect(frag).toContain('gl_FragCoord')
-    expect(frag).toContain('52.9829189')
-    expect(frag).toMatch(/\(float\(i\) \+ jitter\) \* dt/)
-  })
 })

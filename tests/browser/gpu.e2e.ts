@@ -78,6 +78,7 @@ const probes: { title: string; path: string; name: string; args?: unknown[] }[] 
   { title: 'nebula absorption', path: 'nebula/rendering', name: 'checkNebulaAbsorption' },
   { title: 'nebula gas dust optics', path: 'nebula/gasDust', name: 'checkNebulaGasDustOptics' },
   { title: 'nebula gas dust fields', path: 'nebula/gasDust', name: 'checkNebulaGasDustFields' },
+  { title: 'nebula morphology', path: 'nebula/morphology', name: 'checkNebulaMorphology' },
   { title: 'nebula directed structure', path: 'nebula/directedStructure', name: 'checkNebulaDirectedStructure' },
   { title: 'nebula light transport', path: 'nebula/lightTransport', name: 'checkNebulaLightTransport' },
   { title: 'nebula bounded light', path: 'nebula/lightBound', name: 'checkNebulaLightBound' },
@@ -88,11 +89,16 @@ const probes: { title: string; path: string; name: string; args?: unknown[] }[] 
     path: 'nebula/stencilReconstruction',
     name: 'checkNebulaStencilReconstruction'
   },
+  { title: 'nebula pixel footprint', path: 'nebula/pixelFootprint', name: 'checkNebulaPixelFootprint' },
   { title: 'nebula reconstruction', path: 'nebula/reconstruction', name: 'checkNebulaReconstruction' },
   { title: 'nebula resolution fields', path: 'nebula/resolution', name: 'checkNebulaResolutionFields' },
   { title: 'nebula temporal baked', path: 'nebula/temporal', name: 'checkNebulaTemporal', args: [true] },
   { title: 'nebula temporal procedural', path: 'nebula/temporal', name: 'checkNebulaTemporal', args: [false] },
   { title: 'nebula LOD composition', path: 'nebula/rendering', name: 'checkNebulaLodComposition' },
+  { title: 'nebula distant sampling', path: 'nebula/rendering', name: 'checkNebulaDistantSampling' },
+  { title: 'nebula flight sampling', path: 'nebula/rendering', name: 'checkNebulaFlightSampling' },
+  { title: 'nebula shell sampling', path: 'nebula/rendering', name: 'checkNebulaShellSampling' },
+  { title: 'nebula deferred light', path: 'nebula/rendering', name: 'checkNebulaDeferredLight' },
   { title: 'nebula camera turn', path: 'nebula/rendering', name: 'checkNebulaCameraTurn' },
   { title: 'nebula distant views', path: 'nebula/rendering', name: 'checkNebulaDistantViews' },
   {
@@ -101,9 +107,15 @@ const probes: { title: string; path: string; name: string; args?: unknown[] }[] 
     name: 'checkNebulaLodComposition',
     args: [{ gas: { absorption: 0 }, dust: { strength: 0 } }]
   },
-  { title: 'nebula dust LOD', path: 'nebula/rendering', name: 'checkNebulaLodComposition', args: [{ density: 0 }] },
+  {
+    // At matching perspective, low-frequency dust yields almost identical
+    // endpoints. Fine lanes keep a missing or doubled blend detectable.
+    title: 'nebula dust LOD', path: 'nebula/rendering', name: 'checkNebulaLodComposition',
+    args: [{ density: 0, dust: { strength: 1.75, frequency: 4.5, contrast: 1.5 } }]
+  },
   { title: 'nebula lighting LOD', path: 'nebula/lightTransport', name: 'checkNebulaLightingLod' },
   { title: 'nebula diagonal bake', path: 'nebula/rendering', name: 'checkNebulaDiagonalBake' },
+  { title: 'pulsar beam integration', path: 'pulsar/beams', name: 'checkPulsarBeams' },
   { title: 'crab far plane', path: 'crab/farPlane', name: 'checkCrabFarPlane' },
   { title: 'nebula incremental baking', path: 'nebula/rendering', name: 'checkNebulaIncrementalBaking' },
   { title: 'atmosphere terminator', path: 'atmosphere/terminator', name: 'checkAtmosphereTerminator' },

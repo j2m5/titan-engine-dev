@@ -1,5 +1,5 @@
 import { IUniform, Matrix3, Vector3, Vector4 } from 'three'
-import { NEBULA_MAX_LOBES, NEBULA_SHAPE_IDS, NebulaParams } from '@/core/renderables/Nebula/NebulaParams'
+import { NEBULA_MAX_LOBES, NEBULA_MORPHOLOGY_IDS, NEBULA_SHAPE_IDS, NebulaParams } from '@/core/renderables/Nebula/NebulaParams'
 import { shapeRotationMatrix } from '@/core/renderables/Nebula/fields/NebulaField'
 import { hash3 } from '@/core/renderables/Nebula/fields/valueNoise'
 
@@ -31,6 +31,7 @@ export function applyDensityUniforms(u: Record<string, IUniform>, params: Nebula
   // Код берётся из единой таблицы, а не из цепочки тернарников: с пятью формами
   // забытая ветка молча означала бы «эллипсоид»
   u.uShape.value = NEBULA_SHAPE_IDS[params.shape] ?? NEBULA_SHAPE_IDS.ellipsoid
+  u.uMorphology.value = NEBULA_MORPHOLOGY_IDS[params.morphology]
   u.uShapeThickness.value = params.shapeThickness
   // Строится тем же выражением, что и в CPU-зеркале: одна функция на обоих
   ;(u.uShapeRotation.value as Matrix3).copy(shapeRotationMatrix(params.shapeRotation))

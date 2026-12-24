@@ -51,6 +51,120 @@ describe('Nebula bake lifecycle', () => {
     } finally { nebula.dispose() }
   })
 
+  it('keeps parallax errors within a few pixels when approaching a detailed nebula', () => {
+    const { renderer, camera, queue, frame, volumeOf } = setup()
+    const nebula = new Nebula(renderer, {
+      size: 1, shape: 'shell', morphology: 'ionized', quality: { adaptive: true, bake3DTexture: false }
+    }, null, queue)
+    const blend = volumeOf(nebula).material.uniforms.uLodBlend
+    try {
+      camera.position.z = 16
+      for (let i = 0; i < 16; i++) frame(nebula)
+      expect(blend.value).toBe(0)
+      camera.position.z = 15.9
+      frame(nebula)
+      expect(queue.pendingCount).toBe(0)
+      camera.position.z = 8
+      frame(nebula)
+      expect(blend.value).toBe(1)
+      expect(queue.pendingCount).toBe(1)
+      for (let i = 0; i < 14; i++) frame(nebula)
+      expect(blend.value).toBe(0)
+      expect(queue.pendingCount).toBe(0)
+    } finally { nebula.dispose() }
+  })
+
+  it('finishes at most one moving impostor, then refreshes at the settled viewpoint', () => {
+    const { renderer, render, camera, queue, frame, volumeOf } = setup()
+    const nebula = new Nebula(renderer, {
+      size: 1, shape: 'shell', morphology: 'ionized', quality: { adaptive: true, bake3DTexture: false }
+    }, null, queue)
+    const blend = volumeOf(nebula).material.uniforms.uLodBlend
+    try {
+      camera.position.z = 8
+      for (let i = 0; i < 16; i++) frame(nebula)
+      expect(blend.value).toBe(0)
+      render.mockClear()
+      for (let i = 1; i <= 38; i++) {
+        camera.position.z = 8 - i * 0.11
+        frame(nebula)
+      }
+      expect(render).toHaveBeenCalledTimes(16)
+      expect(blend.value).toBe(1)
+      for (let i = 0; i < 20; i++) frame(nebula)
+      expect(render).toHaveBeenCalledTimes(32)
+      expect(blend.value).toBeGreaterThan(0)
+      expect(blend.value).toBeLessThan(1)
+      expect(queue.pendingCount).toBe(0)
+    } finally { nebula.dispose() }
+  })
+
+  it('spends some of the reduced pixel budget on sampling narrow sheets in flight', () => {
+    const { renderer, camera, queue, frame, volumeOf } = setup()
+    const nebula = new Nebula(renderer, {
+      size: 1, morphology: 'shock',
+      quality: { adaptive: true, bake3DTexture: false, resolutionScale: 0.5, maxSteps: 112 }
+    }, null, queue)
+    const steps = volumeOf(nebula).material.uniforms.uMaxSteps
+    try {
+      camera.position.z = 2
+      frame(nebula)
+      camera.position.z = 1.8
+      frame(nebula)
+      expect(steps.value).toBeGreaterThan(48)
+      expect(steps.value).toBeLessThan(112)
+      nebula.params.quality.maxSteps = 40
+      frame(nebula)
+      expect(steps.value).toBe(40)
+    } finally { nebula.dispose() }
+  })
+
+  it('uses the higher resolution only with a complete field, including after context restoration', () => {
+    const { renderer, camera, queue, frame, canvas, volumeOf } = setup()
+    const nebula = new Nebula(renderer, {
+      size: 1, shape: 'shell', morphology: 'shock',
+      quality: { adaptive: true, bakeResolution: 64, resolutionScale: 0.75, temporalBlend: 0.9 }
+    }, null, queue)
+    const volume = volumeOf(nebula)
+    try {
+      camera.position.z = 2
+      frame(nebula)
+      expect(volume.resolutionScale).toBe(0.5)
+      nebula.params.quality.forceLOD = 'raymarch'
+      frame(nebula)
+      expect(volume.resolutionScale).toBe(0.75)
+      nebula.params.quality.forceLOD = 'auto'
+      for (let i = 0; i < 32; i++) frame(nebula)
+      expect(volume.resolutionScale).toBe(0.75)
+      canvas.dispatchEvent(new Event('webglcontextrestored'))
+      frame(nebula)
+      expect(volume.resolutionScale).toBe(0.5)
+      expect(nebula.params.quality.resolutionScale).toBe(0.75)
+    } finally { nebula.dispose() }
+  })
+
+  it('keeps the sampling budget of baked thin walls in flight while limiting shadow steps', () => {
+    const { renderer, camera, queue, frame, volumeOf } = setup()
+    const nebula = new Nebula(renderer, {
+      size: 1, shape: 'shell', morphology: 'shock',
+      quality: { adaptive: true, bakeResolution: 64, resolutionScale: 0.75, maxSteps: 96, lightSteps: 6 }
+    }, null, queue)
+    const u = volumeOf(nebula).material.uniforms
+    try {
+      camera.position.z = 2
+      frame(nebula)
+      camera.position.z = 1.9
+      frame(nebula)
+      expect(u.uMaxSteps.value).toBeLessThan(96)
+      for (let i = 0; i < 32; i++) frame(nebula)
+      expect(u.uDensityReady.value).toBe(1)
+      camera.position.z = 1.8
+      frame(nebula)
+      expect(u.uMaxSteps.value).toBe(96)
+      expect(u.uLightSteps.value).toBe(4)
+    } finally { nebula.dispose() }
+  })
+
   it('defers tiny fields with a reusable 1 KiB texture and releases below the hysteresis band', () => {
     const { renderer, camera, queue, frame, canvas, volumeOf } = setup()
     const nebula = new Nebula(renderer, { size: 1, quality: { adaptive: true, deferBelowPx: 4 } }, null, queue)

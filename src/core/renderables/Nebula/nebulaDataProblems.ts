@@ -1,4 +1,4 @@
-import { NEBULA_MAX_LOBES, NEBULA_SHAPE_IDS } from './NebulaParams'
+import { NEBULA_MAX_LOBES, NEBULA_MORPHOLOGY_IDS, NEBULA_SHAPE_IDS } from './NebulaParams'
 
 const NEBULA_SHAPES = new Set<string>(Object.keys(NEBULA_SHAPE_IDS))
 const NEBULA_PRESET_NAMES = new Set(['emission', 'reflection', 'dark'])
@@ -30,6 +30,11 @@ export function nebulaDataProblems(data: Record<string, unknown>): string[] {
   const shape = data.shape
   if (shape !== undefined && (typeof shape !== 'string' || !NEBULA_SHAPES.has(shape))) {
     bad('shape', `must be one of: ${[...NEBULA_SHAPES].join(', ')}`)
+  }
+
+  const morphology = data.morphology
+  if (morphology !== undefined && (typeof morphology !== 'string' || !Object.hasOwn(NEBULA_MORPHOLOGY_IDS, morphology))) {
+    bad('morphology', `must be one of: ${Object.keys(NEBULA_MORPHOLOGY_IDS).join(', ')}`)
   }
 
   const preset = data.preset

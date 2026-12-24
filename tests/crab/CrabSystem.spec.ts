@@ -97,6 +97,15 @@ describe('сцена Краб: пульсар и остаток', () => {
     expect(data.beamPeriodSeconds).toBeGreaterThanOrEqual(1)
   })
 
+  it('тонкие волокна оболочки получают больше пикселей, чем мягкое внутреннее свечение', () => {
+    const shell = mergeNebulaParams({ quality: nebulaOf('Crab shell').quality }).quality
+    const glow = mergeNebulaParams({ quality: nebulaOf('Crab synchrotron glow').quality }).quality
+
+    expect(shell.resolutionScale).toBeGreaterThan(glow.resolutionScale)
+    expect(shell.resolutionScale).toBeLessThan(1)
+    expect(shell.temporalBlend).toBeGreaterThan(0)
+  })
+
   it('оболочка — shell 900 а.е. с запечкой на потолке 256 и маршем 96 шагов; лучи короче оболочки', () => {
     const shell = nebulaOf('Crab shell')
     const psr = renderingOf(byName('PSR B0531+21').id) as IPulsarRenderingObject

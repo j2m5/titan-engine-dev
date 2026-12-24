@@ -13,7 +13,7 @@ import { summarizeGpuMs, type BenchmarkOptions } from './benchmarkSupport'
 
 const scenes = { W26: [91], Alkaid: [108], Crab: [114, 117] } as const
 export type SceneName = keyof typeof scenes
-type Profile = { name: string; scale: number; temporal: number; steps?: number; lightSteps?: number; shadow?: number }
+type Profile = { name: string; scale?: number; temporal?: number; steps?: number; lightSteps?: number; shadow?: number }
 export type BenchmarkCase = { view: 'close' | 'inside'; profile: Profile }
 let fixture: ReturnType<typeof createFixture> | undefined
 
@@ -85,16 +85,17 @@ function createFixture(name: SceneName, width: number, height: number) {
     const profiles: Profile[] = [
       { name: 'full', scale: 1, temporal: 0 },
       { name: 'half', scale: 0.5, temporal: 0 },
-      { name: 'current', scale: 0.5, temporal: 0.85 },
+      // Keep the actual per-layer budget. Crab's shell and interior differ.
+      { name: 'current' },
       { name: 'quarter', scale: 0.25, temporal: 0.85 },
-      { name: 'steps48', scale: 0.5, temporal: 0.85, steps: 48 }
+      { name: 'steps48', steps: 48 }
     ]
     // Crab is emissive without a star: changing lightSteps there would be a no-op.
     if (params.some(p => p.lighting.starPosition && p.lighting.shadowStrength > 0 && p.lighting.scatterStrength > 0)) {
       profiles.push(
-        { name: 'no-shadow', scale: 0.5, temporal: 0.85, shadow: 0 },
-        { name: 'light2', scale: 0.5, temporal: 0.85, lightSteps: 2 },
-        { name: 'light4', scale: 0.5, temporal: 0.85, lightSteps: 4 }
+        { name: 'no-shadow', shadow: 0 },
+        { name: 'light2', lightSteps: 2 },
+        { name: 'light4', lightSteps: 4 }
       )
     }
     const cases: BenchmarkCase[] = (['close', 'inside'] as const).flatMap(view => profiles.map(profile => ({ view, profile })))
@@ -145,7 +146,8 @@ function createFixture(name: SceneName, width: number, height: number) {
       const p = item.profile
       params.forEach((params, index) => {
         Object.assign(params.quality, original[index].quality, {
-          resolutionScale: p.scale, temporalBlend: p.temporal,
+          resolutionScale: p.scale ?? original[index].quality.resolutionScale,
+          temporalBlend: p.temporal ?? original[index].quality.temporalBlend,
           maxSteps: p.steps ?? original[index].quality.maxSteps,
           lightSteps: p.lightSteps ?? original[index].quality.lightSteps
         })

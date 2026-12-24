@@ -66,6 +66,11 @@ class NebulaRaymarchMaterial extends AbstractShaderMaterial {
     const u = this.uniforms
     // density-field uniforms (shared with the 3D-bake material)
     applyDensityUniforms(u, params)
+    // Keep the linear march free of extra per-sample work in other profiles.
+    const shell = params.shape === 'shell' && (params.morphology === 'ionized' || params.morphology === 'shock')
+    const guided = shell || params.morphology === 'ionized' || params.morphology === 'filamentary'
+    this.setSamplingMode('NEB_SHELL_SAMPLING', shell)
+    this.setSamplingMode('NEB_GUIDED_SAMPLING', guided)
 
     u.uMaxSteps.value = params.quality.maxSteps
     u.uLightSteps.value = params.quality.lightSteps
@@ -103,7 +108,18 @@ class NebulaRaymarchMaterial extends AbstractShaderMaterial {
     u.uLightFalloff.value = params.lighting.falloffRadius
   }
 
+  private setSamplingMode(name: 'NEB_SHELL_SAMPLING' | 'NEB_GUIDED_SAMPLING', enabled: boolean): void {
+    if (enabled === (this.defines[name] !== undefined)) return
+    if (enabled) this.defines[name] = ''
+    else delete this.defines[name]
+    this.needsUpdate = true
+  }
+
   /** Publish a complete field, or return to the live fallback on invalidation. */
+  public get guidedSampling(): boolean {
+    return this.defines.NEB_GUIDED_SAMPLING !== undefined && this.defines.NEB_BAKED_ONLY !== undefined
+  }
+
   public setBakedDensityTexture(texture: Texture | null): void {
     if (this.uniforms.uDensityTex) {
       if (this.uniforms.uDensityTex.value !== texture) this.temporalRevision++
