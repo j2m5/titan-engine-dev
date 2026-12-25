@@ -85,30 +85,17 @@ describe('импостор белого карлика', () => {
     )
   })
 
-  it('несёт ровно те же юниформы, что и диск', () => {
-    // Здесь наборы совпадают ПОЛНОСТЬЮ, в отличие от коричневого карлика, где
-    // у диска есть свои uCameraObject и uParallax: белому карлику ни камера на
-    // CPU, ни параллакс не нужны — рельефа нет
+  it('для точки достаточно свойств излучения и дальней экспозиции', () => {
     expect(Object.keys(WhiteDwarfImpostorShaderTemplate.uniforms).sort()).toEqual(
-      Object.keys(WhiteDwarfShaderTemplate.uniforms).sort()
+      ['uColorBase', 'uPlanckX', 'uCoreIntensity', 'uProximityExposure'].sort()
     )
-    expect([...SHARED_UNIFORMS].sort()).toEqual(Object.keys(WhiteDwarfShaderTemplate.uniforms).sort())
   })
 
-  it('ни у тела, ни у импостора нет юниформа времени', () => {
-    // Эволюционировать поверхности нечем: грануляции у карлика не бывает.
-    // Появление time означает, что тело начали рисовать как маленькую звезду
-    expect(Object.keys(WhiteDwarfShaderTemplate.uniforms)).not.toContain('time')
-    expect(Object.keys(WhiteDwarfImpostorShaderTemplate.uniforms)).not.toContain('uTime')
-  })
-
-  it('шарит с телом САМИ объекты Uniform — скаляры включительно', () => {
+  it('цвет, спектр и яркость общие даже при изменении на лету', () => {
     const body = new WhiteDwarf(stubActor())
     const impostor = new WhiteDwarfImpostor(body, fakeRenderer)
 
-    // Ссылка на Uniform, а не на value: снапшот скаляра (uCoreIntensity,
-    // uProximityExposure) молча разъехался бы с телом при первой live-правке —
-    // яркостный шов ровно на переключении LOD
+    expect(SHARED_UNIFORMS).toEqual(['uColorBase', 'uPlanckX', 'uCoreIntensity'])
     for (const key of SHARED_UNIFORMS) {
       expect(impostor.material.uniforms[key]).toBe(body.material.uniforms[key])
     }

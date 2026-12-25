@@ -1,66 +1,78 @@
+import { clamp, smoothstep } from 'three/src/math/MathUtils'
 import { Actor } from '@/core/models/Actor'
 import { readRenderingData } from '@/core/helpers/renderingData'
 import { IWhiteDwarfRenderingObject } from '@/core/models/types'
 
-/** Медианный карлик поля: большинство наблюдаемых лежит между 8 и 20 kK */
-export const WHITE_DWARF_DEFAULT_TEMPERATURE_K: number = 15000
-
-/**
- * Калибровочный множитель яркости тела: НЕ физика, а посадка в HDR-коридор
- * движка.
- *
- * Честное отношение планковских функций даёт Sirius B около 214 при коридоре
- * [1, 64] и пороге блума 1. Формально это правда — поверхностная яркость там
- * действительно в полсотни раз солнечной, — но блум с девятью мипами, радиусом
- * 0.95 и SCREEN-смешиванием превращал её в белую заливку всего кадра, а не в
- * яркий диск.
- *
- * Половина выбрана как ровно вдвое: вместе с опущенным до 32 WD_HDR_CEILING
- * она даёт ровно половинную яркость ОБОИМ карликам сразу — горячему, который
- * упирается в потолок, и холодному, который до него не достаёт, — и сохраняет
- * отношение яркостей между ними. По отдельности ни одна из двух правок этого
- * не делает.
- *
- * Отделена от exposureBias намеренно: та ручка остаётся нейтральной (1) и
- * означает «поверх откалиброванного уровня», а не «поверх честной физики».
- */
-export const WHITE_DWARF_DISPLAY_SCALE: number = 0.5
+export const WHITE_DWARF_DEFAULT_TEMPERATURE_K = 15000
+/** Общая калибровка видимой яркости относительно обычных звёзд. */
+export const WHITE_DWARF_DISPLAY_SCALE = 0.5
 
 export interface WhiteDwarfParameters {
   temperature: number
   exposureBias: number
+  /** Барометрическая высота в радиусах звезды. */
+  scaleHeight: number
+  /** Число гранул на радиус и амплитуда в линейном свете. */
+  granulation: { frequency: number, contrast: number } | null
 }
 
-const DEFAULTS: Omit<WhiteDwarfParameters, 'temperature'> = {
-  /**
-   * Множитель поверх ОТКАЛИБРОВАННОГО уровня (WHITE_DWARF_DISPLAY_SCALE), а не
-   * поверх честной физики: единица — нейтральное значение, а не «как в
-   * природе». Горячий карлик и при ней упирается в потолок HDR и выходит ровно
-   * белым — это ожидаемо. Ноль гасит тело.
-   */
-  exposureBias: 1
+/** H/R = kT/(m g R). Состав и степень ионизации приближённые. */
+function pressureScaleHeight(temperature: number, helium: boolean, radiusKm: number, massKg: number): number {
+  if (!Number.isFinite(radiusKm) || radiusKm <= 0) return 0
+
+  const radius = radiusKm * 1000
+  // При неизвестной массе используем характерную для карликов log g = 8 (СГС).
+  const gravity = Number.isFinite(massKg) && massKg > 0 ? 6.6743e-11 * massKg / (radius * radius) : 1e6
+  const electrons = helium ? 2 * smoothstep(temperature, 18000, 50000) : smoothstep(temperature, 9000, 20000)
+  const particleMass = (helium ? 4 : 1) / (1 + electrons)
+
+  return 8314 * temperature / (particleMass * gravity * radius)
 }
 
 /**
- * Параметры карлика из данных актора с дефолтами.
- *
- * Ручек мало намеренно: цвет, яркость и лимбовое потемнение выводятся из
- * температуры физического объекта (см. planckX и visibleBandRadianceRatio),
- * а не задаются здесь — иначе их можно было бы развести между собой и получить
- * тело, у которого цвет не соответствует яркости.
- *
- * Ловушка: `??` вместо `||` принципиален — нулевые значения (погашенный диск,
- * выключенная вуаль) обязаны переживать чтение.
+ * Приближение характера конвекции для визуализации по моделям DA и DB
+ * (Tremblay et al. 2013, Cukanovaite et al. 2018, табл. 1 и рис. 8).
+ * У He максимум контраста смещён к более высоким температурам.
  */
-export function whiteDwarfParameters(actor: Actor): WhiteDwarfParameters {
-  const data: IWhiteDwarfRenderingObject = readRenderingData<IWhiteDwarfRenderingObject>(actor) ?? {}
+function granulation(
+  temperature: number,
+  helium: boolean,
+  scaleHeight: number
+): WhiteDwarfParameters['granulation'] {
+  const convection = 1 - (helium
+    ? smoothstep(temperature, 30000, 38000)
+    : smoothstep(temperature, 12000, 16000))
+  if (!convection || !scaleHeight) return null
+
+  const activity = helium
+    ? smoothstep(temperature, 11000, 23000)
+    : smoothstep(temperature, 6000, 11500)
 
   return {
-    temperature:
-      actor.physicalObject?.getAttribute('temperature', WHITE_DWARF_DEFAULT_TEMPERATURE_K) ??
-      WHITE_DWARF_DEFAULT_TEMPERATURE_K,
-    // Кламп снизу: отрицательный множитель дал бы отрицательную светимость,
-    // которую потолок HDR не ловит — он ограничивает только сверху
-    exposureBias: Math.max(data.exposureBias ?? DEFAULTS.exposureBias, 0)
+    // Характерный диаметр ячейки порядка десяти шкал высоты.
+    frequency: clamp(0.1 / scaleHeight, 100, 100000),
+    // Экранный контраст усилен для чтения мелких деталей после тонмаппинга.
+    contrast: convection * (0.25 + 0.14 * activity)
+  }
+}
+
+export function whiteDwarfParameters(actor: Actor): WhiteDwarfParameters {
+  const data = readRenderingData<IWhiteDwarfRenderingObject>(actor)
+  const physical = actor.physicalObject
+  const value = physical?.getAttribute('temperature')
+  const temperature = typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? value
+    : WHITE_DWARF_DEFAULT_TEMPERATURE_K
+  const bias = data?.exposureBias ?? 1
+  const helium = data?.atmosphere === 'helium'
+  const scaleHeight = pressureScaleHeight(
+    temperature, helium, physical?.getAttribute('radius') ?? 0, physical?.getAttribute('mass') ?? 0
+  )
+
+  return {
+    temperature,
+    exposureBias: Number.isFinite(bias) ? Math.max(bias, 0) : 1,
+    scaleHeight,
+    granulation: granulation(temperature, helium, scaleHeight)
   }
 }

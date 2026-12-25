@@ -137,5 +137,5 @@ export const RenderingObjects: IRenderingObject[] = [
   { id: 132, actorId: 163, data: { spectralType: "T7", seed: 758, bandCount: 6.5, bandWarp: 0.095, turbulence: 1.55, gapThreshold: 0.44, zonalShear: 0.72, fineDetail: 0.32, vortexStrength: 0.49, stormDepth: 0.56, stormCount: 4, stormRadius: 0.092, breakup: 0.84, haze: 0.23, weatherPeriodHours: 48 } },
   { id: 133, actorId: 165, data: { spectralType: "Y", seed: 806, bandCount: 4, bandWarp: 0.16, turbulence: 1.1, gapThreshold: 0.36, deckSoftness: 0.25, zonalShear: 0.29, fineDetail: 0.19, vortexStrength: 0.31, stormDepth: 0.42, stormCount: 2, stormRadius: 0.137, breakup: 0.62, haze: 0.52, weatherPeriodHours: 160 } },
   { id: 134, actorId: 166, data: { lightTint: 1 } },
-  { id: 135, actorId: 167, data: { lightTint: 1 } }
+  { id: 135, actorId: 167, data: { lightTint: 1, atmosphere: "helium" } }
 ]

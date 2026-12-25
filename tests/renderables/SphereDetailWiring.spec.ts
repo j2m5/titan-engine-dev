@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { PerspectiveCamera, Scene, type Group, type Material, type Mesh, type WebGLRenderer } from 'three'
+import { PerspectiveCamera, Scene, Vector4, type Group, type Material, type Mesh, type WebGLRenderer } from 'three'
 import '@/core/framework/TitanThree'
 import { Actor } from '@/core/models/Actor'
 import { Star } from '@/core/renderables/Star'
@@ -99,7 +99,7 @@ describe.each(CASES)('$name: детализация сферы', ({ make, dense 
     camera.updateMatrixWorld()
     body.updateMatrixWorld()
     body.onBeforeRender(
-      {} as WebGLRenderer,
+      { getCurrentViewport: (v: Vector4) => v.set(0, 0, 1920, 1080) } as WebGLRenderer,
       new Scene(),
       camera,
       body.geometry,
@@ -117,7 +117,7 @@ describe.each(CASES)('$name: детализация сферы', ({ make, dense 
     camera.updateMatrixWorld()
     body.updateMatrixWorld()
     body.onBeforeRender(
-      {} as WebGLRenderer,
+      { getCurrentViewport: (v: Vector4) => v.set(0, 0, 1920, 1080) } as WebGLRenderer,
       new Scene(),
       camera,
       body.geometry,

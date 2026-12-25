@@ -14,26 +14,9 @@ import { frameHeightAt, WHITE_DWARF_IMPOSTOR_PIXELS } from '@/core/helpers/appar
 import { WhiteDwarf } from '@/core/renderables/WhiteDwarf/WhiteDwarf'
 import { WhiteDwarfImpostorShaderTemplate } from '@/core/renderables/WhiteDwarf/WhiteDwarfImpostorShaderTemplate'
 
-/** Юниформы, шарящиеся с телом ЦЕЛИКОМ (объект Uniform, не значение): единый
- * источник цвета, лимба, яркости и прокси-экспозиции. Ссылка на Uniform
- * покрывает и скаляры — снапшот числа разъезжался бы с телом молча.
- * Экспозицию считает тело в onBeforeRender; когда активен импостор, тело не
- * рендерится и последнее записанное значение замерзает — это корректно:
- * переключение LOD происходит при доле кадра ~0.01, где кривая ещё честная 1 */
-const SHARED_UNIFORMS: readonly string[] = ['uColorBase', 'uPlanckX', 'uCoreIntensity', 'uProximityExposure']
+/** Излучение звезды общее для точки и разрешённого диска. */
+const SHARED_UNIFORMS = ['uColorBase', 'uPlanckX', 'uCoreIntensity'] as const
 
-/**
- * Билборд-импостор карлика: дальний уровень LOD, и на практике — то, чем
- * карлик виден почти всегда. С 1 а.е. его угловой размер около 17 угловых
- * секунд против 1919 у Солнца, а порога в 12 пикселей диск достигает лишь
- * примерно с 1.3 млн км.
- *
- * uBodyRotation, в отличие от коричневого карлика, здесь нет: поворачивать
- * нечего, поверхность однородна. По той же причине нет и uTime.
- *
- * Размер меряется под WHITE_DWARF_IMPOSTOR_PIXELS — той же константой, по
- * которой ApparentSizeLod выбирает дистанцию переключения.
- */
 class WhiteDwarfImpostor extends Mesh {
   declare public geometry: BufferGeometry
   declare public material: ShaderMaterial
@@ -42,7 +25,7 @@ class WhiteDwarfImpostor extends Mesh {
   private readonly cameraPosition: Vector3 = new Vector3()
 
   public constructor(
-    private readonly body: WhiteDwarf,
+    body: WhiteDwarf,
     private readonly renderer: WebGLRenderer
   ) {
     super()
@@ -64,7 +47,13 @@ class WhiteDwarfImpostor extends Mesh {
     })
 
     for (const key of SHARED_UNIFORMS) {
-      this.material.uniforms[key] = this.body.material.uniforms[key]
+      this.material.uniforms[key] = body.material.uniforms[key]
+    }
+
+    // При скачке камеры диск может скрыться до следующего onBeforeRender.
+    // Для точки карлика всегда нужна дальняя экспозиция 1. Пульсар сохраняет общую.
+    if (body.isPulsar) {
+      this.material.uniforms.uProximityExposure = body.material.uniforms.uProximityExposure
     }
   }
 

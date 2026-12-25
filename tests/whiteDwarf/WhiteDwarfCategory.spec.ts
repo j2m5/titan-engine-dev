@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { Categories } from '@storage/database'
+import { Categories, RenderingObjects } from '@storage/database'
 import { AllowedCategories } from '@/core/models/types'
 import { OBSERVED_TYPES } from '@/core/services/SceneObserver'
 import { renderingDataTemplates } from '@/ui/editor/forms/dataTemplates'
@@ -29,7 +29,12 @@ describe('категория белого карлика', () => {
 
     expect(template).toBeDefined()
     // lightTint управляет отражением на спутнике. Цвет самой звезды по-прежнему определяется её температурой.
-    expect(template!.data).toEqual({ exposureBias: 1, lightTint: 0 })
+    expect(template!.data).toEqual({ exposureBias: 1, lightTint: 0, atmosphere: 'hydrogen' })
+  })
+
+  it('в каталоге у WD 0806−661 гелиевая фотосфера, подсветка спутника сохранена', () => {
+    const row = RenderingObjects.find(item => item.actorId === 167)
+    expect(row?.data).toMatchObject({ lightTint: 1, atmosphere: 'helium' })
   })
 })
 

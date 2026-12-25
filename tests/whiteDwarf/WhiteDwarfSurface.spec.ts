@@ -38,12 +38,12 @@ function coreIntensity(temperatureK: number): number {
   return STAR_CORE_INTENSITY * visibleBandRadianceRatio(temperatureK) * WHITE_DWARF_DISPLAY_SCALE
 }
 
-/** Каналы в центре диска (mu = 1, потемнения нет) уже после потолка HDR */
+/** Центр дальнего изображения (mu = 1) после ограничения HDR */
 function displayedCentre(temperatureK: number): Vec3 {
   return wdShade(1, baseColor(temperatureK), planckX(temperatureK), coreIntensity(temperatureK), 1)
 }
 
-/** Яркость Rec. 709 центра диска после потолка */
+/** Яркость Rec. 709 в центре дальнего изображения */
 function clampedLuminance(temperatureK: number): number {
   const [r, g, b]: Vec3 = displayedCentre(temperatureK)
 
@@ -124,7 +124,7 @@ describe('wdLimb — лимбовое потемнение из Эддингто
   })
 })
 
-describe('wdShade — композиция тела', () => {
+describe('wdShade — дальняя калибровка', () => {
   it('потолок HDR держится и на горячем карлике', () => {
     const white: Vec3 = [1, 1, 1]
     const intensity: number = STAR_CORE_INTENSITY * visibleBandRadianceRatio(SIRIUS_B_K)
@@ -161,26 +161,12 @@ describe('planckX / visibleBandRadianceRatio — CPU-половина физик
     })
   })
 
-  it('G29-38 остаётся под потолком HDR, а Sirius B его пробивает', () => {
-    // Это не совпадение и не подкрутка, а причина, по которой в базу заведена
-    // именно эта пара: два объекта показывают оба режима. Холодный карлик —
-    // читаемый диск с видимым потемнением, горячий — плоский выжженный круг.
-    //
-    // Сравниваются РЕАЛЬНЫЕ каналы в центре диска, а не одна интенсивность:
-    // до цвета она домножается на базовую палитру, и у G29-38 самый яркий
-    // канал втрое выше самого тусклого. Проверка по интенсивности прошла бы и
-    // тогда, когда синий канал давно клипается
+  it('в центре точки G29-38 остаётся под пределом HDR, а Sirius B достигает его во всех каналах', () => {
     expect(Math.max(...displayedCentre(G29_38_K))).toBeLessThan(WD_HDR_CEILING)
     expect(displayedCentre(SIRIUS_B_K).every((c: number) => c === WD_HDR_CEILING)).toBe(true)
   })
 
-  it('калибровка сажает оба карлика ровно вдвое и сохраняет отношение между ними', () => {
-    // Ни одна из двух правок по отдельности этого не даёт: половинный масштаб
-    // не трогает горячего (он клипается), а опущенный потолок не трогает
-    // холодного (он до него не достаёт). Работает только пара.
-    //
-    // Отношение яркостей карликов обязано выжить: иначе более горячий перестал
-    // бы читаться как более яркий, и физика уступила бы место подкрутке
+  it('отношение яркостей дальних точек сохраняется', () => {
     const hot: number = clampedLuminance(SIRIUS_B_K)
     const cool: number = clampedLuminance(G29_38_K)
 
@@ -205,10 +191,7 @@ describe('чанк whiteDwarfSurface — структура', () => {
     expect(whiteDwarfSurface).toContain(`#define WD_HDR_CEILING ${WD_HDR_CEILING.toFixed(1)}`)
   })
 
-  it('на поверхности нет шума — его физически нечему создавать', () => {
-    // Грануляция у карлика не разрешается никогда (гранула ~1/6000 радиуса), а
-    // у горячих конвекции нет вовсе. Появление здесь snoise/fbm означает, что
-    // тело начали рисовать как маленькую звезду
+  it('общая с импостором оптика не зависит от шума конвекции', () => {
     expect(whiteDwarfSurface).not.toMatch(/snoise|fbm/)
   })
 

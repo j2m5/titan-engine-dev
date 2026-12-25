@@ -1,4 +1,4 @@
-import type { IPlanetRenderingObject } from '@/core/models/types'
+import type { IPlanetRenderingObject, IWhiteDwarfRenderingObject } from '@/core/models/types'
 import { EARTH_SOLAR, EMPTY_LAYER, expLayer } from '@/core/renderables/Atmosphere/AtmosphereConfig'
 import { BROWN_DWARF_DEFAULTS } from '@/core/renderables/BrownDwarf/BrownDwarfParameters'
 
@@ -133,9 +133,10 @@ export const renderingDataTemplates: DataTemplate[] = [
     value: 'whiteDwarf',
     label: 'whiteDwarf',
     data: {
+      atmosphere: 'hydrogen',
       exposureBias: 1,
       lightTint: 0
-    }
+    } satisfies IWhiteDwarfRenderingObject
   },
   {
     value: 'pulsar',

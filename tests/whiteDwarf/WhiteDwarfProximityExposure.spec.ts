@@ -1,11 +1,13 @@
 import { describe, it, expect } from 'vitest'
-import { PerspectiveCamera, Scene, WebGLRenderer, Group } from 'three'
+import { PerspectiveCamera, Scene, Vector4, WebGLRenderer, Group } from 'three'
 import { frameCoverage } from '@/core/helpers/apparentSize'
 import { proximityExposure } from '@/core/renderables/WhiteDwarf/proximityExposure'
 import { wdShade, WD_HDR_CEILING } from './whiteDwarfSurfaceMirror'
 import { planckX } from '@/core/materials/shaders/lib/helpers'
 import { WhiteDwarfShaderTemplate } from '@/core/renderables/WhiteDwarf/WhiteDwarfShaderTemplate'
 import { WhiteDwarfImpostorShaderTemplate } from '@/core/renderables/WhiteDwarf/WhiteDwarfImpostorShaderTemplate'
+import { WhiteDwarfImpostor } from '@/core/renderables/WhiteDwarf/WhiteDwarfImpostor'
+import { AllowedCategories } from '@/core/models/types'
 import { Actor } from '@/core/models/Actor'
 import { WhiteDwarf } from '@/core/renderables/WhiteDwarf/WhiteDwarf'
 import { config } from '@/core/framework/config'
@@ -17,8 +19,6 @@ const END = 0.65
 
 describe('proximityExposure — кривая адаптации', () => {
   it('ниже start единица РОВНО, а не приближённо', () => {
-    // Страж неизменности дальнего вида: вся калибровка арки карлика жива
-    // байт-в-байт, пока диск мал в кадре
     expect(proximityExposure(0, FLOOR, START, END)).toBe(1)
     expect(proximityExposure(START, FLOOR, START, END)).toBe(1)
     expect(proximityExposure(START * 0.5, FLOOR, START, END)).toBe(1)
@@ -67,9 +67,7 @@ describe('frameCoverage — доля кадра', () => {
 
 describe('wdShade — экспозиция после потолка', () => {
   it('умножает КЛИПОВАННОЕ значение, а не вход клипа', () => {
-    // Sirius B прибит к потолку всей поверхностью: с exposure 0.5 обязан выйти
-    // ровно в полпотолка. Умножь exposure до min — вышло бы min(вход/2, 32),
-    // то есть для пробившего потолок тела те же 32, и спад не работал бы
+    // Дальняя калибровка с exposure 0.5 даёт половину предельной яркости.
     const clipped = wdShade(1, [1, 1, 1], planckX(25200), 1000, 0.5)
     clipped.forEach((value: number) => expect(value).toBe(WD_HDR_CEILING * 0.5))
   })
@@ -88,9 +86,10 @@ describe('юниформ uProximityExposure', () => {
   })
 })
 
-function exposureStubActor(): Actor {
+function exposureStubActor(categoryId = AllowedCategories.whiteDwarf): Actor {
   return {
-    getAttribute: (key: string, def?: unknown): unknown => (key === 'name' ? 'G29-38' : def),
+    getAttribute: (key: string, def?: unknown): unknown =>
+      key === 'categoryId' ? categoryId : key === 'name' ? 'G29-38' : def,
     renderingObject: { getAttribute: () => ({}) },
     physicalObject: {
       getAttribute: (key: string, def?: unknown): unknown =>
@@ -106,7 +105,7 @@ function exposureAt(body: WhiteDwarf, distanceRadii: number): number {
   camera.updateMatrixWorld()
   body.updateMatrixWorld()
   body.onBeforeRender(
-    {} as WebGLRenderer,
+    { getCurrentViewport: (v: Vector4) => v.set(0, 0, 1920, 1080) } as WebGLRenderer,
     {} as Scene,
     camera,
     body.geometry,
@@ -136,6 +135,26 @@ describe('onBeforeRender тела — прокси-экспозиция', () => 
     expect(exposureAt(new WhiteDwarf(exposureStubActor()), 1.05)).toBe(
       config('whiteDwarf.proximityExposureFloor')
     )
+  })
+
+  it('скачок от поверхности сразу к точке не оставляет её с ближней экспозицией', () => {
+    const body = new WhiteDwarf(exposureStubActor())
+    const impostor = new WhiteDwarfImpostor(body, { domElement: { height: 1080 } } as WebGLRenderer)
+    const camera = new PerspectiveCamera(50, 1, 0.1, 1e9)
+    camera.position.z = toThreeJSUnits(8840) * 700
+    impostor.updateView(camera)
+    const initial = impostor.material.uniforms.uProximityExposure.value
+
+    expect(exposureAt(body, 1.01)).toBeLessThan(1)
+    impostor.updateView(camera)
+    expect(impostor.material.uniforms.uProximityExposure.value).toBe(initial)
+    expect(initial).toBe(1)
+  })
+
+  it('у пульсаров остаётся общая экспозиция диска и импостора', () => {
+    const body = new WhiteDwarf(exposureStubActor(AllowedCategories.pulsar))
+    const impostor = new WhiteDwarfImpostor(body, {} as WebGLRenderer)
+    expect(impostor.material.uniforms.uProximityExposure).toBe(body.material.uniforms.uProximityExposure)
   })
 
   it('ортографическая камера прохода не трогает юниформ', () => {

@@ -4,6 +4,7 @@ import {
 import { BloomEffect, Effect, EffectComposer, RenderPass } from 'postprocessing'
 import { createEffectPasses } from '@/core/graphic/Postprocessing'
 import type { Actor } from '@/core/models/Actor'
+import { AllowedCategories } from '@/core/models/types'
 import { Star } from '@/core/renderables/Star'
 import { WhiteDwarf } from '@/core/renderables/WhiteDwarf/WhiteDwarf'
 import { BrownDwarf } from '@/core/renderables/BrownDwarf/BrownDwarf'
@@ -26,13 +27,22 @@ interface BloomMeasurement {
   exteriorGlow: number
 }
 
+const CATEGORIES = {
+  main: AllowedCategories.star,
+  brown: AllowedCategories.brownDwarf,
+  giant: AllowedCategories.giantStar,
+  hole: AllowedCategories.blackHole,
+  white: AllowedCategories.whiteDwarf,
+  pulsar: AllowedCategories.pulsar
+}
+
 const FIXTURES = [
   { name: 'red-main', kind: 'main', temperature: 3354, radius: 271000 },
   { name: 'sun', kind: 'main', temperature: 5778, radius: 696000 },
   { name: 'hot-main', kind: 'main', temperature: 9940, radius: 1192248 },
   { name: 'white-dwarf', kind: 'white', temperature: 25000, radius: 6000 },
   // Фабрика пульсара использует WhiteDwarf для его горячей фотосферы.
-  { name: 'pulsar-surface', kind: 'white', temperature: 900000, radius: 10 },
+  { name: 'pulsar-surface', kind: 'pulsar', temperature: 900000, radius: 10 },
   { name: 'brown-dwarf', kind: 'brown', temperature: 1800, radius: 70000 },
   { name: 'red-giant', kind: 'giant', temperature: 3700, radius: 1.06e9 },
   { name: 'hot-giant', kind: 'giant', temperature: 12000, radius: 1.06e8 },
@@ -87,7 +97,7 @@ export function checkStellarBloom(): { results: BloomMeasurement[] } {
       for (const fixture of FIXTURES) {
         const actor = {
           rotation: null,
-          getAttribute: (key: string, fallback?: unknown): unknown => key === 'categoryId' ? 10 : fallback,
+          getAttribute: (key: string, fallback?: unknown): unknown => key === 'categoryId' ? CATEGORIES[fixture.kind] : fallback,
           renderingObject: { getAttribute: (): object => ({ diskFarGain: 1 }) },
           physicalObject: {
             getAttribute: (key: string, fallback?: unknown): unknown =>
@@ -96,7 +106,7 @@ export function checkStellarBloom(): { results: BloomMeasurement[] } {
         } as unknown as Actor
         const body = fixture.kind === 'hole'
           ? new BlackHole(actor, { sceneBackground: null } as unknown as ResourceObserver, registry)
-          : fixture.kind === 'white' ? new WhiteDwarf(actor)
+          : fixture.kind === 'white' || fixture.kind === 'pulsar' ? new WhiteDwarf(actor)
           : fixture.kind === 'brown' ? new BrownDwarf(actor)
           : fixture.kind === 'giant' ? new GiantStar(actor) : new Star(actor)
         if (body.material.uniforms.uGaiaExposure) body.material.uniforms.uGaiaExposure = { value: 0 }

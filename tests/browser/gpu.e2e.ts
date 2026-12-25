@@ -148,6 +148,7 @@ const probes: { title: string; path: string; name: string; args?: unknown[] }[] 
   { title: 'star photosphere and spot anchors', path: 'star/photosphere', name: 'checkPhotosphere' },
   { title: 'star camera finalization', path: 'star/cameraFinalization', name: 'checkStarCameraFinalization' },
   { title: 'star prominences', path: 'star/prominences', name: 'checkStarProminences' },
+  { title: 'white dwarf surface', path: 'whiteDwarf/surface', name: 'checkWhiteDwarfSurface' },
   { title: 'stellar bloom', path: 'graphic/stellarBloom', name: 'checkStellarBloom' },
   { title: 'gaia context restoration', path: 'sky/contextRecovery', name: 'checkGaiaContextRecovery' },
   { title: 'retained scene geometry context restoration', path: 'graphic/retainedSceneGeometry', name: 'checkRetainedSceneGeometry' },

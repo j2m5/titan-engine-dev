@@ -1,15 +1,7 @@
 /**
- * CPU-зеркало GLSL-чанка whiteDwarfSurface.
- *
- * Построчная копия шейдерных функций: числа гоняются здесь, потому что GLSL из
- * vitest не исполнить. Менять строго синхронно с
- * src/core/materials/shaders/lib/chunks/WhiteDwarfSurface.ts — расхождение
- * ловится тестом «числовые константы GLSL синхронизированы с зеркалом».
- *
- * Намеренно повторяет `exp(x) - 1.0`, а не Math.expm1: зеркало обязано
- * воспроизводить то, что реально считает шейдер, включая точность.
+ * Калибровка точки и пульсаров. Для разрешённого диска и конвекции
+ * surface.gpu.ts измеряет результат GLSL в линейном HDR.
  */
-
 import { planckLimb, PLANCK_LIMB_EDDINGTON_TAU, type Vec3 } from '../helpers/planckLimbMirror'
 
 export type { Vec3 }
@@ -20,7 +12,7 @@ export const wdLimb = planckLimb
 
 export const WD_HDR_CEILING: number = 32.0
 
-/** Зеркало wdShade */
+/** Ветвь wdShade без WD_PHOTOSPHERE */
 export function wdShade(mu: number, baseColor: Vec3, planckX: Vec3, intensity: number, exposure: number): Vec3 {
   const limb: Vec3 = wdLimb(mu, planckX)
 

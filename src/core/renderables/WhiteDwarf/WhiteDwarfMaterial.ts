@@ -15,36 +15,28 @@ import {
 } from '@/core/materials/shaders/lib/helpers'
 import { Colorable } from '@/core/models/types'
 
-/**
- * Материал тела карлика.
- *
- * Юниформы клонируются: шаблонные объекты общие на модуль, а температура
- * пер-объектная (Sirius B и G29-38 стоят в одной сборке).
- *
- * Все три юниформа — функции ОДНОЙ величины, температуры. Развести их между
- * собой нельзя по построению, и это главное свойство материала: тела, у
- * которого цвет не соответствует яркости, здесь не получить.
- *
- * Палитры из трёх точек, как у звезды и коричневого карлика, тут нет: смешивать
- * не между чем, поверхность однородна.
- */
+/** Пульсар использует только базовое излучение без оптики фотосферы карлика. */
 class WhiteDwarfMaterial extends ShaderMaterial {
-  public constructor(params: WhiteDwarfParameters) {
+  public constructor(params: WhiteDwarfParameters, isPulsar = false) {
     super({
+      defines: isPulsar ? {} : { WD_PHOTOSPHERE: 1 },
       vertexShader: AbstractShader.prepareSource(WhiteDwarfShaderTemplate.vertexShader),
       fragmentShader: AbstractShader.prepareSource(WhiteDwarfShaderTemplate.fragmentShader),
       uniforms: UniformsUtils.clone(WhiteDwarfShaderTemplate.uniforms)
     })
 
+    if (!isPulsar && params.granulation) {
+      this.defines.WD_GRANULATION = 1
+      this.uniforms.uGranulation.value.set(params.granulation.frequency, params.granulation.contrast, 1)
+    }
+
     const base: Colorable = srgbColorToLinear(normalizeColor(colorTemperatureToRGB(params.temperature)))
 
     this.uniforms.uColorBase.value.setRGB(base.r, base.g, base.b)
     this.uniforms.uPlanckX.value.fromArray(planckX(params.temperature))
-    // Яркость в ВИДИМОЙ полосе, а не по Стефану-Больцману: болометрический T^4
-    // у карлика почти весь в EUV и завысил бы уровень в разы (см.
-    // visibleBandRadianceRatio). Дальше честный уровень сажается в HDR-коридор
-    // движка через WHITE_DWARF_DISPLAY_SCALE — иначе блум заливает кадр белым.
-    // Точка отката — exposureBias = 0
+    this.uniforms.uScaleHeight.value = params.scaleHeight
+    // Отношение в видимой полосе. Большая часть болометрической мощности
+    // горячего карлика приходится на ультрафиолет.
     this.uniforms.uCoreIntensity.value =
       STAR_CORE_INTENSITY *
       visibleBandRadianceRatio(params.temperature) *
