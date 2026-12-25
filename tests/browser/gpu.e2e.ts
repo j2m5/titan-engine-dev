@@ -115,6 +115,7 @@ const probes: { title: string; path: string; name: string; args?: unknown[] }[] 
   },
   { title: 'nebula lighting LOD', path: 'nebula/lightTransport', name: 'checkNebulaLightingLod' },
   { title: 'nebula diagonal bake', path: 'nebula/rendering', name: 'checkNebulaDiagonalBake' },
+  { title: 'pulsar thermal surface', path: 'pulsar/surface', name: 'checkPulsarSurface' },
   { title: 'pulsar beam integration', path: 'pulsar/beams', name: 'checkPulsarBeams' },
   { title: 'crab far plane', path: 'crab/farPlane', name: 'checkCrabFarPlane' },
   { title: 'nebula incremental baking', path: 'nebula/rendering', name: 'checkNebulaIncrementalBaking' },

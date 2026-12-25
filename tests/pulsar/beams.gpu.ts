@@ -12,7 +12,7 @@ export function checkPulsarBeams(): Record<string, number> {
   const renderer = new WebGLRenderer()
   const target = new WebGLRenderTarget(size, size, { type: HalfFloatType, depthBuffer: false })
   const beam = new PulsarBeams({
-    exposureBias: 1, beamPeriodSeconds: 4, beamTiltRad: 0, beamHalfAngleRad: Math.PI / 30,
+    beamPeriodSeconds: 4, beamTiltRad: 0, beamHalfAngleRad: Math.PI / 30,
     beamLengthUnits: length, beamColor: new Color(1, 1, 1), beamIntensity: 6, beamPhaseRad: 0
   }, null)
   const camera = new PerspectiveCamera(35, 1, 0.01, length * 10)

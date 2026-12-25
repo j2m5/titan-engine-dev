@@ -31,7 +31,8 @@ describe('категория пульсара', () => {
       'beamLengthAu',
       'beamColor',
       'beamIntensity',
-      'beamPhaseDeg'
+      'beamPhaseDeg',
+      'surfaceProfile'
     ])
   })
 

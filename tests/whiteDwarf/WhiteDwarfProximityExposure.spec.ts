@@ -90,6 +90,7 @@ function exposureStubActor(categoryId = AllowedCategories.whiteDwarf): Actor {
   return {
     getAttribute: (key: string, def?: unknown): unknown =>
       key === 'categoryId' ? categoryId : key === 'name' ? 'G29-38' : def,
+    rotation: null,
     renderingObject: { getAttribute: () => ({}) },
     physicalObject: {
       getAttribute: (key: string, def?: unknown): unknown =>
@@ -99,13 +100,17 @@ function exposureStubActor(categoryId = AllowedCategories.whiteDwarf): Actor {
 }
 
 /** Прогон onBeforeRender с камерой на заданной дистанции (в радиусах тела) */
-function exposureAt(body: WhiteDwarf, distanceRadii: number): number {
-  const camera = new PerspectiveCamera(50, 1, 0.1, 1e9)
+function exposureAt(
+  body: WhiteDwarf,
+  distanceRadii: number,
+  viewport = new Vector4(0, 0, 1920, 1080),
+  camera = new PerspectiveCamera(50, 1, 0.1, 1e9)
+): number {
   camera.position.set(0, 0, toThreeJSUnits(8840) * distanceRadii)
   camera.updateMatrixWorld()
   body.updateMatrixWorld()
   body.onBeforeRender(
-    { getCurrentViewport: (v: Vector4) => v.set(0, 0, 1920, 1080) } as WebGLRenderer,
+    { getCurrentViewport: (v: Vector4) => v.copy(viewport) } as WebGLRenderer,
     {} as Scene,
     camera,
     body.geometry,
@@ -137,25 +142,51 @@ describe('onBeforeRender тела — прокси-экспозиция', () => 
     )
   })
 
-  it('скачок от поверхности сразу к точке не оставляет её с ближней экспозицией', () => {
-    const body = new WhiteDwarf(exposureStubActor())
-    const impostor = new WhiteDwarfImpostor(body, { domElement: { height: 1080 } } as WebGLRenderer)
-    const camera = new PerspectiveCamera(50, 1, 0.1, 1e9)
-    camera.position.z = toThreeJSUnits(8840) * 700
-    impostor.updateView(camera)
-    const initial = impostor.material.uniforms.uProximityExposure.value
+  it.each([AllowedCategories.whiteDwarf, AllowedCategories.pulsar])(
+    'при скачке от поверхности к точке сохраняется дальняя экспозиция (категория %i)',
+    (category) => {
+      const body = new WhiteDwarf(exposureStubActor(category))
+      const impostor = new WhiteDwarfImpostor(body, { domElement: { height: 1080 } } as WebGLRenderer)
+      const camera = new PerspectiveCamera(50, 1, 0.1, 1e9)
+      camera.position.z = toThreeJSUnits(8840) * 700
+      impostor.updateView(camera)
+      const initial = impostor.material.uniforms.uProximityExposure.value
 
-    expect(exposureAt(body, 1.01)).toBeLessThan(1)
-    impostor.updateView(camera)
-    expect(impostor.material.uniforms.uProximityExposure.value).toBe(initial)
-    expect(initial).toBe(1)
-  })
+      expect(exposureAt(body, 1.01)).toBeLessThan(1)
+      impostor.updateView(camera)
+      expect(impostor.material.uniforms.uProximityExposure.value).toBe(initial)
+      expect(initial).toBe(1)
+    }
+  )
 
-  it('у пульсаров остаётся общая экспозиция диска и импостора', () => {
+  it('для пульсара учитывает смещение viewport и пропускает пустой проход', () => {
     const body = new WhiteDwarf(exposureStubActor(AllowedCategories.pulsar))
-    const impostor = new WhiteDwarfImpostor(body, {} as WebGLRenderer)
-    expect(impostor.material.uniforms.uProximityExposure).toBe(body.material.uniforms.uProximityExposure)
+    exposureAt(body, 3, new Vector4(44, 75, 512, 512))
+    const ray: Vector4 = body.material.uniforms.uPulsarRay.value
+    expect([ray.x, ray.y]).toEqual([300, 331])
+    const before = ray.clone()
+    exposureAt(body, 3, new Vector4(0, 0, 0, 0))
+    expect(ray).toEqual(before)
   })
+
+  it.each([AllowedCategories.whiteDwarf, AllowedCategories.pulsar])(
+    'фрагмент кадра не изменяет масштаб перехода к точке (категория %i)',
+    (category) => {
+      const body = new WhiteDwarf(exposureStubActor(category))
+      const camera = new PerspectiveCamera(50, 1.6, 0.1, 1e9)
+      const disc: Vector4 = body.material.uniforms.uDisc.value
+      exposureAt(body, 18, new Vector4(0, 0, 640, 400), camera)
+      const full = disc.clone()
+      expect(full.w).toBeGreaterThan(0)
+      expect(full.w).toBeLessThan(1)
+      camera.setViewOffset(640, 400, 190, 130, 320, 200)
+      exposureAt(body, 18, new Vector4(0, 0, 320, 200), camera)
+      expect(disc.w).toBeCloseTo(full.w, 6)
+      expect(disc.z).toBeCloseTo(full.z, 6)
+      expect(disc.x).toBeCloseTo(130, 6)
+      expect(disc.y).toBeCloseTo(130, 6)
+    }
+  )
 
   it('ортографическая камера прохода не трогает юниформ', () => {
     // Проходы вне главного цикла (пост-эффекты) не должны сбивать экспозицию

@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { Sprite, Vector3, WebGLRenderer } from 'three'
+import { PerspectiveCamera, Sprite, Vector3, WebGLRenderer } from 'three'
+import { J2000 } from '@/core/constants'
+import { WhiteDwarf } from '@/core/renderables/WhiteDwarf/WhiteDwarf'
 import { RenderableFactory } from '@/core/renderables/RenderableFactory'
 import { AtmosphereRegistry } from '@/core/services/AtmosphereRegistry'
 import { DepthVolumeRegistry } from '@/core/services/DepthVolumeRegistry'
@@ -48,6 +50,32 @@ describe('RenderableFactory: пульсар', () => {
     expect(sprites).toHaveLength(0)
     expect(beams).toBeDefined()
     expect(beams!.quaternion.angleTo(new OrientationModel(actor).getPoleQuaternion())).toBeCloseTo(0, 6)
+  })
+
+  it.each([0, 6])('горячий полюс следует фазе маяка даже при яркости лучей %i', (beamIntensity) => {
+    const actor = pulsarActor({
+      beamIntensity, beamTiltDeg: 60, beamPeriodSeconds: 8, beamPhaseDeg: 90
+    }, { ascendingNode: 125, inclination: 62 })
+    const node = makeFactory().make(actor)
+    const lod = node.children.find((c) => c instanceof ApparentSizeLod)!
+    const body = lod.children.find((child) => child instanceof WhiteDwarf)!
+    const beams = node.children.find((child) => child instanceof PulsarBeams)
+    const pole = new OrientationModel(actor).getPoleQuaternion()
+    const ctx = { camera: new PerspectiveCamera(), epoch: J2000, delta: 0, elapsed: 37 }
+    for (const [seconds, x, z] of [[0, 0, -1], [2, -1, 0], [-2, 1, 0], [8, 0, -1]]) {
+      ctx.epoch = J2000 + seconds / 86400
+      body.updateObject(ctx)
+      const axis: Vector3 | undefined = body.material.uniforms.uMagneticAxis?.value
+      expect(axis).toBeDefined()
+      const world = axis!.clone().applyQuaternion(body.quaternion)
+      const expected = new Vector3(x * Math.sqrt(0.75), 0.5, z * Math.sqrt(0.75)).applyQuaternion(pole)
+      expect(world.distanceTo(expected)).toBeLessThan(0.00002)
+      if (beams) {
+        beams.updateObject(ctx)
+        const beam = beams.material.uniforms.uAxis.value.clone().applyQuaternion(beams.quaternion)
+        expect(world.distanceTo(beam)).toBeLessThan(1e-10)
+      }
+    }
   })
 
   it('beamIntensity 0 — лучей нет', () => {

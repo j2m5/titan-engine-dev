@@ -105,7 +105,7 @@ export const PhysicalObjects: IPhysicalObject[] = [
   { id: 99, actorId: 141, parentId: null, mass: 2.8e30, radius: 1, axialTilt: 0, rotationPeriod: 1, temperature: 0 },
   { id: 100, actorId: 142, parentId: 99, mass: 2.8e30, radius: 10, axialTilt: 0, rotationPeriod: 0.0000092, temperature: 1e6 },
   { id: 101, actorId: 147, parentId: null, mass: 7.738e30, radius: 1, axialTilt: 0, rotationPeriod: 1, temperature: 0 },
-  { id: 102, actorId: 148, parentId: 101, mass: 2.964e30, radius: 10, axialTilt: 0, rotationPeriod: 0.0000000647, temperature: 1e6 },
+  { id: 102, actorId: 148, parentId: 101, mass: 2.964e30, radius: 10, axialTilt: 0, rotationPeriod: 1.5544298383611112e-6, temperature: 1e6 },
   { id: 103, actorId: 149, parentId: 101, mass: 4.774e30, radius: 7.09, axialTilt: 0, rotationPeriod: 1, temperature: 0 },
   { id: 104, actorId: 150, parentId: 68, mass: 6.285803e19, radius: 175, axialTilt: 0, rotationPeriod: 29.39597286873, temperature: 32 },
   { id: 105, actorId: 151, parentId: 68, mass: 9.264934e19, radius: 240, axialTilt: 0, rotationPeriod: 50.83210966859, temperature: 33 },

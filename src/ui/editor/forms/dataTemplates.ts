@@ -1,4 +1,4 @@
-import type { IPlanetRenderingObject, IWhiteDwarfRenderingObject } from '@/core/models/types'
+import type { IPlanetRenderingObject, IPulsarRenderingObject, IWhiteDwarfRenderingObject } from '@/core/models/types'
 import { EARTH_SOLAR, EMPTY_LAYER, expLayer } from '@/core/renderables/Atmosphere/AtmosphereConfig'
 import { BROWN_DWARF_DEFAULTS } from '@/core/renderables/BrownDwarf/BrownDwarfParameters'
 
@@ -149,8 +149,9 @@ export const renderingDataTemplates: DataTemplate[] = [
       beamLengthAu: 500,
       beamColor: '#bcd4ff',
       beamIntensity: 6,
-      beamPhaseDeg: 0
-    }
+      beamPhaseDeg: 0,
+      surfaceProfile: 'polar'
+    } satisfies IPulsarRenderingObject
   },
   {
     value: 'giantStar',

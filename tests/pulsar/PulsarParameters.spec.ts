@@ -28,6 +28,30 @@ describe('pulsarParameters: дефолты и клампы', () => {
     expect(p.beamPhaseRad).toBe(0)
   })
 
+  it.each([
+    [142, 'polar', 0.415865],
+    [148, 'crescent', 0.440223]
+  ] as const)('пульсар %i получает свою карту тепла и компактность 2GM/Rc²', (id, profile, compactness) => {
+    const p = pulsarParameters(Actor.find(id)!)
+    expect(p.surfaceProfile).toBe(profile)
+    expect(p.compactness).toBeCloseTo(compactness, 6)
+  })
+
+  it('без массы и выбора рисунка сохраняется видимый диск с полярным нагревом', () => {
+    const p = pulsarParameters(actorOf(null))
+    expect(p.surfaceProfile).toBe('polar')
+    expect(p.compactness).toBeGreaterThan(0)
+    expect(p.compactness).toBeLessThan(0.5)
+  })
+
+  it('нечисловые параметры не портят ориентацию поверхности и лучей', () => {
+    const p = pulsarParameters(actorOf({
+      beamPeriodSeconds: NaN, beamPhaseDeg: Infinity, beamTiltDeg: NaN,
+      beamHalfAngleDeg: NaN, beamLengthAu: Infinity, beamIntensity: NaN, exposureBias: Infinity
+    }))
+    expect(p).toEqual(pulsarParameters(actorOf(null)))
+  })
+
   it('клампы: период ≥ 0.05, полуугол [0.5°, 45°], наклон [0°, 90°], длина > 0, яркость ≥ 0', () => {
     const p = pulsarParameters(
       actorOf({ beamPeriodSeconds: 0, beamHalfAngleDeg: 90, beamTiltDeg: -10, beamLengthAu: -1, beamIntensity: -3 })

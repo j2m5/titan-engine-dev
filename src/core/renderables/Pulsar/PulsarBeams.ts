@@ -4,7 +4,7 @@ import { DepthVolumeRegistry } from '@/core/services/DepthVolumeRegistry'
 import { Disposable } from '@/core/lifecycle/Disposable'
 import { UpdateContext } from '@/core/UpdateContext'
 import { PulsarBeamsMaterial } from '@/core/renderables/Pulsar/PulsarBeamsMaterial'
-import { PulsarParameters } from '@/core/renderables/Pulsar/PulsarParameters'
+import type { PulsarBeamParameters } from '@/core/renderables/Pulsar/PulsarParameters'
 import { beamPhaseAt, magneticAxisAt } from '@/core/renderables/Pulsar/beamKinematics'
 
 /** Запас прокси-сферы над длиной луча: кромка конуса на полуугле не срезается сферой */
@@ -21,10 +21,10 @@ class PulsarBeams extends Mesh implements DepthVolume, Disposable {
   public readonly boundingRadius: number
 
   private static readonly _cameraWorld = new Vector3()
-  private readonly params: PulsarParameters
+  private readonly params: PulsarBeamParameters
   private readonly registry: DepthVolumeRegistry | null
 
-  public constructor(params: PulsarParameters, registry: DepthVolumeRegistry | null) {
+  public constructor(params: PulsarBeamParameters, registry: DepthVolumeRegistry | null) {
     super(new SphereGeometry(params.beamLengthUnits * PROXY_PADDING, 32, 16), new PulsarBeamsMaterial())
     this.params = params
     this.registry = registry

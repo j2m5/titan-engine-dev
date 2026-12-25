@@ -3,8 +3,6 @@ export const whiteDwarfSurface = `
   #define WD_HDR_CEILING 32.0
 
   #ifdef WD_PHOTOSPHERE
-    // xy — центр в пикселях, z — обратный радиус, w — доля разрешённого диска.
-    uniform vec4 uDisc;
     uniform float uScaleHeight;
 
     // Оптическая толщина вдоль касательной быстро растёт вглубь звезды.
@@ -29,7 +27,7 @@ export const whiteDwarfSurface = `
 
   vec3 wdShade(float mu, vec3 baseColor, vec3 planckX, float intensity, float exposure) {
     vec3 limb = planckLimb(mu, planckX);
-    // Дальняя точка и пульсары сохраняют прежнюю калибровку свечения.
+    // Дальняя точка сохраняет прежнюю калибровку свечения.
     vec3 point = min(baseColor * intensity * limb, vec3(WD_HDR_CEILING));
 
     #ifdef WD_PHOTOSPHERE

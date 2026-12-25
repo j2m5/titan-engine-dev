@@ -23,6 +23,13 @@ export const WhiteDwarfShaderTemplate: ShaderProps = {
       varying vec3 vLocalView;
     #endif
 
+    #ifdef PULSAR_SURFACE
+      uniform vec3 uMagneticAxis;
+      uniform vec3 uMagneticEast;
+      flat varying vec3 vMagneticEye;
+      flat varying mat3 vMagneticBasis;
+    #endif
+
     ${ShaderChunk['common']}
     ${ShaderChunk['logdepthbuf_pars_vertex']}
 
@@ -40,6 +47,12 @@ export const WhiteDwarfShaderTemplate: ShaderProps = {
         vLocalView = -mvPosition.xyz * mat3(modelViewMatrix);
       #endif
 
+      #ifdef PULSAR_SURFACE
+        vec3 north = cross(uMagneticAxis, uMagneticEast);
+        vMagneticBasis = mat3(modelViewMatrix) * mat3(uMagneticEast, north, uMagneticAxis);
+        vMagneticEye = normalize(-modelViewMatrix[3].xyz * vMagneticBasis);
+      #endif
+
       gl_Position = projectionMatrix * mvPosition;
       ${ShaderChunk['logdepthbuf_vertex']}
     }
@@ -52,6 +65,8 @@ export const WhiteDwarfShaderTemplate: ShaderProps = {
     uniform vec3 uPlanckX;
     uniform float uCoreIntensity;
     uniform float uProximityExposure;
+    // xy — центр в пикселях, z — обратный радиус, w — доля разрешённого диска.
+    uniform vec4 uDisc;
 
     varying vec3 vViewPosition;
     varying vec3 vViewNormal;
@@ -62,6 +77,11 @@ export const WhiteDwarfShaderTemplate: ShaderProps = {
 
     #include <planckLimb>
     #include <whiteDwarfSurface>
+    #ifdef PULSAR_SURFACE
+      flat varying vec3 vMagneticEye;
+      flat varying mat3 vMagneticBasis;
+      #include <pulsarSurface>
+    #endif
     #ifdef WD_GRANULATION
       #include <noiseFunctions>
       #include <whiteDwarfGranulation>
@@ -76,20 +96,27 @@ export const WhiteDwarfShaderTemplate: ShaderProps = {
       vec3 view = normalize(-vViewPosition);
       float mu = clamp(dot(normalize(vViewNormal), view), 0.0, 1.0);
       float coverage = 1.0;
+      if (uDisc.w < 1.0) {
+        // Нормали субпиксельных треугольников дают нестабильные производные.
+        // Восстанавливаем силуэт как на дальнем кваде с поправкой на ракурс.
+        vec2 offset = (gl_FragCoord.xy - uDisc.xy) * uDisc.z;
+        float r = length(cross(vec3(offset, 0.0), view));
+        coverage = mix(wdCoverage(r), 1.0, uDisc.w);
+        mu = mix(sqrt(max(0.0, 1.0 - r * r)), mu, uDisc.w);
+      }
       #ifdef WD_PHOTOSPHERE
-        if (uDisc.w < 1.0) {
-          // Нормали субпиксельных треугольников дают нестабильные производные.
-          // Восстанавливаем силуэт как на дальнем кваде с поправкой на ракурс.
-          vec2 offset = (gl_FragCoord.xy - uDisc.xy) * uDisc.z;
-          float r = length(cross(vec3(offset, 0.0), view));
-          coverage = mix(wdCoverage(r), 1.0, uDisc.w);
-          mu = mix(sqrt(max(0.0, 1.0 - r * r)), mu, uDisc.w);
-        } else {
+        else {
           coverage = wdLimbOpacity(vViewNormal, view);
         }
       #endif
 
       vec3 color = wdShade(mu, uColorBase, uPlanckX, uCoreIntensity, uProximityExposure);
+      #ifdef PULSAR_SURFACE
+        if (uDisc.w > 0.0) {
+          vec3 thermal = pulsarRadiance(uColorBase, uCoreIntensity);
+          color = mix(color, thermal * uProximityExposure, uDisc.w);
+        }
+      #endif
       color *= coverage;
 
       #ifdef WD_GRANULATION

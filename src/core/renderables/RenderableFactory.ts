@@ -47,7 +47,6 @@ import { BrownDwarf } from '@/core/renderables/BrownDwarf'
 import { BrownDwarfImpostor } from '@/core/renderables/BrownDwarf/BrownDwarfImpostor'
 import { WhiteDwarf } from '@/core/renderables/WhiteDwarf/WhiteDwarf'
 import { WhiteDwarfImpostor } from '@/core/renderables/WhiteDwarf/WhiteDwarfImpostor'
-import { pulsarParameters } from '@/core/renderables/Pulsar/PulsarParameters'
 import { PulsarBeams } from '@/core/renderables/Pulsar/PulsarBeams'
 import { OrientationModel } from '@/core/libs/OrientationModel'
 import { GiantStar, GiantStarImpostor, GiantStarShell } from '@/core/renderables/GiantStar'
@@ -258,12 +257,7 @@ class RenderableFactory {
     return node
   }
 
-  /**
-   * Пульсар: точка — те же тело и импостор, что у белого карлика
-   * (сотни тысяч кельвинов дают тот же бело-голубой цвет, радиус 10 км —
-   * всегда точка); поверх — объём лучей-маяка, ребёнок узла, не LOD: лучи
-   * видны на любой дистанции. Кватернион лучей — полюс оси вращения.
-   */
+  /** Диск и лучи пульсара находятся в одной экваториальной системе координат. */
   private createPulsar(actor: Actor): Object3D {
     const node = new DynamicNode(actor)
     const lod = new ApparentSizeLod(
@@ -282,11 +276,12 @@ class RenderableFactory {
     lod.addLevel(impostor, lod.switchDistance(config('camera.fov')), config('pulsar.lodHysteresis'))
     node.add(lod)
 
-    const params = pulsarParameters(actor)
-    if (params.beamIntensity > 0) {
+    body.quaternion.copy(new OrientationModel(actor).getPoleQuaternion())
+    const params = body.pulsar
+    if (params && params.beamIntensity > 0) {
       const beams = new PulsarBeams(params, this.depthVolumeRegistry)
       beams.name = actor.getAttribute('name', '') + 'Beams'
-      beams.quaternion.copy(new OrientationModel(actor).getPoleQuaternion())
+      beams.quaternion.copy(body.quaternion)
       node.add(beams)
     }
 

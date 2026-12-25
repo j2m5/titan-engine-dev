@@ -76,13 +76,23 @@ describe('сцена NGC 1851E: пульсар и чёрная дыра вокр
     expect((aTotal ** 3 / periodYears ** 2) / mTotal).toBeCloseTo(1, 1)
   })
 
-  it('пульсар: строка вращения есть, лучи включены и длиннее суммарной полуоси — заметают компаньона', () => {
+  it('в каталоге записан измеренный период в часах, а у маяка свой период в секундах', () => {
+    const id = byName('PSR J0514-4002E').id
+    const period = RotationObjects.find((r) => r.actorId === id)!.period
+    const data = RenderingObjects.find((r) => r.actorId === id)!.data as IPulsarRenderingObject
+
+    // Barr et al. (2024), таблица 1. В карточке объекта период выводится в мс.
+    expect(period * 3.6e6).toBeCloseTo(5.5959474181, 6)
+    expect(physicsOf(id).rotationPeriod).toBe(period)
+    expect(data.beamPeriodSeconds).toBe(4)
+  })
+
+  it('лучи включены и длиннее суммарной полуоси — заметают компаньона', () => {
     const psrId = byName('PSR J0514-4002E').id
     const bhId = byName('NGC 1851E companion').id
     const data = RenderingObjects.find((r) => r.actorId === psrId)!.data as IPulsarRenderingObject
     const aTotal = orbitOf(psrId).semiMajorAxis + orbitOf(bhId).semiMajorAxis
 
-    expect(RotationObjects.find((r) => r.actorId === psrId)).toBeDefined()
     expect(data.beamIntensity!).toBeGreaterThan(0)
     expect(data.beamLengthAu!).toBeGreaterThan(aTotal)
     expect(RenderingObjects.find((r) => r.actorId === bhId)).toBeDefined()

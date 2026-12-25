@@ -4,9 +4,8 @@
 `docs/superpowers/specs/2026-09-24-crab-remnant-pulsar-design.md`, план —
 `docs/superpowers/plans/2026-09-24-crab-remnant-pulsar.md` (git-ignored).
 
-**Статус проверки.** Юнит-тесты зелёные (полный прогон), `tsc` и линт чистые.
-**На GPU ничего не проверялось**: шейдер лучей в браузере не компилировался,
-сцену никто не открывал; все числа стартовые, приёмка по виду за владельцем.
+**Проверка в WebGL.** Лучи и [поверхность пульсара](pulsar-surfaces.md)
+проверяют `tests/pulsar/beams.gpu.ts` и `tests/pulsar/surface.gpu.ts`.
 
 ## 1. Что сделано
 
@@ -14,15 +13,15 @@
 `AllowedCategories` (`src/core/models/types.ts`), `CATEGORY_RULES.pulsar = CENTRAL`
 (`validateDatabase.ts`: физика + rendering, без орбиты), `OBSERVED_TYPES`
 (`SceneObserver.ts` — маркер навигации), шаблон `renderingDataTemplates`,
-конфиг `src/config/pulsar.ts` (гало и LOD как у белого карлика), ветка
+конфиг `src/config/pulsar.ts` (гистерезис LOD), ветка
 `RenderableFactory.createPulsar`. Тип данных `IPulsarRenderingObject`,
 параметры с клампами — `src/core/renderables/Pulsar/PulsarParameters.ts`.
 
-**Узел пульсара.** `DynamicNode` → `ApparentSizeLod` с `WhiteDwarf` и
-`WhiteDwarfImpostor` (те же классы, что у категории 9; при 1e6 К цвет по
-формуле упирается в бело-голубой), гало `StarInnerLayer`; поверх — объём
-лучей `PulsarBeams` (ребёнок узла, не LOD), кватернион = полюс оси вращения
-по строке `rotationObjects`. `beamIntensity 0` — объём не создаётся.
+**Узел пульсара.** `DynamicNode` содержит `ApparentSizeLod` с диском
+`WhiteDwarf` и дальней точкой `WhiteDwarfImpostor`. Диск использует свой
+шейдер нагрева. Объём `PulsarBeams` закреплён на самом узле. У диска и
+лучей общая ось вращения из `rotationObjects` и общая фаза магнитной оси.
+При `beamIntensity: 0` объём не создаётся.
 
 **Лучи-маяк** (`src/core/renderables/Pulsar/{beamKinematics,PulsarBeams,PulsarBeamsMaterial}.ts`).
 Объём в `DepthVolumePass` (реестр, слой объёмов, `boundingRadius = 1.05·L`,
@@ -70,8 +69,9 @@
 
 | Ручка | Где | Стартово | Смысл / откат |
 |---|---|---|---|
-| `exposureBias` | rendering 113 | 1 | яркость точки и гало (как у карлика) |
-| `beamPeriodSeconds` | 113 | 4 | период маяка, с симуляции (кламп ≥ 0.05) |
+| `exposureBias` | rendering 113 | 1 | яркость точки и диска |
+| `surfaceProfile` | 113 | `polar` | широкие горячие области с яркими ядрами |
+| `beamPeriodSeconds` | 113 | 4 | период лучей и полюсов в секундах симуляции, минимум 0,05 с |
 | `beamTiltDeg` | 113 | 30 | угол магнитной оси к оси вращения; 0 — луч вдоль оси, маяка нет |
 | `beamHalfAngleDeg` | 113 | 6 | полуугол конуса (e⁻¹), кламп [0.5, 45] |
 | `beamLengthAu` | 113 | 640 | длина луча; за ней плотность 0 |
@@ -88,7 +88,6 @@
 | `noise.boundaryWarp` | 114 / 117 | 0.23 / 0.1 | варп самого контура (новая ручка движка, README туманности): языки и «заливы» силуэта; 0 — ровный эллипсоид, как раньше; другой силуэт — `seed` |
 | `edgeFalloff` | 114 | 0.21 | мягкость внешней кромки. У `shell` спад начинается на 1 − edgeFalloff: при значениях больше стенки (0.35) вся стенка сидит в зоне затухания и оболочка гаснет |
 | `density`, `emissiveIntensity`, палитра | 117 | 0.5 / 2.5 / синяя | сила внутреннего свечения; 0 плотности = свечения нет, актор можно удалить |
-| `pulsar.haloScale/haloOpacity` | `src/config/pulsar.ts` | 0.45 / 0.05 | гало точки |
 
 ## 3. Расчётные числа
 

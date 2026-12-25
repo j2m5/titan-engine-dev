@@ -46,14 +46,10 @@ class WhiteDwarfImpostor extends Mesh {
       blending: NormalBlending
     })
 
+    // При скачке камеры диск может скрыться до следующего onBeforeRender.
+    // Дальняя точка всегда оставляет собственную нейтральную экспозицию.
     for (const key of SHARED_UNIFORMS) {
       this.material.uniforms[key] = body.material.uniforms[key]
-    }
-
-    // При скачке камеры диск может скрыться до следующего onBeforeRender.
-    // Для точки карлика всегда нужна дальняя экспозиция 1. Пульсар сохраняет общую.
-    if (body.isPulsar) {
-      this.material.uniforms.uProximityExposure = body.material.uniforms.uProximityExposure
     }
   }
 

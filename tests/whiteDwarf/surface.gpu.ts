@@ -76,20 +76,6 @@ export function checkWhiteDwarfSurface() {
         // Радиус проекции 97 px. Сравниваем с внутренним краем, вне сглаживания силуэта.
         const center = rgb(0), middle = rgb(76), edge = rgb(94)
         results.push({ id, center, middle, edge })
-        if (id === 142 || id === 148) {
-          if (![...center, ...edge].every(v => Math.abs(v - 3.2) < 0.005)) failures.push(`${id} pulsar`)
-          continue
-        }
-        if (!(center[0] > 0 && center[0] < center[1] && center[1] < center[2] && center[2] <= 3.21)) {
-          failures.push(`${id} temperature tint lost`)
-        }
-        if (!edge.every((v, i) => v > 0 && v < middle[i] && middle[i] < center[i] * 0.97)) {
-          failures.push(`${id} flat limb`)
-        }
-        if (id === 106) {
-          take(55)
-          if (rgb(0).some(v => v !== 32)) failures.push('Sirius B point calibration')
-        }
         // Суммируем свет всех пикселей на самом переходе. Один и тот же
         // цвет в центре ещё не гарантирует совпадения непрозрачности кромки.
         const distanceAtSwitch = distanceForApparentSize(
@@ -117,6 +103,18 @@ export function checkWhiteDwarfSurface() {
           failures.push(`${id} brightness jump`)
         }
 
+        // Точка и переход общие. Разрешённые диски пульсаров проверяет pulsar/surface.gpu.
+        if (id === 142 || id === 148) continue
+        if (!(center[0] > 0 && center[0] < center[1] && center[1] < center[2] && center[2] <= 3.21)) {
+          failures.push(`${id} temperature tint lost`)
+        }
+        if (!edge.every((v, i) => v > 0 && v < middle[i] && middle[i] < center[i] * 0.97)) {
+          failures.push(`${id} flat limb`)
+        }
+        if (id === 106) {
+          take(55)
+          if (rgb(0).some(v => v !== 32)) failures.push('Sirius B point calibration')
+        }
         // Одна площадка при разных фазах, затем вместе поворачиваем камеру и тело.
         camera.fov = 15
         camera.updateProjectionMatrix()

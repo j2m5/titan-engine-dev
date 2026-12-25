@@ -80,7 +80,7 @@ describe('сцена Краб: пульсар и остаток', () => {
     expect(RotationObjects.find((r) => r.actorId === psr.id)).toBeDefined()
   })
 
-  it('данные пульсара: все восемь ручек заданы, лучи включены, период — секунды', () => {
+  it('для Краба заданы полярный нагрев и параметры лучей с периодом в секундах', () => {
     const data = renderingOf(byName('PSR B0531+21').id) as IPulsarRenderingObject
 
     expect(Object.keys(data)).toEqual([
@@ -91,8 +91,10 @@ describe('сцена Краб: пульсар и остаток', () => {
       'beamLengthAu',
       'beamColor',
       'beamIntensity',
-      'beamPhaseDeg'
+      'beamPhaseDeg',
+      'surfaceProfile'
     ])
+    expect(data.surfaceProfile).toBe('polar')
     expect(data.beamIntensity).toBeGreaterThan(0)
     expect(data.beamPeriodSeconds).toBeGreaterThanOrEqual(1)
   })

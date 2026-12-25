@@ -3,12 +3,11 @@ import { AdditiveBlending, Color, PerspectiveCamera, Vector2, Vector3 } from 'th
 import { PulsarBeams } from '@/core/renderables/Pulsar/PulsarBeams'
 import { DepthVolumeRegistry } from '@/core/services/DepthVolumeRegistry'
 import { DEPTH_VOLUME_LAYER } from '@/core/graphic/passes/DepthVolume'
-import type { PulsarParameters } from '@/core/renderables/Pulsar/PulsarParameters'
+import type { PulsarBeamParameters } from '@/core/renderables/Pulsar/PulsarParameters'
 import type { UpdateContext } from '@/core/UpdateContext'
 import { J2000 } from '@/core/constants'
 
-const params = (over: Partial<PulsarParameters> = {}): PulsarParameters => ({
-  exposureBias: 1,
+const params = (over: Partial<PulsarBeamParameters> = {}): PulsarBeamParameters => ({
   beamPeriodSeconds: 4,
   beamTiltRad: Math.PI / 6,
   beamHalfAngleRad: (6 * Math.PI) / 180,

@@ -1,6 +1,8 @@
 import type { Camera, PerspectiveCamera, Scene, WebGLRenderer } from 'three'
 import { BufferGeometry, Mesh, Vector3, Vector4 } from 'three'
 import { smoothstep } from 'three/src/math/MathUtils'
+import { beamPhaseAt, magneticAxisAt } from '@/core/renderables/Pulsar/beamKinematics'
+import { pulsarParameters, type PulsarParameters } from '@/core/renderables/Pulsar/PulsarParameters'
 import { Actor } from '@/core/models/Actor'
 import { AllowedCategories } from '@/core/models/types'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
@@ -15,7 +17,7 @@ import { proximityExposure } from '@/core/renderables/WhiteDwarf/proximityExposu
 /** Диск белого карлика или центральное тело пульсара. */
 class WhiteDwarf extends Mesh {
   public model: Actor
-  public readonly isPulsar: boolean
+  public readonly pulsar: PulsarParameters | null
   declare public geometry: BufferGeometry
   declare public material: WhiteDwarfMaterial
 
@@ -24,20 +26,22 @@ class WhiteDwarf extends Mesh {
   private readonly cameraWorld: Vector3 = new Vector3()
   private readonly bodyWorld: Vector3 = new Vector3()
   private readonly viewport = new Vector4()
-  private readonly switchPixels = WHITE_DWARF_IMPOSTOR_PIXELS / (1 - config('whiteDwarf.lodHysteresis'))
+  private readonly switchPixels: number
   private readonly granulationStrength: number
 
   public constructor(model: Actor) {
     super()
     this.model = model
-    this.isPulsar = model.getAttribute('categoryId') === AllowedCategories.pulsar
+    this.pulsar = model.getAttribute('categoryId') === AllowedCategories.pulsar ? pulsarParameters(model) : null
+    const hysteresis = this.pulsar ? config('pulsar.lodHysteresis') : config('whiteDwarf.lodHysteresis')
+    this.switchPixels = WHITE_DWARF_IMPOSTOR_PIXELS / (1 - hysteresis)
     this.radius = toThreeJSUnits(this.model.physicalObject?.getAttribute('radius') ?? 0)
 
     const params: WhiteDwarfParameters = whiteDwarfParameters(model)
 
     this.sphereDetail = new SphereDetail(this, this.radius, { denseSegments: 256, circumscribeDense: false })
-    this.material = new WhiteDwarfMaterial(params, this.isPulsar)
-    this.granulationStrength = params.granulation && !this.isPulsar
+    this.material = new WhiteDwarfMaterial(params, this.pulsar)
+    this.granulationStrength = params.granulation && !this.pulsar
       ? smoothstep(params.granulation.contrast, 0, 0.25)
       : 0
 
@@ -66,10 +70,19 @@ class WhiteDwarf extends Mesh {
 
       const uniforms = this.material.uniforms
       uniforms.uProximityExposure.value = proximityExposure(coverage, floor, start, end)
-      if (this.isPulsar) return
-
       this.updateDisc(perspective, renderer.getCurrentViewport(this.viewport), distance, coverage)
-      if (this.granulationStrength > 0) {
+      if (this.pulsar) {
+        // Центр проекции и обратное фокусное расстояние в текущем проходе.
+        const { x, y, z: width, w: height } = this.viewport
+        if (width <= 0 || height <= 0) return
+        const m = perspective.projectionMatrix.elements
+        uniforms.uPulsarRay.value.set(
+          x + 0.5 * (1 - m[8]) * width, y + 0.5 * (1 - m[9]) * height,
+          2 / (width * m[0]), 2 / (height * m[5])
+        )
+        const d = this.radius > 0 ? Math.max(1, distance / this.radius) : 1
+        uniforms.uPulsarOptics.value.set(this.pulsar.compactness, 1 - 1 / d, d)
+      } else if (this.granulationStrength > 0) {
         // На макроплане оставляем запас для светлых вершин гранул.
         uniforms.uGranulation.value.z = 1 - 0.49 * this.granulationStrength * smoothstep(coverage, 0.95, 1.95)
       }
@@ -78,7 +91,10 @@ class WhiteDwarf extends Mesh {
 
   /** В зоне гистерезиса диск повторяет размер и покрытие дальней точки. */
   private updateDisc(camera: PerspectiveCamera, viewport: Vector4, distance: number, coverage: number): void {
-    const pixels = coverage * viewport.w
+    // При setViewOffset поле зрения задано для целого кадра, а viewport
+    // содержит только его фрагмент. Размер звезды в пикселях остаётся тем же.
+    const view = camera.view
+    const pixels = coverage * viewport.w * (view?.enabled ? view.fullHeight / view.height : 1)
     const point = WHITE_DWARF_IMPOSTOR_PIXELS
     const disc: Vector4 = this.material.uniforms.uDisc.value
     disc.w = smoothstep(pixels, 2 * point, 72)
@@ -97,7 +113,15 @@ class WhiteDwarf extends Mesh {
 
   public updateObject(ctx: UpdateContext): void {
     this.sphereDetail.update(ctx.camera)
-    if (this.granulationStrength > 0) {
+    if (this.pulsar) {
+      // Совпадает с часами лучей даже при паузе, реверсе и отключённых лучах.
+      const { beamPeriodSeconds, beamPhaseRad, beamTiltRad } = this.pulsar
+      const phase = beamPhaseAt(ctx.epoch, beamPeriodSeconds, beamPhaseRad)
+      const uniforms = this.material.uniforms
+      magneticAxisAt(phase, beamTiltRad, uniforms.uMagneticAxis.value)
+      // Касательная определена и при нулевом наклоне магнитной оси.
+      uniforms.uMagneticEast.value.set(-Math.sin(phase), 0, -Math.cos(phase))
+    } else if (this.granulationStrength > 0) {
       // Замкнутые фазы сохраняют точность даже после долгого полёта.
       const t = ctx.elapsed * 0.047
       this.material.uniforms.uFlow.value.set(Math.sin(5 * t), Math.cos(6 * t), Math.sin(7 * t))
