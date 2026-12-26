@@ -49,5 +49,6 @@ export const RotationObjects: IRotationObject[] = [
   { id: 43, actorId: 160, meridianAngle: 311.4293307631, ascendingNode: 12.01084899152, inclination: 56.74773610852, period: 19.7, direction: 1 },
   { id: 44, actorId: 161, meridianAngle: 89.2828081056, ascendingNode: 26.2605986533, inclination: 118.5714781713, period: 61.3, direction: 1 },
   { id: 45, actorId: 163, meridianAngle: 60, ascendingNode: 180.6, inclination: 51.6, period: 6, direction: 1 },
-  { id: 46, actorId: 165, meridianAngle: 200, ascendingNode: 0, inclination: 0, period: 10, direction: 1 }
+  { id: 46, actorId: 165, meridianAngle: 200, ascendingNode: 0, inclination: 0, period: 10, direction: 1 },
+  { id: 47, actorId: 168, meridianAngle: 75, ascendingNode: 32, inclination: 38, period: 53, direction: 1 }
 ]

@@ -10,6 +10,7 @@ import {
   IRotationObject,
   IActorResource
 } from '@/core/models/types'
+import { cometProfileIssues } from '@/core/renderables/Comet/cometProfile'
 import { nebulaDataProblems } from '@/core/renderables/Nebula/nebulaDataProblems'
 import { MAX_HORIZON_SHIMMER } from '@/core/renderables/Atmosphere/AtmosphereConfig'
 import { isBrownDwarfSpectralType } from '@/core/models/brownDwarfSpectrum'
@@ -122,6 +123,7 @@ const CATEGORY_RULES: Record<string, CategoryRules> = {
   whiteDwarf: CENTRAL,
   giantStar: CENTRAL,
   pulsar: CENTRAL,
+  comet: { positioning: 'keplerian', expects: { physical: true, rendering: 'required', orbit: true } },
   planet: { positioning: 'keplerian', expects: { physical: true, rendering: 'optional', orbit: true } },
 
   atmosphere: ATTACHED,
@@ -676,7 +678,7 @@ function checkRenderingNumbers(rows: IRenderingObject[], issues: ValidationIssue
 }
 
 /** Validate the ellipse/hyperbola domain implemented by KeplerianModel. */
-function checkOrbitDomain(db: DatabaseSnapshot, issues: ValidationIssue[]): void {
+function checkOrbitDomain(db: DatabaseSnapshot, aliasByActor: Map<number, string>, issues: ValidationIssue[]): void {
   for (const orbit of db.orbits) {
     const { semiMajorAxis: a, eccentricity: e } = orbit
     if (!Number.isFinite(a) || !Number.isFinite(e)) continue
@@ -688,6 +690,14 @@ function checkOrbitDomain(db: DatabaseSnapshot, issues: ValidationIssue[]): void
         entity: orbit.id,
         message: `orbits#${orbit.id}.${field} ${reason}`
       })
+    }
+
+    if (aliasByActor.get(orbit.actorId) === 'comet' && (a <= 0 || e >= 1 || orbit.period < 0)) {
+      issues.push({
+        level: 'error', collection: 'orbits', entity: orbit.id,
+        message: `orbits#${orbit.id} comet requires a bound ellipse and a non-negative period (0 = auto)`
+      })
+      continue
     }
 
     if (e < 0) {
@@ -1005,7 +1015,7 @@ export function validateDatabase(db: DatabaseSnapshot, scenarios: ScenarioRefs[]
 
   // --- 6a. Обязательные числа: null/NaN/Infinity — ошибка (см. REQUIRED_NUMBERS) ---
   checkRequiredNumbers(db, issues)
-  checkOrbitDomain(db, issues)
+  checkOrbitDomain(db, aliasByActor, issues)
   checkOrbitGravity(db, issues)
 
   for (const resource of db.resources) {
@@ -1029,9 +1039,10 @@ export function validateDatabase(db: DatabaseSnapshot, scenarios: ScenarioRefs[]
 
   // --- 6b. Физически невозможные значения (warning) ---
   for (const phys of db.physicalObjects) {
+    const isComet = aliasByActor.get(phys.actorId) === 'comet'
     if (phys.mass <= 0) {
       issues.push({
-        level: 'warning',
+        level: isComet ? 'error' : 'warning',
         collection: 'physicalObjects',
         entity: phys.id,
         message: `physicalObjects#${phys.id} (actor ${phys.actorId}) has non-positive mass: ${phys.mass}`
@@ -1039,7 +1050,7 @@ export function validateDatabase(db: DatabaseSnapshot, scenarios: ScenarioRefs[]
     }
     if (phys.radius <= 0) {
       issues.push({
-        level: 'warning',
+        level: isComet ? 'error' : 'warning',
         collection: 'physicalObjects',
         entity: phys.id,
         message: `physicalObjects#${phys.id} (actor ${phys.actorId}) has non-positive radius: ${phys.radius}`
@@ -1103,7 +1114,16 @@ export function validateDatabase(db: DatabaseSnapshot, scenarios: ScenarioRefs[]
   checkNebulaShapes(renderingObjects, aliasByActor, issues)
 
   for (const { id, actorId, data } of renderingObjects) {
-    if (aliasByActor.get(actorId) !== 'brownDwarf' || data.spectralType === undefined) continue
+    const alias = aliasByActor.get(actorId)
+    if (alias === 'comet') {
+      for (const problem of cometProfileIssues(data)) {
+        issues.push({
+          level: 'error', collection: 'renderingObjects', entity: id,
+          message: `renderingObjects#${id} (actor ${actorId}) comet data.${problem}`
+        })
+      }
+    }
+    if (alias !== 'brownDwarf' || data.spectralType === undefined) continue
     if (!isBrownDwarfSpectralType(data.spectralType)) {
       issues.push({
         level: 'error',
@@ -1153,6 +1173,15 @@ export function validateDatabase(db: DatabaseSnapshot, scenarios: ScenarioRefs[]
     if (alias === undefined) continue // битый categoryId уже как error выше
 
     const { expects } = rulesFor(alias)
+    if (alias === 'comet') {
+      const host = actor.parentId == null ? undefined : aliasByActor.get(actor.parentId)
+      if (host !== 'star' && host !== 'giantStar' && host !== 'whiteDwarf') {
+        issues.push({
+          level: 'error', collection: 'actors', entity: actor.id,
+          message: `Actor ${actor.id} (comet) "${actor.name}" requires a stellar parent`
+        })
+      }
+    }
 
     if (expects.physical && !actorsWithPhysical.has(actor.id)) {
       issues.push({
@@ -1172,7 +1201,7 @@ export function validateDatabase(db: DatabaseSnapshot, scenarios: ScenarioRefs[]
     }
     if (expects.orbit && !actorsWithOrbit.has(actor.id)) {
       issues.push({
-        level: 'warning',
+        level: alias === 'comet' ? 'error' : 'warning',
         collection: 'actors',
         entity: actor.id,
         message: `Actor ${actor.id} (${alias}) "${actor.name}" has no orbit`

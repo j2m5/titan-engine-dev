@@ -14,7 +14,7 @@ describe('fixed runtime category contract', () => {
   it.each([
     [1, 'barycenter'], [2, 'blackHole'], [3, 'star'], [4, 'planet'],
     [5, 'atmosphere'], [6, 'ring'], [7, 'nebula'], [8, 'brownDwarf'],
-    [9, 'whiteDwarf'], [10, 'giantStar'], [11, 'asteroidBelt'], [12, 'pulsar']
+    [9, 'whiteDwarf'], [10, 'giantStar'], [11, 'asteroidBelt'], [12, 'pulsar'], [13, 'comet']
   ] as const)('accepts category %i / %s with a custom display name', (id, alias) => {
     expect(validateDatabase(snapshot([{ id, alias, name: 'Custom name' }])).ok).toBe(true)
   })
@@ -40,8 +40,8 @@ describe('fixed runtime category contract', () => {
       actors: original.actors.map((row) => ({ ...row }))
     }
     if (change === 'new ID') {
-      db.categories.push({ id: 13, alias: 'planet', name: 'New Category' })
-      db.actors = db.actors.map((row) => row.id === 5 ? { ...row, categoryId: 13 } : row)
+      db.categories.push({ id: 14, alias: 'planet', name: 'New Category' })
+      db.actors = db.actors.map((row) => row.id === 5 ? { ...row, categoryId: 14 } : row)
     } else {
       db.categories = db.categories.map((row) => row.id === 4 ? { ...row, alias: 'star' as const } : row)
     }

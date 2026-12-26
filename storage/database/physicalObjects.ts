@@ -124,5 +124,6 @@ export const PhysicalObjects: IPhysicalObject[] = [
   { id: 118, actorId: 164, parentId: null, mass: 1.21631035e30, radius: 1, axialTilt: 0, rotationPeriod: 1, temperature: 0 },
   { id: 119, actorId: 165, parentId: 118, mass: 1.3286e28, radius: 77211, axialTilt: 0, rotationPeriod: 10, temperature: 357 },
   { id: 120, actorId: 166, parentId: 116, mass: 1.9288159e30, radius: 637261, axialTilt: 0, rotationPeriod: 720, temperature: 5436 },
-  { id: 121, actorId: 167, parentId: 118, mass: 1.20302435e30, radius: 8700, axialTilt: 0, rotationPeriod: 24, temperature: 10393 }
+  { id: 121, actorId: 167, parentId: 118, mass: 1.20302435e30, radius: 8700, axialTilt: 0, rotationPeriod: 24, temperature: 10393 },
+  { id: 122, actorId: 168, parentId: 1, mass: 2.2e14, radius: 5, axialTilt: 38, rotationPeriod: 53, temperature: 0 }
 ]

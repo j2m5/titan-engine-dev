@@ -4,6 +4,7 @@ import { renderingObjectsSpec } from '@/ui/editor/forms/namedSpecs'
 import { DatabaseSnapshot, validateDatabase } from '@/core/framework/validation/validateDatabase'
 import { nebulaParamsFromData } from '@/core/renderables/Nebula/NebulaRenderingData'
 import { INebulaRenderingObject } from '@/core/models/types'
+import { shippedSnapshot } from '../helpers/shippedSnapshot'
 import { JsonFieldSpec } from '@/ui/editor/forms/fieldSpec'
 
 const templateFor = (value: string): unknown => renderingDataTemplates.find((t) => t.value === value)?.data
@@ -52,7 +53,7 @@ function snapshotWithTemplate(alias: string, categoryId: number, data: unknown):
 describe('шаблоны data редактора', () => {
   it('покрывают все категории с конфигом рендеринга', () => {
     expect(renderingDataTemplates.map((t) => t.value).sort()).toEqual(
-      ['asteroidBelt', 'atmosphere', 'brownDwarf', 'giantStar', 'nebula', 'planet', 'ocean', 'pulsar', 'ring', 'whiteDwarf'].sort()
+      ['asteroidBelt', 'atmosphere', 'brownDwarf', 'comet', 'giantStar', 'nebula', 'planet', 'ocean', 'pulsar', 'ring', 'whiteDwarf'].sort()
     )
   })
 
@@ -75,6 +76,14 @@ describe('шаблоны data редактора', () => {
 
   it('показывает редактируемый спектральный тип у коричневого карлика', () => {
     expect(templateFor('brownDwarf')).toMatchObject({ spectralType: 'L' })
+  })
+
+  it('принимает шаблон кометы на орбите вокруг звезды', async () => {
+    const db = structuredClone(await shippedSnapshot())
+    const profile = templateFor('comet') as Record<string, unknown>
+    expect(profile).toMatchObject({ activity: 1, lagDays: 7 })
+    db.renderingObjects.find(r => r.actorId === 168)!.data = profile
+    expect(validateDatabase(db).errors).toEqual([])
   })
 
   const cases: Array<[string, number]> = [

@@ -6,6 +6,7 @@ import {
   EMPTY_LAYER,
   expLayer
 } from '@/core/renderables/Atmosphere/AtmosphereConfig'
+import { DEFAULT_COMET } from '@/core/renderables/Comet/cometProfile'
 import { BROWN_DWARF_DEFAULTS } from '@/core/renderables/BrownDwarf/BrownDwarfParameters'
 
 /**
@@ -145,6 +146,11 @@ export const renderingDataTemplates: DataTemplate[] = [
       exposureBias: 1,
       lightTint: 0
     } satisfies IWhiteDwarfRenderingObject
+  },
+  {
+    value: 'comet',
+    label: 'comet',
+    data: { ...DEFAULT_COMET }
   },
   {
     value: 'pulsar',
