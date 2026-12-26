@@ -47,6 +47,7 @@ import { BrownDwarf } from '@/core/renderables/BrownDwarf'
 import { BrownDwarfImpostor } from '@/core/renderables/BrownDwarf/BrownDwarfImpostor'
 import { WhiteDwarf } from '@/core/renderables/WhiteDwarf/WhiteDwarf'
 import { WhiteDwarfImpostor } from '@/core/renderables/WhiteDwarf/WhiteDwarfImpostor'
+import { Comet } from '@/core/renderables/Comet/Comet'
 import { PulsarBeams } from '@/core/renderables/Pulsar/PulsarBeams'
 import { OrientationModel } from '@/core/libs/OrientationModel'
 import { GiantStar, GiantStarImpostor, GiantStarShell } from '@/core/renderables/GiantStar'
@@ -154,6 +155,8 @@ class RenderableFactory {
         return this.createGiantStar(actor)
       case AllowedCategories.asteroidBelt:
         return this.createAsteroidBelt(actor)
+      case AllowedCategories.comet:
+        return this.createComet(actor)
       case AllowedCategories.pulsar:
         return this.createPulsar(actor)
       default:
@@ -258,6 +261,13 @@ class RenderableFactory {
   }
 
   /** Диск и лучи пульсара находятся в одной экваториальной системе координат. */
+  private createComet(actor: Actor): Object3D {
+    const node = new DynamicNode(actor)
+    node.renderable = new Comet(actor, this.depthVolumeRegistry)
+    node.add(node.renderable)
+    return node
+  }
+
   private createPulsar(actor: Actor): Object3D {
     const node = new DynamicNode(actor)
     const lod = new ApparentSizeLod(

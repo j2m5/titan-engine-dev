@@ -2,6 +2,7 @@ import { Group } from 'three'
 import { Acceptable } from '@/core/services/visitors/Acceptable'
 import { IObject3DVisitor } from '@/core/services/visitors/IObject3DVisitor'
 import { RenderableObject3D, ShouldRenderOrbitLine } from '@/core/renderables/types'
+import { AllowedCategories } from '@/core/models/types'
 import { Actor } from '@/core/models/Actor'
 import type { Orbit } from '@/core/models/Orbit'
 import { OrbitLine } from '@/core/renderables/utils/OrbitLine'
@@ -20,10 +21,13 @@ import { UpdateContext } from '@/core/UpdateContext'
 
 /**
  * Категории тел, к чьим мешам применяется ориентация: звезда, планета,
- * коричневый карлик, звезда-гигант. У белого карлика грануляция движется
+ * коричневый карлик, звезда-гигант, комета. У белого карлика грануляция движется
  * в шейдере. У пульсара и диск, и лучи следуют общей фазе магнитной оси.
  */
-const ORIENTED_CATEGORIES: Set<number> = new Set([3, 4, 8, 10])
+const ORIENTED_CATEGORIES: Set<number> = new Set([
+  AllowedCategories.star, AllowedCategories.planet, AllowedCategories.brownDwarf,
+  AllowedCategories.giantStar, AllowedCategories.comet
+])
 
 class DynamicNode extends Group implements Acceptable<IObject3DVisitor>, ShouldRenderOrbitLine {
   private releaseCloudRegistration: (() => void) | null = null

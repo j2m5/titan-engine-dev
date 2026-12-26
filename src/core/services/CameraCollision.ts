@@ -1,5 +1,6 @@
 import { giantDescent } from '@/config/giantDescent'
-import { Matrix4, Object3D, PerspectiveCamera, Ray, Sphere, Vector3 } from 'three'
+import { Matrix4, Mesh, Object3D, PerspectiveCamera, Ray, Sphere, Vector3 } from 'three'
+import { NucleusSurface } from '@/core/renderables/Comet/NucleusSurface'
 import { waterRegion } from '@/core/terrain/waterRegions'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 import type { SceneObserver } from '@/core/services/SceneObserver'
@@ -18,6 +19,7 @@ import { boulderObstaclesFor } from '@/core/terrain/TerrainBoulderObstacles'
 
 export type Collider = {
   giant?: boolean
+  nucleus?: NucleusSurface
   object: Object3D
   radius: number
   heightField?: TerrainHeightField
@@ -77,6 +79,13 @@ export function collectColliders(objects: Object3D[]): Collider[] {
 
     const radius = model.physicalObject?.getAttribute('radius')
     if (typeof radius !== 'number' || radius <= 0) continue
+
+    if (object.userData.type === 'comet' && object instanceof Mesh) {
+      const nucleus = new NucleusSurface(object.geometry)
+      colliders.push({ object, radius: nucleus.radius, nucleus })
+      seen.add(model)
+      continue
+    }
 
     // Рельеф — по фактически загруженной карте (реестр Planet'а): провал загрузки
     // деградирует к сфере согласованно с геометрией и материалом
@@ -197,6 +206,7 @@ class CameraCollision {
   private readonly normal: Vector3 = new Vector3()
 
   private readonly ray: Ray = new Ray()
+  private readonly localRay = new Ray()
   private readonly sphere: Sphere = new Sphere()
   private readonly origin: Vector3 = new Vector3()
   private readonly point: Vector3 = new Vector3()
@@ -275,7 +285,11 @@ class CameraCollision {
       const distance = position.distanceTo(this.center)
       let surfaceRadius = collider.radius
 
-      if (collider.heightField && distance < 2 * collider.radius && distance > 0) {
+      if (collider.nucleus && distance < 2 * collider.radius && distance > 0) {
+        this.inverseMatrix.copy(collider.object.matrixWorld).invert()
+        this.localDir.subVectors(position, this.center).transformDirection(this.inverseMatrix)
+        surfaceRadius = collider.nucleus.radiusAt(this.localDir)
+      } else if (collider.heightField && distance < 2 * collider.radius && distance > 0) {
         collider.object.updateWorldMatrix(true, false)
         this.inverseMatrix.copy(collider.object.matrixWorld).invert()
         this.localDir.copy(position).applyMatrix4(this.inverseMatrix).normalize()
@@ -380,7 +394,7 @@ class CameraCollision {
         continue
       }
       const epsilon = hit.meshContact
-        ? Math.max(MESH_CONTACT_GAP, 4 * Number.EPSILON * hit.contact.manhattanLength())
+        ? Math.max(hit.collider.nucleus?.gap ?? MESH_CONTACT_GAP, 4 * Number.EPSILON * hit.contact.manhattanLength())
         : hit.collider.radius * RELATIVE_CONTACT_EPSILON
       this.origin.copy(hit.contact).addScaledVector(hit.normal, epsilon)
       this.remainder.copy(position).sub(hit.contact).projectOnPlane(hit.normal)
@@ -432,7 +446,19 @@ class CameraCollision {
       let exhausted = false
       let meshContact = false
 
-      if (collider.heightField) {
+      if (collider.nucleus) {
+        collider.object.getWorldPosition(this.center)
+        if (this.ray.distanceSqToPoint(this.center) > collider.radius ** 2 ||
+          this.ray.origin.distanceTo(this.center) > maxDistance + collider.radius) continue
+        this.inverseMatrix.copy(collider.object.matrixWorld).invert()
+        this.localRay.copy(this.ray).applyMatrix4(this.inverseMatrix)
+        const distance = collider.nucleus.intersect(this.localRay, this.hitNormal)
+        if (distance === null || distance > maxDistance) continue
+        t = distance / maxDistance
+        meshContact = true
+        this.ray.at(distance, this.hitContact)
+        this.hitNormal.transformDirection(collider.object.matrixWorld)
+      } else if (collider.heightField) {
         const hit = this.marchTerrain(collider, collider.heightField, maxDistance)
         if (!hit) continue
         t = hit.t
@@ -650,7 +676,14 @@ class CameraCollision {
         // Камера ровно в центре — наружу в произвольную сторону, лишь бы не NaN
         if (this.normal.lengthSq() === 0) this.normal.set(0, 0, 1)
 
-        position.copy(this.center).addScaledVector(this.normal.normalize(), collider.radius)
+        let floor = collider.radius
+        if (collider.nucleus) {
+          this.inverseMatrix.copy(collider.object.matrixWorld).invert()
+          this.localDir.copy(this.normal).transformDirection(this.inverseMatrix)
+          floor = collider.nucleus.radiusAt(this.localDir) + collider.nucleus.gap
+          if (position.distanceTo(this.center) >= floor) continue
+        }
+        position.copy(this.center).addScaledVector(this.normal.normalize(), floor)
         moved = true
       }
 
