@@ -1,5 +1,5 @@
 import { BoxGeometry, type BufferGeometry, Mesh, Quaternion, ShaderMaterial, Uniform, Vector3 } from 'three'
-import { SolarRadius } from '@/core/constants'
+import { SolarRadius, SpaceScale } from '@/core/constants'
 import { observerUniforms } from '@/core/graphic/effects/atmosphere/refractionShader'
 import { readRenderingData } from '@/core/helpers/renderingData'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
@@ -21,7 +21,7 @@ export class Comet extends Mesh<BufferGeometry, ShaderMaterial> {
   private readonly orbit: KeplerianModel
   private readonly inverse = new Quaternion()
 
-  public readonly profile: Readonly<CometProfile>
+  private readonly profile: Readonly<CometProfile>
   private readonly nucleusFadeDistance: number
   private readonly spin: OrientationModel
   private readonly luminosity: number
@@ -90,6 +90,11 @@ export class Comet extends Mesh<BufferGeometry, ShaderMaterial> {
     this.coma.setActivity(activity, 3 * growth * this.profile.comaKm, frame.antiSun, frame.normal)
     const extent = Math.max(this.profile.ionLengthKm, this.profile.dustLengthKm) * growth
     this.plumes.setActivity(activity, extent, frame.antiSun, frame.normal)
+  }
+
+  /** Текущая длина с учётом прогрева. У остывшего ядра остаётся только ближний ракурс. */
+  public get tailExtentKm(): number {
+    return this.plumes.visible ? this.plumes.boundingRadius / SpaceScale : 0
   }
 
   public get annotationFadeDistance(): number {

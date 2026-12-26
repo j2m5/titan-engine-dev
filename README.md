@@ -96,6 +96,12 @@ Explore [Earth’s surf](http://127.0.0.1:8085/tests/terrain/flight.html#earth/s
 
 Watch [Tatooine’s two suns](docs/tatooine-sunlight.md) set behind a ridge or compare the Moon from 7.6 and 41 km above Earth. The [atmospheric refraction guide](docs/atmospheric-refraction.md) gives the camera positions, simulation times and optical settings for each view.
 
+## Halley's Comet
+
+In **Solar system**, press **/** and type **Halley**. Press **Enter** to fly to the nucleus at the current simulation date. For the active comet, open **Info** and choose **Go to perihelion**. This pauses the clock at the next passage and frames both tails. **Reset date to now** restores the current date.
+
+[Start the guided flight](http://localhost:8085/tests/comet/flight.html#flight) or [inspect the jets](http://localhost:8085/tests/comet/flight.html#jets) on the development server. Press **H** to hide the controls, **Space** to pause, or drag to orbit. The [Halley guide](docs/halley.md) describes the two reference dates, the Keplerian approximation and the editor settings for other comets.
+
 ## Tests and GPU checks
 
 `npm test -- --run` works from a clean clone without the external resource archive. Measurements of actual water textures and terrain heightmaps run only when the corresponding local files exist; Vitest reports those measurements as skipped otherwise. Water precision guards and the moonlet upload-manifest checks always run. A present but invalid water texture still fails its measurements. Use `npm run cloud:manifest -- --check` to require all runtime resources locally before uploading them.

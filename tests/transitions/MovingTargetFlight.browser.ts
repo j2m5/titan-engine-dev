@@ -99,6 +99,8 @@ export async function checkMovingTargetFlight(): Promise<unknown> {
     controller.updateFollow(renderCamera.position)
     if (renderCamera.position.sub(node.position).distanceTo(offset) > 1e-8) throw new Error('Relative position drifted')
     if (!controls.enabled || controller.speed > 1) throw new Error('Unsafe speed at nucleus scale')
+    controller.stopFollowing()
+    if (controller.speed !== 12345) throw new Error('Nucleus speed leaked into free flight')
     return { followStoppedAtStart, distance, expectedDistance, aimCos, cometDistance, notifications }
   } finally {
     for (const timer of timers) clearTimeout(timer)

@@ -35,7 +35,7 @@ import { CameraController } from '@/core/camera/CameraController'
 import type { NotificationSink, SystemNotification } from '@/core/ports/NotificationSink'
 import type { MenuController } from '@/core/ports/MenuController'
 import type { AstroControls } from '@/core/libs/AstroControls'
-import type { Actor } from '@/core/models/Actor'
+import { Actor } from '@/core/models/Actor'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 
 /** Абстрактная точка прилёта для чистой функции решения */
@@ -385,6 +385,27 @@ describe('live flight geometry and ownership', () => {
     expect(r.controls.enabled).toBe(true)
     expect(r.camera.speed).toBe(10)
     expect(r.camera.followTarget).toBeNull()
+  })
+
+  it.each(['release', 'planet', 'cancel', 'wheel'])('only slows the camera for the nucleus visit (%s)', async action => {
+    const r = rig()
+    record(r, 'Mars', new Vector3(0, 0, -10000))
+    record(r, 'Halley', new Vector3(10000, 0, 0))
+    r.objects.get('Halley')!.model = Actor.find(168)!
+    await r.run('Halley')
+    complete(timelines[0])
+    expect(r.camera.speed).toBeCloseTo(0.15)
+    await r.run('Halley')
+    expect(timelines).toHaveLength(1)
+    if (action === 'planet' || action === 'cancel') {
+      await r.run('Mars')
+      if (action === 'cancel') CameraToObjectTransition.cancelActive()
+      else complete(timelines[1])
+    } else {
+      if (action === 'wheel') r.camera.adjust(-1)
+      r.camera.stopFollowing()
+    }
+    expect(r.camera.speed).toBeCloseTo(action === 'wheel' ? 0.165 : 10)
   })
 
   it('ignored same-target and already-arrived clicks preserve follow', async () => {

@@ -21,6 +21,9 @@ const ARRIVAL_DISTANCE_TOLERANCE: number = 0.01
 /** …и взгляд на объект не дальше 1° */
 const ARRIVAL_AIM_COS: number = Math.cos((1 * Math.PI) / 180)
 
+/** Один ближний масштаб при обычном перелёте и при переходе к неактивной комете. */
+export const COMET_ARRIVAL = { radii: 4.8, speedKmS: 0.15, normalWeight: 0.65 } as const
+
 export type FlightDecision = 'start' | 'ignore' | 'redirect' | 'arrived'
 
 /**
@@ -105,16 +108,15 @@ class CameraToObjectTransition extends Command {
     const targetPosition = target.getWorldPosition(new Vector3())
     const category = this.model.category?.getAttribute('alias')
     const isComet = category === 'comet'
+    // Сопровождение из списка привязано к орбитальному узлу.
+    const anchor = (): Object3D => target.parent?.model?.getAttribute('id') === actorId ? target.parent : target
     const followComet = (): void => {
       if (!isComet) return
-      // Цель списка — орбитальный узел, а не вращающееся ядро.
-      const node = target.parent?.model?.getAttribute('id') === actorId ? target.parent : target
-      this.camera.setFollowTarget(node)
-      this.camera.setSpeed(Math.min(this.camera.speed, 0.15))
+      this.camera.setFollowTarget(anchor(), Math.min(this.camera.speed, COMET_ARRIVAL.speedKmS))
     }
     const offset: number = category === 'blackHole'
       ? new BlackHoleParameters(this.model).simulationRadiusUnits * 1.3
-      : toThreeJSUnits(this.model.physicalObject!.getAttribute('radius')!) * (isComet ? 4.8 : 3)
+      : toThreeJSUnits(this.model.physicalObject!.getAttribute('radius')!) * (isComet ? COMET_ARRIVAL.radii : 3)
     const cameraPosition: Vector3 = this.renderCamera.getWorldPosition(new Vector3())
     const forward: Vector3 = this.renderCamera.getWorldDirection(new Vector3())
     const toTarget: Vector3 = targetPosition.clone().sub(cameraPosition)
@@ -129,8 +131,8 @@ class CameraToObjectTransition extends Command {
       return
     }
     if (active) active.timeline.pause()
-    const speedBefore: number = active ? active.speedBefore : this.camera.speed
     this.camera.stopFollowing()
+    const speedBefore: number = active ? active.speedBefore : this.camera.speed
     this.astroControls.enabled = false
     this.menu.close()
 
@@ -177,8 +179,7 @@ class CameraToObjectTransition extends Command {
       if (normal && initialOffset.lengthSq() > 0) {
         // От десятков а.е. до километров приближаемся по дуге с освещённой
         // стороны. Прямая при развороте прошла бы через само ядро.
-        const radial = target.parent?.model?.getAttribute('id') === actorId ? target.parent.position : target.position
-        arrivalOffset.copy(radial).normalize().negate().addScaledVector(normal, 0.65).normalize()
+        arrivalOffset.copy(anchor().position).normalize().negate().addScaledVector(normal, COMET_ARRIVAL.normalWeight).normalize()
         heading.copy(initialOffset).normalize()
         const distance = initialOffset.length()
         arc.identity().slerp(endRotation.setFromUnitVectors(heading, arrivalOffset), progress)

@@ -1,4 +1,4 @@
-import { Matrix4, type PerspectiveCamera, Quaternion, Vector3 } from 'three'
+import { MathUtils, Matrix4, type PerspectiveCamera, Quaternion, Vector3 } from 'three'
 import { SpaceScale } from '@/core/constants'
 import type { Container } from '@/core/framework/container/Container'
 import { KeplerianModel } from '@/core/libs/KeplerianModel'
@@ -6,7 +6,7 @@ import type { Actor } from '@/core/models/Actor'
 import { Tokens } from '@/core/providers/tokens'
 import { Comet } from '@/core/renderables/Comet/Comet'
 import { DynamicNode } from '@/core/renderables/utils/DynamicNode'
-import { CameraToObjectTransition, liveFlightTarget } from './CameraToObjectTransition'
+import { CameraToObjectTransition, COMET_ARRIVAL, liveFlightTarget } from './CameraToObjectTransition'
 
 /** Юлианская дата следующего прохождения. В пределах миллисекунды это ещё тот же виток. */
 export function nextPerihelion(orbit: KeplerianModel, epoch: number): number {
@@ -56,6 +56,17 @@ export function setCometView(camera: PerspectiveCamera, center: Vector3, view: C
   camera.updateMatrixWorld(true)
 }
 
+/** Синхронно пересчитать узел, его родителей и струи до следующего кадра Engine. */
+export function updateCometFrame(node: DynamicNode, camera: PerspectiveCamera, epoch: number, normal: Vector3): Quaternion {
+  const ctx = { epoch, camera, elapsed: 0, delta: 0 }
+  node.traverseAncestors(parent => {
+    if (parent instanceof DynamicNode) parent.updateObject(ctx)
+  })
+  node.updateObject(ctx)
+  node.renderable?.updateObject(ctx)
+  return cometFrame(node.position, normal)
+}
+
 /** Выбор эпохи явный. Обычный перелёт не вызывает эту функцию и не трогает часы. */
 export function goToPerihelion(actor: Actor, container: Container, visibleWidth = 1): boolean {
   const id = actor.getAttribute('id')
@@ -75,18 +86,23 @@ export function goToPerihelion(actor: Actor, container: Container, visibleWidth 
   clock.setSpeedOfTime(0)
   clock.setEpoch(epoch)
 
-  // Перебазировать сопровождение уже на новой дате, до очередного кадра Engine.
-  const ctx = { epoch, camera, elapsed: 0, delta: 0 }
-  node.traverseAncestors(parent => {
-    if (parent instanceof DynamicNode) parent.updateObject(ctx)
-  })
-  node.updateObject(ctx)
-  body.updateObject(ctx)
-  const frame = cometFrame(node.position, orbit.getNormalVector())
-  const extent = Math.max(body.profile.ionLengthKm, body.profile.dustLengthKm)
-  setCometView(camera, node.getWorldPosition(new Vector3()), cometOverview(camera, frame, extent, visibleWidth))
-  controller.setSpeed(Math.min(controller.maxSpeed, extent / 240))
-  controller.setFollowTarget(node)
+  const frame = updateCometFrame(node, camera, epoch, orbit.getNormalVector())
+  const center = node.getWorldPosition(new Vector3())
+  const close = COMET_ARRIVAL.radii * node.model.physicalObject!.getAttribute('radius')!
+  const extent = body.tailExtentKm
+  const wide = cometOverview(camera, frame, extent, visibleWidth)
+  if (wide.distance - wide.aim.length() >= close) {
+    setCometView(camera, center, wide)
+    controller.setFollowTarget(node, MathUtils.clamp(extent / 240, controller.minSpeed, controller.maxSpeed))
+  } else {
+    // Без хвостов обзор с миллионов километров показал бы пустой кадр.
+    const eye = new Vector3(-1, 0, COMET_ARRIVAL.normalWeight).applyQuaternion(frame)
+    const rotation = new Matrix4().lookAt(eye, new Vector3(), camera.up)
+    setCometView(camera, center, {
+      distance: close, aim: new Vector3(), rotation: new Quaternion().setFromRotationMatrix(rotation)
+    })
+    controller.setFollowTarget(node, COMET_ARRIVAL.speedKmS)
+  }
   container.get(Tokens.CameraCollision).reset()
   return true
 }

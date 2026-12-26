@@ -7,6 +7,8 @@ import { Container } from '@/core/framework/container/Container'
 import { KeplerianModel } from '@/core/libs/KeplerianModel'
 import { disposeSceneTree } from '@/core/lifecycle/disposeSceneTree'
 import { Actor } from '@/core/models/Actor'
+import { RenderingObject } from '@/core/models/RenderingObject'
+import { DEFAULT_COMET } from '@/core/renderables/Comet/cometProfile'
 import { Tokens } from '@/core/providers/tokens'
 import { Comet } from '@/core/renderables/Comet/Comet'
 import { ObjectLabel } from '@/core/renderables/utils/ObjectLabel'
@@ -21,7 +23,7 @@ const actor = Actor.find(168)!
 const historic = 2446470.958961021
 const upcoming = 2474034.220125398
 
-function rig() {
+function rig(actor = Actor.find(168)!) {
   const container = new Container()
   const scene = new Scene()
   const camera = new PerspectiveCamera(50, 16 / 9, 0.00001, 1e9)
@@ -68,6 +70,45 @@ describe('comet navigation', () => {
     expect(camera.position).toEqual(before)
     expect(controller.followTarget).toBe(sun)
     disposeSceneTree(node)
+  })
+
+  it.each([
+    { activity: 0 }, { activationAu: 0.1 }, { comaKm: 1, dustLengthKm: 1, ionLengthKm: 1 }
+  ])('shows the lit nucleus when an edited profile has no visible tails (%j)', settings => {
+    const edited = Actor.find(168)!
+    const rendering = new RenderingObject({ data: { ...DEFAULT_COMET, ...settings } })
+    const data = vi.spyOn(edited, 'renderingObject', 'get').mockReturnValue(rendering)
+    const { container, node, camera, scene, controller } = rig(edited)
+    data.mockRestore()
+    try {
+      expect(goToPerihelion(edited, container)).toBe(true)
+      const eye = camera.position.clone().sub(node.getWorldPosition(new Vector3()))
+      expect(eye.length() / SpaceScale).toBeCloseTo(24, 4)
+      expect(eye.dot(node.position)).toBeLessThan(0)
+      expect(controller.speed).toBeLessThan(1)
+      expect(controller.followTarget).toBe(node)
+    } finally {
+      disposeSceneTree(scene)
+    }
+  })
+
+  it('restores free flight speed on leaving the perihelion view unless the pilot takes over', () => {
+    const { container, controller, scene, sun } = rig()
+    controller.setSpeed(12345)
+    goToPerihelion(actor, container)
+    goToPerihelion(actor, container)
+    expect(controller.speed).toBe(100000)
+    controller.setFollowTarget(sun)
+    expect(controller.speed).toBe(12345)
+    goToPerihelion(actor, container)
+    controller.adjust(-1)
+    controller.stopFollowing()
+    expect(controller.speed).toBeCloseTo(110000)
+    goToPerihelion(actor, container)
+    controller.setSpeed(321)
+    controller.stopFollowing()
+    expect(controller.speed).toBe(321)
+    disposeSceneTree(scene)
   })
 
   it('keeps the head and ion tail between the two side panels at 1280 × 720', () => {

@@ -19,6 +19,7 @@ class CameraController extends EventEmitter<{ change: [] }> {
   public readonly maxSpeed: number = 150000000 * 30
 
   private _speed: number = 100000
+  private followSpeed?: number
   private _followTarget: Object3D | null = null
 
   private readonly previousFollowPosition: Vector3 = new Vector3()
@@ -30,7 +31,7 @@ class CameraController extends EventEmitter<{ change: [] }> {
   }
 
   public get speed(): number {
-    return this._speed
+    return this.followSpeed ?? this._speed
   }
 
   public get followTarget(): Object3D | null {
@@ -39,6 +40,7 @@ class CameraController extends EventEmitter<{ change: [] }> {
 
   /** Прямая установка скорости — без клампа (паритет со старым cameraStore.setSpeed) */
   public setSpeed(value: number): void {
+    this.followSpeed = undefined
     this._speed = value
     this.emit('change')
   }
@@ -46,18 +48,19 @@ class CameraController extends EventEmitter<{ change: [] }> {
   /** Шаг колеса мыши: deltaY<0 — ускорение, иначе замедление; с клампом */
   public adjust(deltaY: number): void {
     const factor: number = deltaY < 0 ? 1.1 : 0.9
-    this._speed = clamp(this._speed * factor, this.minSpeed, this.maxSpeed)
-    this.emit('change')
+    this.setSpeed(clamp(this.speed * factor, this.minSpeed, this.maxSpeed))
   }
 
   /**
    * Назначает объект позиционного слежения без скачка камеры: первая дельта
    * считается от мировой позиции цели в момент назначения.
+   * Скорость ракурса действует до смены цели или ручной регулировки.
    */
-  public setFollowTarget(target: Object3D | null): void {
-    if (this._followTarget === target) return
+  public setFollowTarget(target: Object3D | null, speedKmS?: number): void {
+    if (this._followTarget === target && (speedKmS === undefined || speedKmS === this.speed)) return
 
     this._followTarget = target
+    this.followSpeed = target ? speedKmS : undefined
 
     if (target) {
       target.getWorldPosition(this.previousFollowPosition)
