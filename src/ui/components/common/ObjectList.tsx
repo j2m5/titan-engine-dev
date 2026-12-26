@@ -9,7 +9,7 @@ import TitanFlex from '@titanui/components/TitanFlex'
 import TitanIconButton from '@titanui/components/TitanIconButton'
 import TitanInput from '@titanui/components/TitanInput'
 import { hasOpenModal, isEditable } from '@titanui/components/modalStack'
-import { CrosshairIcon, InfoIcon, PlanetIcon, RocketLaunchIcon, SunIcon } from '@phosphor-icons/react'
+import { CrosshairIcon, InfoIcon, MeteorIcon, PlanetIcon, RocketLaunchIcon, SunIcon } from '@phosphor-icons/react'
 import { Actor } from '@/core/models/Actor'
 import { CameraToObjectTransition } from '@/core/transitions/CameraToObjectTransition'
 import { OBSERVED_TYPES } from '@/core/services/SceneObserver'
@@ -80,8 +80,11 @@ const ObjectList = observer(() => {
 
   const visible: Actor[] = filterByName(actors, query, (actor: Actor): string => actor.getAttribute('name', ''))
 
-  const icon = (actor: Actor): JSX.Element =>
-    actor.category!.attributes.alias === 'planet' ? <PlanetIcon size={24} /> : <SunIcon size={24} />
+  const icon = (actor: Actor): JSX.Element => {
+    const alias = actor.category!.attributes.alias
+    if (alias === 'comet') return <MeteorIcon size={24} />
+    return alias === 'planet' ? <PlanetIcon size={24} /> : <SunIcon size={24} />
+  }
 
   const handleMove = async (actor: Actor): Promise<void> => {
     if (!actor) return
@@ -174,7 +177,16 @@ const ObjectList = observer(() => {
               >
                 <CrosshairIcon size={20} weight={isFollowing(actor) ? 'fill' : 'regular'} />
               </TitanIconButton>
-              <TitanIconButton title="Fly to" height="auto" width="auto" onClick={() => handleMove(actor)}>
+              <TitanIconButton
+                title="Fly to"
+                height="auto"
+                width="auto"
+                onClick={event => {
+                  // Комета получает сопровождение автоматически, прицел закрывает струи.
+                  if (actor.category?.attributes.alias === 'comet') event.stopPropagation()
+                  void handleMove(actor)
+                }}
+              >
                 <RocketLaunchIcon size={20} />
               </TitanIconButton>
             </div>

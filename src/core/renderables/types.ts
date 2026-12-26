@@ -10,4 +10,9 @@ export type RenderableObject3D<
   TMaterial extends Material | Material[] = Material | Material[]
   // geometry опциональна: у группового renderable (TerrainSphere) геометрий
   // много; из потребителей контракта читается только material и quaternion
-> = Object3D & { geometry?: TGeometry; material: TMaterial }
+> = Object3D & {
+  geometry?: TGeometry
+  material: TMaterial
+  /** Дистанция в единицах сцены, внутри которой разметка закрыла бы протяжённое тело. */
+  readonly annotationFadeDistance?: number
+}

@@ -4,6 +4,7 @@ import { ObservableRecord, SceneObserver } from '@/core/services/SceneObserver'
 import { smoothstep } from 'three/src/math/MathUtils'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { UpdateContext } from '@/core/UpdateContext'
+import { DynamicNode } from './DynamicNode'
 
 abstract class DistanceBasedCSS2DObject extends CSS2DObject {
   public model: Actor
@@ -25,8 +26,9 @@ abstract class DistanceBasedCSS2DObject extends CSS2DObject {
     if (!record) return
 
     const radius: number = this.model.physicalObject?.getAttribute('radius') ?? 0
-    const min = toThreeJSUnits(radius * 4)
-    const max = toThreeJSUnits(radius * 8)
+    const extent = this.parent instanceof DynamicNode ? this.parent.renderable?.annotationFadeDistance : undefined
+    const min = Math.max(toThreeJSUnits(radius * 4), extent ?? 0)
+    const max = 2 * min
 
     const fade = smoothstep(record.distance, min, max)
 

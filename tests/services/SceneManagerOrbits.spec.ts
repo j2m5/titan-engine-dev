@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Group, PerspectiveCamera, Scene } from 'three'
+import { Group, Mesh, PerspectiveCamera, Scene } from 'three'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { Actor } from '@/core/models/Actor'
 import { Orbit } from '@/core/models/Orbit'
@@ -51,6 +51,21 @@ afterEach(() => {
 })
 
 describe('SceneManager orbit lifecycle', () => {
+  it('fades an extended object’s own orbit without requiring a global fade for planets', () => {
+    const { manager, node, camera, settings } = fixture(true)
+    node.renderable = Object.assign(new Mesh(), { annotationFadeDistance: 10 })
+    camera.position.z = 8
+    expect(manager.prepareOrbitLines(camera, 1080)).toBe(false)
+    camera.position.z = 15
+    expect(manager.prepareOrbitLines(camera, 1080)).toBe(true)
+    expect(node.allocatedOrbit?.material.opacity).toBeCloseTo(0.5)
+    camera.position.z = 30
+    expect(manager.prepareOrbitLines(camera, 1080)).toBe(true)
+    expect(node.allocatedOrbit?.material.opacity).toBe(1)
+    expect(settings.showOrbitLines).toBe(true)
+    manager.dispose()
+  })
+
   it('fades only the nearby orbit in close-up scenarios and restores it at a distance', () => {
     const { manager, node, camera } = fixture(true)
     const radius = toThreeJSUnits(60000)

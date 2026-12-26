@@ -4,7 +4,8 @@ import { CameraToObjectTransition } from '@/core/transitions/CameraToObjectTrans
 import { CameraController } from '@/core/camera/CameraController'
 import { SceneObserver } from '@/core/services/SceneObserver'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
-import type { Actor } from '@/core/models/Actor'
+import { Actor } from '@/core/models/Actor'
+import { DynamicNode } from '@/core/renderables/utils/DynamicNode'
 import type { AstroControls } from '@/core/libs/AstroControls'
 
 export async function checkMovingTargetFlight(): Promise<unknown> {
@@ -70,7 +71,35 @@ export async function checkMovingTargetFlight(): Promise<unknown> {
     if (!controls.enabled || controller.speed !== 12345) throw new Error('Flight did not restore controls and speed')
     if (controller.followTarget !== null) throw new Error('Flight unexpectedly enabled follow at arrival')
     if (notifications.length !== 1) throw new Error('Flight must report success exactly once')
-    return { followStoppedAtStart, distance, expectedDistance, aimCos, controlsEnabled: controls.enabled, speed: controller.speed, notifications }
+    const comet = Actor.find(168)!
+    const node = new DynamicNode(comet)
+    const nucleus = new Object3D()
+    nucleus.userData.type = 'comet'
+    nucleus.model = comet
+    node.add(nucleus)
+    node.position.set(10000, 0, 0)
+    scene.add(node)
+    observer.refreshObservableObjects()
+    flight.model = comet
+    clearTimeout(timeout)
+    const arrived = new Promise<void>((resolve, reject) => {
+      complete = resolve
+      timeout = setTimeout(() => reject(new Error('Comet flight did not complete')), 12000)
+    })
+    await flight.handle()
+    if (controller.followTarget) throw new Error('Follow started before arrival')
+    timers.push(setTimeout(() => { node.position.set(12000, 30, -40) }, 4400))
+    await arrived
+    if (!Object.is(controller.followTarget, node)) throw new Error('Comet did not acquire the moving frame')
+    const offset = renderCamera.position.clone().sub(node.position)
+    const cometDistance = offset.length()
+    if (Math.abs(cometDistance - toThreeJSUnits(24)) > 1e-6) throw new Error('Unexpected comet distance')
+    if (offset.dot(node.position) >= 0) throw new Error('Arrived on the dark side')
+    node.position.add(new Vector3(100, 200, 300))
+    controller.updateFollow(renderCamera.position)
+    if (renderCamera.position.sub(node.position).distanceTo(offset) > 1e-8) throw new Error('Relative position drifted')
+    if (!controls.enabled || controller.speed > 1) throw new Error('Unsafe speed at nucleus scale')
+    return { followStoppedAtStart, distance, expectedDistance, aimCos, cometDistance, notifications }
   } finally {
     for (const timer of timers) clearTimeout(timer)
     clearTimeout(timeout)

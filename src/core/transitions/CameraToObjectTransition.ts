@@ -4,6 +4,7 @@ import { Object3D, PerspectiveCamera, Quaternion, Vector3 } from 'three'
 import { SceneObserver } from '@/core/services/SceneObserver'
 import { BlackHoleParameters } from '@/core/renderables/BlackHole'
 import { fromKilometers, toThreeJSUnits } from '@/core/helpers/scaling'
+import { KeplerianModel } from '@/core/libs/KeplerianModel'
 import anime from 'animejs'
 import { CameraController } from '@/core/camera/CameraController'
 import { NotificationSink } from '@/core/ports/NotificationSink'
@@ -52,6 +53,16 @@ interface ActiveFlight {
   restore: () => void
 }
 
+/** При смене сцены наблюдатель может ещё хранить уже снятый с дерева меш. */
+export function liveFlightTarget(observer: SceneObserver, actorId: number): Object3D | undefined {
+  return observer.objects.find(object => {
+    if (object.model?.getAttribute('id') !== actorId) return false
+    let root: Object3D = object
+    while (root.parent) root = root.parent
+    return root === observer.scene
+  })
+}
+
 class CameraToObjectTransition extends Command {
   declare public model: Actor
 
@@ -88,26 +99,22 @@ class CameraToObjectTransition extends Command {
   public handle(): Promise<void> | void {
     const actorId: number = this.model.getAttribute('id')!
     const name: string = this.model.attributes.name!
-    // Re-resolve against the current scene: observers can retain detached objects.
-    const targetPosition: Vector3 = new Vector3()
-    const resolveTarget = (): boolean => {
-      const scene = this.sceneObserver.scene
-      const target: Object3D | undefined = this.sceneObserver.objects.find(object => {
-        if (object.model?.getAttribute('id') !== actorId) return false
-        let root: Object3D = object
-        while (root.parent) root = root.parent
-        return root === scene
-      })
-      if (!target) return false
-      target.getWorldPosition(targetPosition)
-      return true
+    const initial = liveFlightTarget(this.sceneObserver, actorId)
+    if (!initial) return
+    let target: Object3D = initial
+    const targetPosition = target.getWorldPosition(new Vector3())
+    const category = this.model.category?.getAttribute('alias')
+    const isComet = category === 'comet'
+    const followComet = (): void => {
+      if (!isComet) return
+      // Цель списка — орбитальный узел, а не вращающееся ядро.
+      const node = target.parent?.model?.getAttribute('id') === actorId ? target.parent : target
+      this.camera.setFollowTarget(node)
+      this.camera.setSpeed(Math.min(this.camera.speed, 0.15))
     }
-    if (!resolveTarget()) return
-
-    const isBlackHole: boolean = this.model.category?.getAttribute('alias') === 'blackHole'
-    const offset: number = isBlackHole
+    const offset: number = category === 'blackHole'
       ? new BlackHoleParameters(this.model).simulationRadiusUnits * 1.3
-      : toThreeJSUnits(this.model.physicalObject!.getAttribute('radius')!) * 3
+      : toThreeJSUnits(this.model.physicalObject!.getAttribute('radius')!) * (isComet ? 4.8 : 3)
     const cameraPosition: Vector3 = this.renderCamera.getWorldPosition(new Vector3())
     const forward: Vector3 = this.renderCamera.getWorldDirection(new Vector3())
     const toTarget: Vector3 = targetPosition.clone().sub(cameraPosition)
@@ -117,6 +124,7 @@ class CameraToObjectTransition extends Command {
     )
     if (decision === 'ignore') return
     if (decision === 'arrived') {
+      followComet()
       this.notifications.dispatch({ type: 'success', message: `Target acquired: ${name}` })
       return
     }
@@ -134,9 +142,14 @@ class CameraToObjectTransition extends Command {
     CameraToObjectTransition.active = { target: actorId, timeline, speedBefore, restore }
     const valid = (): boolean => {
       if (CameraToObjectTransition.active?.timeline !== timeline) return false
-      if (resolveTarget()) return true
-      CameraToObjectTransition.cancelActive()
-      return false
+      const live = liveFlightTarget(this.sceneObserver, actorId)
+      if (!live) {
+        CameraToObjectTransition.cancelActive()
+        return false
+      }
+      target = live
+      target.getWorldPosition(targetPosition)
+      return true
     }
     const startRotation: Quaternion = this.renderCamera.quaternion.clone()
     const endRotation: Quaternion = new Quaternion()
@@ -157,6 +170,29 @@ class CameraToObjectTransition extends Command {
       arrivalOffset.setLength(offset)
       travelStarted = true
     }
+    const normal = isComet ? new KeplerianModel(this.model).getNormalVector() : null
+    const arc = new Quaternion()
+    const heading = new Vector3()
+    const placeCamera = (progress: number): void => {
+      if (normal && initialOffset.lengthSq() > 0) {
+        // От десятков а.е. до километров приближаемся по дуге с освещённой
+        // стороны. Прямая при развороте прошла бы через само ядро.
+        const radial = target.parent?.model?.getAttribute('id') === actorId ? target.parent.position : target.position
+        arrivalOffset.copy(radial).normalize().negate().addScaledVector(normal, 0.65).normalize()
+        heading.copy(initialOffset).normalize()
+        const distance = initialOffset.length()
+        arc.identity().slerp(endRotation.setFromUnitVectors(heading, arrivalOffset), progress)
+        worldPosition.copy(heading).applyQuaternion(arc)
+        worldPosition.multiplyScalar(distance * (offset / distance) ** progress)
+      } else {
+        worldPosition.lerpVectors(initialOffset, arrivalOffset, progress)
+      }
+      worldPosition.add(targetPosition)
+      // Store local coordinates even when the render camera has a transformed parent.
+      if (this.renderCamera.parent) this.renderCamera.parent.worldToLocal(worldPosition)
+      this.renderCamera.position.copy(worldPosition)
+      this.renderCamera.lookAt(targetPosition)
+    }
     timeline.add({
       targets: turn,
       t: 1,
@@ -173,7 +209,7 @@ class CameraToObjectTransition extends Command {
       targets: travel,
       t: 1,
       duration: 5000,
-      easing: 'easeOutQuint',
+      easing: isComet ? 'easeInOutSine' : 'easeOutQuint',
       direction: 'normal',
       begin: (): void => {
         if (!valid()) return
@@ -182,11 +218,7 @@ class CameraToObjectTransition extends Command {
       update: (): void => {
         if (!valid()) return
         startTravel()
-        worldPosition.lerpVectors(initialOffset, arrivalOffset, travel.t).add(targetPosition)
-        // Store local coordinates even when the render camera has a transformed parent.
-        if (this.renderCamera.parent) this.renderCamera.parent.worldToLocal(worldPosition)
-        this.renderCamera.position.copy(worldPosition)
-        this.renderCamera.lookAt(targetPosition)
+        placeCamera(travel.t)
         this.renderCamera.getWorldPosition(worldPosition)
         const now: number = performance.now()
         if (lastTime !== null && now > lastTime) {
@@ -198,8 +230,13 @@ class CameraToObjectTransition extends Command {
       },
       complete: (): void => {
         if (!valid()) return
+        if (isComet) {
+          startTravel()
+          placeCamera(1)
+        }
         CameraToObjectTransition.active = null
         restore()
+        followComet()
         this.notifications.dispatch({ type: 'success', message: `Target acquired: ${name}` })
       }
     })

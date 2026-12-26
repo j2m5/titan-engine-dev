@@ -1,11 +1,14 @@
 import { FC, useEffect } from 'react'
 import { observer } from 'mobx-react-lite'
 import { XIcon } from '@phosphor-icons/react'
+import TitanButton from '@titanui/components/TitanButton'
 import TitanCard from '@titanui/components/TitanCard'
 import TitanFlex from '@titanui/components/TitanFlex'
 import TitanIconButton from '@titanui/components/TitanIconButton'
 import { hasOpenModal, isEditable } from '@titanui/components/modalStack'
 import { bodyInfoStore } from '@/ui/mobx/BodyInfoStore'
+import { engineStore } from '@/ui/mobx/EngineStore'
+import { goToPerihelion } from '@/core/transitions/cometView'
 import type { BodyLive, BodyReference, RelativeValue } from '@/core/bodyInfo/types'
 import {
   formatAngle,
@@ -16,6 +19,8 @@ import {
   formatSemiMajorAxis,
   formatWithUnit
 } from '@/ui/components/common/bodyInfo/formatQuantity'
+
+const PANEL_WIDTH = 280
 
 interface Row {
   label: string
@@ -103,7 +108,7 @@ const Rows: FC<{ rows: Row[] }> = ({ rows }) => (
  * (настройки, туториал) и полям ввода.
  */
 const BodyInfoPanel = observer(() => {
-  const { reference, live } = bodyInfoStore
+  const { actor, reference, live } = bodyInfoStore
   const open: boolean = reference !== null
 
   useEffect(() => {
@@ -144,10 +149,27 @@ const BodyInfoPanel = observer(() => {
     </TitanFlex>
   )
 
+  const period = reference.orbit?.periodDays ?? 0
+  const canVisit = actor?.category?.getAttribute('alias') === 'comet' && period > 0 && Number.isFinite(period)
   const footer = (
     <div style={{ width: '100%' }}>
       <div style={{ fontSize: '12px', opacity: 0.7 }}>Now</div>
       <Rows rows={liveRows(live, reference.primaryName)} />
+      {canVisit && (
+        <TitanFlex justify="center" style={{ marginTop: '12px' }}>
+          <TitanButton
+            title="Pause at the next perihelion and follow the comet"
+            onClick={() => {
+              const runtime = engineStore.runtime
+              // Слева карточка, справа список. Оставить зазор для свечения головы.
+              const visibleWidth = 1 - 2 * (PANEL_WIDTH + 30) / window.innerWidth
+              if (actor && runtime) goToPerihelion(actor, runtime.container, visibleWidth)
+            }}
+          >
+            Go to perihelion
+          </TitanButton>
+        </TitanFlex>
+      )}
     </div>
   )
 
@@ -157,7 +179,7 @@ const BodyInfoPanel = observer(() => {
         position: 'fixed',
         left: '10px',
         top: '80px',
-        width: '280px',
+        width: PANEL_WIDTH,
         maxHeight: 'calc(100vh - 100px)',
         overflowY: 'auto',
         zIndex: 9999

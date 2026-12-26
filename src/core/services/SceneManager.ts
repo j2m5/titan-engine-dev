@@ -166,7 +166,7 @@ class SceneManager {
     if (!this.settings.showOrbitLines) return false
 
     const fadeRadii = scenarioContext.current?.orbitFadeRadii ?? 0
-    if (fadeRadii > 0) camera.getWorldPosition(this.eye)
+    camera.getWorldPosition(this.eye)
     let drawable = false
     for (const node of this.orbitNodes) {
       let line = node.allocatedOrbit
@@ -188,18 +188,18 @@ class SceneManager {
       }
       // Линии рисуются поверх диска без проверки глубины. В крупном плане
       // убираем только путь самого тела, оставляя видимыми дальние орбиты.
+      const radius = fadeRadii > 0 ? toThreeJSUnits(node.model.physicalObject?.getAttribute('radius', 0) ?? 0) : 0
+      const start = Math.max(radius * fadeRadii, node.renderable?.annotationFadeDistance ?? 0)
       let opacity = 1
-      if (fadeRadii > 0) {
-        const radius = toThreeJSUnits(node.model.physicalObject?.getAttribute('radius', 0) ?? 0)
-        const start = radius * fadeRadii
-        if (start > 0) opacity = smoothstep(node.getWorldPosition(this.center).distanceTo(this.eye), start, 2 * start)
+      if (start > 0) {
+        opacity = smoothstep(node.getWorldPosition(this.center).distanceTo(this.eye), start, 2 * start)
         if (!opacity) {
           if (line) line.visible = false
           continue
         }
       }
       line = node.ensureOrbit(orbit)
-      if (fadeRadii > 0) {
+      if (start > 0 || line.material.transparent) {
         line.material.transparent = true
         line.material.opacity = opacity
       }

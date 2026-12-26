@@ -21,7 +21,8 @@ export class Comet extends Mesh<BufferGeometry, ShaderMaterial> {
   private readonly orbit: KeplerianModel
   private readonly inverse = new Quaternion()
 
-  private readonly profile: CometProfile
+  public readonly profile: Readonly<CometProfile>
+  private readonly nucleusFadeDistance: number
   private readonly spin: OrientationModel
   private readonly luminosity: number
   private readonly streams: CometStreams
@@ -53,6 +54,7 @@ export class Comet extends Mesh<BufferGeometry, ShaderMaterial> {
     this.model = model
     this.orbit = new KeplerianModel(model)
     this.profile = profile
+    this.nucleusFadeDistance = 8 * radius
     this.spin = new OrientationModel(model)
     const host = model.parent?.physicalObject
     const size = (host?.getAttribute('radius') ?? SolarRadius) / SolarRadius
@@ -88,6 +90,11 @@ export class Comet extends Mesh<BufferGeometry, ShaderMaterial> {
     this.coma.setActivity(activity, 3 * growth * this.profile.comaKm, frame.antiSun, frame.normal)
     const extent = Math.max(this.profile.ionLengthKm, this.profile.dustLengthKm) * growth
     this.plumes.setActivity(activity, extent, frame.antiSun, frame.normal)
+  }
+
+  public get annotationFadeDistance(): number {
+    if (!this.plumes.visible) return this.nucleusFadeDistance
+    return Math.max(this.nucleusFadeDistance, 1.6 * this.plumes.boundingRadius, this.coma.boundingRadius)
   }
 
   public dispose(): void {

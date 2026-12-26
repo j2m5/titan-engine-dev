@@ -63,6 +63,16 @@ describe('BodyInfoPanel', () => {
     expect(text).not.toContain('Rotation period')
   })
 
+  it('предлагает переход к перигелию только у кометы', () => {
+    act(() => root.render(<BodyInfoPanel />))
+    act(() => bodyInfoStore.open(Actor.find(168)!))
+    expect(container.textContent).toContain('Halley')
+    expect(container.textContent).toContain('Comet')
+    expect(container.querySelector('button.titan-button')?.textContent).toBe('Go to perihelion')
+    act(() => bodyInfoStore.open(Actor.find(7)!))
+    expect(container.textContent).not.toContain('Go to perihelion')
+  })
+
   it('крестик закрывает', () => {
     act(() => root.render(<BodyInfoPanel />))
     act(() => bodyInfoStore.open(Actor.find(7)!))
