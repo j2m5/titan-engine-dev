@@ -1,5 +1,6 @@
 import { AdditiveBlending, Color, MathUtils, PerspectiveCamera, Sprite, SpriteMaterial, Vector3 } from 'three'
 import { Actor } from '@/core/models/Actor'
+import type { Planetshine } from '@/core/eclipse/planetshine'
 import { resourceStorage } from '@/core/services/ResourceStorage'
 import { config } from '@/core/framework/config'
 import { IMPOSTOR_MAX_CHANNEL, impostorColorFromActor, impostorPhaseAngle, regolithPhase } from '@/core/renderables/utils/planetImpostorMath'
@@ -29,6 +30,7 @@ class FakePlanet extends Sprite {
   public readonly isFakePlanet = true
   /** Затмение: множитель цвета точки (свет звезды в центре тела) — пишет EclipseSystem */
   public readonly eclipseLight = new Color(1, 1, 1)
+  public planetshine?: Planetshine
 
   private readonly viewport?: Pick<HTMLCanvasElement, 'height'>
   private readonly mappedColor?: Color
@@ -85,13 +87,27 @@ class FakePlanet extends Sprite {
     const { regolithMix, oppositionSurge } = this.regolith
     // всплеск — только у тел под законом реголита, как гейт USE_REGOLITH на диске
     const surge = regolithMix > 0 ? oppositionSurge : 0
-    const phase = Math.max(regolithPhase(alpha, regolithMix, surge), config('planetImpostor.phaseFloor'))
+    const phase = regolithPhase(alpha, regolithMix, surge)
+    const floor = config('planetImpostor.phaseFloor')
     const color = this.material.color.copy(this.baseColor)
     if (this.mappedColor && this.diameter > 0) {
       const projected = this.diameter / Math.max(this.bodyWorld.distanceTo(this.cameraWorld), 1e-12)
       color.lerp(this.mappedColor, MathUtils.smoothstep(projected / this.scale.x, 0.4, 1))
     }
-    color.multiplyScalar(phase).multiply(this.eclipseLight)
+    const shine = this.planetshine
+    if (shine && shine.intensity > 0) {
+      // На точке видны две фазы. Отражённый свет заполняет только ночную
+      // долю диска и заменяет часть минимальной яркости тонкого серпа.
+      const night = 0.5 * (1 - Math.cos(alpha))
+      const angle = this.cameraWorld.sub(this.bodyWorld).angleTo(shine.toPrimary)
+      const reflected = night * regolithPhase(angle, regolithMix, 0) * shine.exposure
+      const direct = Math.max(phase, floor - reflected * shine.intensity)
+      color.r *= direct * this.eclipseLight.r + reflected * shine.light.r
+      color.g *= direct * this.eclipseLight.g + reflected * shine.light.g
+      color.b *= direct * this.eclipseLight.b + reflected * shine.light.b
+    } else {
+      color.multiplyScalar(Math.max(phase, floor)).multiply(this.eclipseLight)
+    }
 
     // всплеск не уводит точку в блум: масштаб цвета целиком, оттенок сохраняется
     const peak = Math.max(color.r, color.g, color.b)

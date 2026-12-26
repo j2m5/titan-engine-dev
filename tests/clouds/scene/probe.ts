@@ -224,6 +224,7 @@ export const sceneCloudProbeRegistry: Partial<
       'scene-reference-owner-tint',
       'giant-physical-source',
       'scene-reference-march-invariants',
+      'scene-reference-planetshine',
       'scene-reference-sun-shadow-partition',
       'scene-reference-sun-shadow-culling',
       'scene-reference-real-eclipse'

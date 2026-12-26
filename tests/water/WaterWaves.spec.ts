@@ -883,7 +883,7 @@ describe('Паритет: без USE_WATER_WAVES компилируемый фр
   // во фрагментник живёт под своим гейтом, вне гейта прибавилось только
   // объявление варьинга vLocalLightDirection — оно в снимке выше.
   it('вырезав все блоки #ifdef USE_WATER_WAVES...#endif, получаем ровно снимок ДО Task 1', () => {
-    const legacy = stripGuardedBlock(frag, 'USE_WATER_HEIGHT')
+    const legacy = stripGuardedBlock(stripGuardedBlock(frag, 'USE_PLANETSHINE'), 'USE_WATER_HEIGHT')
     const colorFrag = stripGuardedBlock(stripGuardedBlock(legacy, 'SCENE_CLOUD_WATER_DEPTH'), 'SCENE_CLOUD_RECEIVER')
     const stripped = stripGuardedBlock(
       stripGuardedBlock(stripGuardedBlock(colorFrag, 'USE_WATER_WAVES'), 'USE_WATER_CLOUD'),

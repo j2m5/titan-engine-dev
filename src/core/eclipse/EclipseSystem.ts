@@ -11,6 +11,7 @@ import { eclipseLightCpu, selectOccluders, type Candidate, type Occluder, type V
 import { umbraTintFromAtmosphere } from '@/core/eclipse/umbraTint'
 import { resolveUmbraGlow } from '@/core/eclipse/umbraGlow'
 import { emptyEclipseData, type EclipseUniformData } from '@/core/eclipse/eclipseUniforms'
+import { Planetshine, planetReflectance, planetshinePrimaryId } from './planetshine'
 
 /** Узел тела: DynamicNode (модель + поверхность); в тестах — любой Object3D с этими полями. */
 export type EclipseBodyNode = Object3D & { model: Actor; renderable: Object3D | null }
@@ -18,6 +19,8 @@ export type EclipseBodyNode = Object3D & { model: Actor; renderable: Object3D | 
 interface Body {
   node: EclipseBodyNode
   actorId: number
+  planetshine?: Planetshine
+  reflectance?: Color
   radiusUnits: number
   starRadiusUnits: number | undefined
   umbra?: { tint: Vec3; glow: number }
@@ -31,6 +34,7 @@ interface Body {
  */
 export class EclipseSystem {
   private readonly bodies: Body[] = []
+  private readonly byId = new Map<number, Body>()
   private readonly local = emptyEclipseData()
   private readonly rotation = new Quaternion()
   private readonly scratch = new Vector3()
@@ -50,18 +54,23 @@ export class EclipseSystem {
     const umbra = atmConfig
       ? { tint: umbraTintFromAtmosphere(atmConfig), glow: resolveUmbraGlow(readRenderingData<IPlanetRenderingObject>(model), name) }
       : undefined
-    this.bodies.push({
+    const primaryId = planetshinePrimaryId(model)
+    const body: Body = {
       node,
       actorId: Number(model.getAttribute('id', -1)),
+      planetshine: primaryId === undefined ? undefined : new Planetshine(primaryId, model),
       radiusUnits: toThreeJSUnits(radiusKm),
       starRadiusUnits: starKm === undefined ? undefined : toThreeJSUnits(starKm),
       umbra,
       center: new Vector3()
-    })
+    }
+    this.bodies.push(body)
+    this.byId.set(body.actorId, body)
   }
 
   public clear(): void {
     this.bodies.length = 0
+    this.byId.clear()
   }
 
   public update(): void {
@@ -91,9 +100,18 @@ export class EclipseSystem {
 
     // Поверхность и вода: система тела (обратный мировой поворот поверхности), юниты
     const surface = b.node.renderable
+    this.local.planetshine = undefined
     if (surface) {
       surface.getWorldQuaternion(this.rotation).invert()
       this.fill(this.local, occluders, starRel, starRadius, (v) => v.applyQuaternion(this.rotation))
+      // В полную фазу планета вообще не попадает в список затмевающих тел.
+      const shine = b.planetshine
+      const primary = shine && this.byId.get(shine.primaryId)
+      if (shine && primary) {
+        primary.reflectance ??= planetReflectance(primary.node.model)
+        shine.sample(b.center, primary.center, primary.radiusUnits, primary.reflectance, this.rotation)
+        this.local.planetshine = shine
+      }
       type EclipseMaterial = { setEclipse?: (d: EclipseUniformData) => void }
       const surfaceMaterial = (surface as unknown as { material?: EclipseMaterial }).material
       surfaceMaterial?.setEclipse?.(this.local)
@@ -117,11 +135,12 @@ export class EclipseSystem {
     // Точка-импостор: CPU-свет в центре тела
     const lod = b.node.children.find((c): c is LOD => c instanceof LOD)
     const fake = lod?.levels.map((l) => l.object).find((o) => (o as { isFakePlanet?: boolean }).isFakePlanet) as
-      | (Object3D & { eclipseLight: Color })
+      | (Object3D & { eclipseLight: Color; planetshine?: Planetshine })
       | undefined
     if (fake) {
       const light = starRadius > 0 ? eclipseLightCpu([0, 0, 0], starRel.toArray() as Vec3, starRadius, occluders) : [1, 1, 1]
       fake.eclipseLight.setRGB(light[0], light[1], light[2])
+      fake.planetshine = this.local.planetshine
     }
   }
 

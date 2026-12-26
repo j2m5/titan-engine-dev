@@ -518,7 +518,7 @@ describe('Паритет: без USE_WATER_REFLECTION компилируемый
     // USE_SUN_TINT снимается вторым (арка «тинт солнца для воды») — весь её
     // вклад во фрагментник под своим гейтом, вне гейта только варьинг.
     // USE_WATER_CLOUD (облачный слой над водой) — весь под своим гейтом, снимается до тинта.
-    const legacy = stripGuardedBlock(frag, 'USE_WATER_HEIGHT')
+    const legacy = stripGuardedBlock(stripGuardedBlock(frag, 'USE_PLANETSHINE'), 'USE_WATER_HEIGHT')
     const colorFrag = stripGuardedBlock(stripGuardedBlock(legacy, 'SCENE_CLOUD_WATER_DEPTH'), 'SCENE_CLOUD_RECEIVER')
     const stripped = stripGuardedBlock(
       stripGuardedBlock(stripGuardedBlock(colorFrag, 'USE_WATER_WAVES'), 'USE_WATER_CLOUD'),

@@ -158,6 +158,10 @@ vec3 sceneCloudFarComposite(vec3 baseColor, vec3 viewPositionSceneUnits, vec3 ra
     baseColor *= 1.0 - 0.56 * max(0.0, -slope) * clamp(visibility, 0.0, 1.0);
   }
   vec3 cloudColor = cloud.albedo * (direct + ambient) * visibility;
+  #ifdef USE_PLANETSHINE
+    cloudColor += cloud.albedo * sceneCloudPlanetLight(direction, muS, uBodyRadiusUnits,
+      uPlanetshineSource, uPlanetshineLight * uPlanetshineExposure);
+  #endif
   return mix(baseColor, cloudColor, cloud.coverage);
   #else
     return baseColor;

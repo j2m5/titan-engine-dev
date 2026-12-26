@@ -1,6 +1,7 @@
 import { AbstractShader, ShaderProps } from '@/core/materials/shaders/AbstractShader'
-import { IUniform, Texture, Uniform, Vector3, Vector4 } from 'three'
+import { Color, IUniform, Texture, Uniform, Vector3, Vector4 } from 'three'
 import { createEclipseUniforms } from '@/core/eclipse/eclipseUniforms'
+import { planetshinePrimaryId } from '@/core/eclipse/planetshine'
 import { Actor } from '@/core/models/Actor'
 import { IPlanetRenderingObject, IRingRenderingObject } from '@/core/models/types'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
@@ -33,6 +34,9 @@ export interface PlanetSurfaceUniforms {
   uEclipseStar: Vector3
   uEclipseStarRadius: number
   uEclipseUmbra: Vector4[]
+  uPlanetshineSource: Vector4
+  uPlanetshineLight: Color
+  uPlanetshineExposure: number
   emission: number
   uNightThreshold: number
   uNightSoftness: number
@@ -153,6 +157,7 @@ abstract class PlanetSurfaceShader<K extends string> extends AbstractShader<K> {
       uBodyRadiusUnits: new Uniform(toThreeJSUnits(this.radiusKm))
     }
     this.defines = {
+      ...(planetshinePrimaryId(model) !== undefined && { USE_PLANETSHINE: '1' }),
       ...(disc && { USE_DISC_MATERIAL: '1' }),
       ...(disc?.landCover === 'rainforest' && { USE_RAINFOREST: '1' }),
       ...(bands && { USE_DISC_BANDS: '1' }),

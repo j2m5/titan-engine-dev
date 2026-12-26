@@ -157,6 +157,9 @@ export const SphereSurfaceShaderTemplate: ShaderProps = {
           vec3 ocean = mix(uWaterColor, uWaterFresnelTint, fresnel);
           ocean *= mix(vec3(uWaterNightFloor), sunTintMix * sceneCloudSunVisibility * eclipse, dayFactor);
           ocean *= ringShadowFactor;
+          #ifdef USE_PLANETSHINE
+            ocean += mix(uWaterColor, uWaterFresnelTint, fresnel) * reflectedLight;
+          #endif
           finalColor = mix(finalColor, ocean, specularIntensity);
           #ifdef USE_LIGHT_TINT
             preGlint = finalColor;

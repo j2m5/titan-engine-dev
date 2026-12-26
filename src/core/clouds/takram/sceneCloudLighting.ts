@@ -183,7 +183,9 @@ ${integratedReturn}`,
       `radiance = sceneCloudReferenceLight(length(position) * .001, dot(surfaceNormal, sunDirection),
         approximateMultipleScattering(opticalDepth, cosTheta) / sceneCloudUnshadowedPhase, ${diffuseTransmission}, skyGradient,
         eclipseLightAt(position * .001, sceneCloudEclipseCount, sceneCloudEclipseOcc,
-          sceneCloudEclipseStar, sceneCloudEclipseStarRadius, sceneCloudEclipseUmbra));`,
+          sceneCloudEclipseStar, sceneCloudEclipseStarRadius, sceneCloudEclipseUmbra));
+      radiance += skyGradient * sceneCloudPlanetLight(surfaceNormal, dot(surfaceNormal, sunDirection),
+        length(position) * .001, sceneCloudPrimaryKm, sceneCloudPlanetshine);`,
       'scene cloud',
       'scene-linear source integration'
     )
@@ -216,6 +218,8 @@ vec4 marchClouds(`,
   shader = adaptSceneCloudAerial(shader)
   const sourceUniformsGlsl = `
 uniform bool sceneCloudSourceSunTint, sceneCloudSourceSkyAmbient;
+uniform vec4 sceneCloudPrimaryKm;
+uniform vec3 sceneCloudPlanetshine;
 uniform float sceneCloudSourceAmbient, sceneCloudSourceAmbientSunRef;
 uniform float sceneCloudSourceSunStrength, sceneCloudSourceSkyStrength;
 uniform float sceneCloudSourceBottomKm, sceneCloudSourceTopKm, sceneCloudSourceDatumKm, sceneCloudSourceSunAngularRadius;
@@ -256,6 +260,8 @@ ${sceneReferenceLighting ? sourceUniformsGlsl + sourceTintFunctions + sceneCloud
     'uniform declaration'
   )
   const sourceUniforms = {
+    sceneCloudPrimaryKm: { value: new Vector4(0, 0, 0, 0) },
+    sceneCloudPlanetshine: { value: new Vector3() },
     sceneCloudSourceSunTint: { value: false },
     sceneCloudSourceSkyAmbient: { value: false },
     sceneCloudSourceAmbient: { value: 0 },
@@ -267,6 +273,7 @@ ${sceneReferenceLighting ? sourceUniformsGlsl + sourceTintFunctions + sceneCloud
     sceneCloudSourceDatumKm: { value: 1 },
     sceneCloudSourceSunAngularRadius: { value: 0 }
   }
+  const primaryOffset = new Vector3()
   // Both passes receive the same monotonically increasing effect frame. Rebase
   // that public input together, including after several resets before a draw.
   let frameOrigin: number | undefined = 0
@@ -342,6 +349,17 @@ ${sceneReferenceLighting ? sourceUniformsGlsl + sourceTintFunctions + sceneCloud
       if (sceneReferenceLighting) {
         const light = frame.sceneLight
         if (!light) throw new Error('Scene-reference cloud light requires its current far owner snapshot')
+        const primary = sourceUniforms.sceneCloudPrimaryKm.value
+        if (light.planetshine) {
+          // The volume marches in world axes centred on the receiver, in km.
+          const { source, light: reflected } = light.planetshine
+          primaryOffset.set(source.x, source.y, source.z).applyQuaternion(frame.planetRotation)
+          primary.set(primaryOffset.x, primaryOffset.y, primaryOffset.z, source.w)
+            .multiplyScalar(depth.sceneUnitsToMeters * 0.001)
+          sourceUniforms.sceneCloudPlanetshine.value.set(reflected.r, reflected.g, reflected.b)
+        } else {
+          primary.set(0, 0, 0, 0)
+        }
         sourceUniforms.sceneCloudSourceSunTint.value = light.sunTintEnabled
         sourceUniforms.sceneCloudSourceSkyAmbient.value = light.skyAmbientEnabled
         sourceUniforms.sceneCloudSourceAmbient.value = light.ambient

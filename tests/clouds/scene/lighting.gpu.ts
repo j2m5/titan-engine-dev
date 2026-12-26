@@ -904,6 +904,30 @@ void main() {
     }
     report.cases.push('scene-reference-march-invariants')
 
+    // Local +X maps to world +Z above the observed cloud tops. Reversing the
+    // source puts the whole disc below their horizon. Compare fresh marches.
+    const reflectedCloud = (side: number) => {
+      const f = frame(origin, endpoint, new Vector3(0, 0, -1))
+      f.planetRotation.setFromAxisAngle(new Vector3(0, 1, 0), -Math.PI / 2)
+      f.sceneLight = farReceiver.getLightSettings!()
+      if (side) {
+        f.sceneLight.planetshine = {
+          source: new Vector4(side * 40, 0, 0, 7).multiplyScalar(RADIUS * UNIT),
+          light: new Color(0.1, 0.06, 0.025)
+        }
+      }
+      recreate(f)
+      return render(f)
+    }
+    const unlit = reflectedCloud(0)
+    const above = reflectedCloud(1)
+    const below = reflectedCloud(-1)
+    const gain = above.map((value, i) => value - unlit[i])
+    check(gain[0] > gain[1] && gain[1] > gain[2] && gain[2] > 1e-5, 'rotated primary lights the cloudy night')
+    unchanged([above[3]], [unlit[3]], 'planetshine preserves cloud opacity')
+    unchanged(below, unlit, 'no planetshine on the far hemisphere')
+    report.cases.push('scene-reference-planetshine')
+
     // Isolate only the actual march's direct source: skylight/ground and aerial exposure are separate terms.
     const directFrame = frame(origin, endpoint)
     entry.config.exposure = 0

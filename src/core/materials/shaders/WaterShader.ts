@@ -13,6 +13,7 @@ import { resolveWaterSurfaceParams } from '@/core/terrain/waterSurfaceParams'
 import { WATER_SHALLOW_RANGE_METERS } from '@/core/terrain/waterLevel'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { createEclipseUniforms } from '@/core/eclipse/eclipseUniforms'
+import { planetshinePrimaryId } from '@/core/eclipse/planetshine'
 import { coastTint } from './lib/chunks/TerrainCoast'
 import { waterColorUniforms } from './lib/waterColorUniforms'
 import { createWaterSkyUniforms, type WaterSkyUniformValues } from './lib/chunks/WaterSky'
@@ -91,6 +92,9 @@ interface WaterUniforms extends WaterSkyUniformValues {
   uEclipseStar: Vector3
   uEclipseStarRadius: number
   uEclipseUmbra: Vector4[]
+  uPlanetshineSource: Vector4
+  uPlanetshineLight: Color
+  uPlanetshineExposure: number
   uSkyHighlightThreshold: number
   uSkyHighlightBoost: number
   uSkyFloor: number
@@ -132,6 +136,7 @@ class WaterShader extends AbstractShader<keyof WaterUniforms> {
     const context = this.model.getAttribute?.('name', '?') ?? '?'
     const waterData = resolveWaterProfile(data, context)
     if (waterData.waterProfile === 'tropical') this.defines = { ...this.defines, USE_TROPICAL_WATER: '1' }
+    if (planetshinePrimaryId(model) !== undefined) this.defines = { ...this.defines, USE_PLANETSHINE: '1' }
     const light = resolveTerrainLightParams(data, context)
 
     // Радиус тела, метры — единственный вход uWaterWaveScale (см. её докблок

@@ -1,5 +1,6 @@
 import { Color, ShaderChunk, Uniform, Vector3, Vector4 } from 'three'
 import { discMaterialFunctions } from './DiscMaterial'
+import { planetshineFunctions } from './Planetshine'
 import { createEclipseUniforms } from '@/core/eclipse/eclipseUniforms'
 import { BASIN_HEIGHT_RANGE } from '@/core/terrain/proceduralBasins'
 
@@ -197,6 +198,9 @@ export const planetSurfaceFragmentFunctions = `
     // Затмения: доля видимого диска звезды при перекрытии телами-соседями (чанк Eclipse); без тел — 1
     #include <eclipseFunctions>
     #include <eclipseHostFunctions>
+    #ifdef USE_PLANETSHINE
+      ${planetshineFunctions}
+    #endif
     ${discMaterialFunctions}
 `
 
@@ -358,6 +362,12 @@ export const planetSurfaceComposite = `
         ringShadowFactor = getShadowFromRings(vec3(1.0), normalize(vLocalLightDirection));
       #endif
       finalColor *= ringShadowFactor;
+
+      // Своя видимость планеты, независимо от затмения и направления солнечной тени.
+      #ifdef USE_PLANETSHINE
+        vec3 reflectedLight = planetshine(normalize(vLocalDir), normalize(vNormal), normal, sunElevation * terrainShadow);
+        finalColor += surfaceAlbedo * occlusion * reflectedLight;
+      #endif
 
       // Bloom-guard владельца: диффуз-композит планеты клампится НИЖЕ порога
       // bloom (0.99 < 1.0) — планета не блумит. Блики добавляются ПОСЛЕ.

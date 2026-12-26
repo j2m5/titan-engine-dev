@@ -150,7 +150,12 @@ export function bindSceneCloudReceiver(
       if (disposed) throw new Error('Scene cloud receiver is disposed')
       currentUniforms()
       const sunTintEnabled = material.defines.USE_SUN_TINT !== undefined
+      const source = u.uPlanetshineSource?.value
       return {
+        planetshine: source?.w > 0 ? {
+          source: source.clone(),
+          light: u.uPlanetshineLight.value.clone().multiplyScalar(u.uPlanetshineExposure.value)
+        } : undefined,
         ambient: u.sceneCloudAmbient.value,
         ambientSunRef: u.sceneCloudAmbientSunRef.value,
         sunTintEnabled,

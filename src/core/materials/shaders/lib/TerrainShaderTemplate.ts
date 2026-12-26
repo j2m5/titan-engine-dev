@@ -1,4 +1,5 @@
 import { terrainCoastFunctions } from './chunks/TerrainCoast'
+import { planetshineHorizon } from './chunks/Planetshine'
 import { rainforestFunctions } from './chunks/Rainforest'
 import { waterRegionFunctions } from './chunks/WaterRegions'
 import { ShaderProps } from '@/core/materials/shaders/AbstractShader'
@@ -199,6 +200,7 @@ export const TerrainShaderTemplate: ShaderProps = {
       #include <terrainShadowMarchUniforms>
       #include <terrainShadowMarchFunctions>
       #include <terrainNearShadowFunctions>
+      ${planetshineHorizon}
     #endif
 
     ${planetSurfaceFragmentFunctions}

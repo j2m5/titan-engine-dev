@@ -1,4 +1,5 @@
 import { waterColorUniforms } from './waterColorUniforms'
+import { planetshineFunctions } from './chunks/Planetshine'
 import { waterWindFunctions } from './chunks/WaterWind'
 import { waterBreakerFunctions, waterPatternFunctions, waterSurfFunctions } from './chunks/WaterSurf'
 import { waterCoastReflection } from './chunks/WaterCoastReflection'
@@ -457,6 +458,13 @@ export const WaterShaderTemplate: ShaderProps = {
       #endif
     #endif
 
+    #ifdef USE_PLANETSHINE
+      #ifndef USE_WATER_WAVES
+        uniform mat3 normalMatrix;
+      #endif
+      ${planetshineFunctions}
+    #endif
+
     void main() {
       ${ShaderChunk['logdepthbuf_fragment']}
 
@@ -867,6 +875,11 @@ export const WaterShaderTemplate: ShaderProps = {
 
       #ifdef USE_WATER_WAVES
         ${waterOceanShading}
+      #endif
+
+      #ifdef USE_PLANETSHINE
+        color += mix(baseColor, uWaterFresnelTint, fresnel)
+               * planetshine(normalize(vLocalDir), normal, glintNormal, NdotL);
       #endif
 
       #ifdef USE_WATER_HEIGHT
