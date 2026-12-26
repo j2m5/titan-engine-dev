@@ -64,7 +64,7 @@ export function captureAtmosphereFrame(
           .multiplyScalar(1 / SpaceScale),
         topRadiusKm: entry.config.topRadius * (axes?.x ?? 1),
         figure: axes && Object.freeze(inverseAtmosphereFigure(axes, entry.object.matrixWorld)),
-        sunDirection: centerWorld.negate().normalize()
+        sunDirection: entry.eclipse?.binary ? entry.eclipse.star.clone().normalize() : centerWorld.negate().normalize()
       }
     })
   const { chosen, dropped } = orderSlots(items, ATMOSPHERE_SLOTS, 1e-5)

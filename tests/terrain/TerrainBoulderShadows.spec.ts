@@ -15,9 +15,10 @@ import {
   WebGLRenderTarget
 } from 'three'
 import { TerrainBoulderShadows } from '@/core/terrain/TerrainBoulderShadows'
+import { createBinarySunUniforms, createEclipseUniforms } from '@/core/eclipse/eclipseUniforms'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 
-function fixture(maxTextureSize?: number) {
+function fixture(maxTextureSize?: number, binary = false) {
   let target: WebGLRenderTarget | null = new WebGLRenderTarget(8, 8),
     face = 3,
     mip = 2,
@@ -75,7 +76,8 @@ function fixture(maxTextureSize?: number) {
     material = new ShaderMaterial()
   const mesh = new InstancedMesh(geometry, material, 2)
   mesh.count = 1
-  const shadows = new TerrainBoulderShadows(host, renderer as unknown as WebGLRenderer, [mesh], 1, !!maxTextureSize)
+  if (binary) Object.assign(material.uniforms, createEclipseUniforms(), createBinarySunUniforms())
+  const shadows = new TerrainBoulderShadows(host, renderer as unknown as WebGLRenderer, [mesh], 1, !!maxTextureSize, binary)
   shadows.bind(material)
   const camera = new Camera(),
     local = new Vector3(0, 0, toThreeJSUnits(3390)),
@@ -104,6 +106,53 @@ function fixture(maxTextureSize?: number) {
 }
 
 describe('local boulder shadow lifecycle', () => {
+  it.each([2048, 4096])('uses current stellar positions, two rows and one sampler at a %i limit', (limit) => {
+    const f = fixture(limit, true)
+    const u = f.material.uniforms
+    const passes: number[][] = []
+    const original = f.state()
+    f.renderer.render.mockImplementation(() => {
+      const { target, viewport, scissor } = f.state()
+      expect(viewport).toEqual(scissor)
+      expect(target!.width * target!.height * 3).toBeLessThanOrEqual(2048 * 2048 * 5)
+      expect(Math.max(target!.width, target!.height)).toBeLessThanOrEqual(limit)
+      passes.push(viewport)
+    })
+    try {
+      const prepare = () => f.shadows.update(f.local, f.sun, f.local, toThreeJSUnits(0.01))
+      prepare()
+      // The ephemeris is committed after traversal, before the first receiver draw.
+      u.uEclipseStarRadius.value = 3
+      u.uSecondaryStarRadius.value = 2
+      u.uEclipseStar.value.set(100, 0, 100)
+      u.uSecondaryStar.value.set(-100, 0, 100)
+      f.draw()
+      f.draw()
+      expect(f.state()).toEqual(original)
+      expect(passes).toHaveLength(4)
+      const map = u.uBoulderShadowMap.value
+      const half = map.image.height / 2
+      expect(passes.map(p => p[1])).toEqual([0, 0, half, half])
+      expect(u.uBoulderShadowMatrix.value.equals(u.uSecondaryBoulderMatrix.value)).toBe(false)
+      expect(u.uSecondaryBoulderStrength.value).toBe(1)
+      prepare()
+      u.uEclipseStar.value.negate()
+      f.draw()
+      expect(u.uBoulderShadowMap.value).toBe(map)
+      expect(u.uBoulderShadowStrength.value).toBe(0)
+      expect(u.uSecondaryBoulderStrength.value).toBe(1)
+      expect(passes).toHaveLength(6)
+      prepare()
+      u.uSecondaryStar.value.negate()
+      f.draw()
+      expect(u.uSecondaryBoulderStrength.value).toBe(0)
+      expect(u.uBoulderShadowMap.value).toBeNull()
+      expect(passes).toHaveLength(6)
+    } finally {
+      f.shadows.dispose()
+    }
+  })
+
   it('shares a bounded atlas and draws the inset only for nearby deposits', () => {
     const f = fixture(4096),
       original = f.state()
@@ -267,6 +316,9 @@ describe('local boulder shadow lifecycle', () => {
       expect(f.material.uniforms.uBoulderShadowMap.value).not.toBe(first)
       f.sun.negate()
       f.prepare()
+      // Single-star terrain already knows it is night during traversal.
+      // A receiver looking away from the ground may never draw this frame.
+      expect(f.material.uniforms.uBoulderShadowMap.value).toBeNull()
       f.draw()
       expect(f.material.uniforms.uBoulderShadowStrength.value).toBe(0)
       f.sun.negate()

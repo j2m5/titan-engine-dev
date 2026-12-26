@@ -3,7 +3,6 @@ import {
   DepthTexture,
   InstancedMesh,
   MathUtils,
-  Matrix4,
   NearestFilter,
   Object3D,
   OrthographicCamera,
@@ -33,6 +32,8 @@ const UNIT = toThreeJSUnits(0.001)
 /** One local depth atlas shared by the ground and all visible boulder variants. */
 export class TerrainBoulderShadows {
   private readonly frame: BoulderShadowFrame
+  private readonly secondary?: BoulderShadowFrame
+  private readonly size: number
   private readonly uniforms: ReturnType<typeof createBoulderShadowUniforms>
   private readonly scene = new Scene()
   private readonly camera: OrthographicCamera
@@ -57,7 +58,9 @@ export class TerrainBoulderShadows {
   private readonly proxies: InstancedMesh[] = []
   private readonly unbind: (() => void)[] = []
   private readonly receivers = new Set<ShaderMaterial>()
-  private readonly matrix = new Matrix4()
+  private readonly cameraLocal = new Vector3()
+  private readonly anchor = new Vector3()
+  private readonly direction = new Vector3()
   private readonly radial = new Vector3()
   private readonly viewport = new Vector4()
   private readonly scissor = new Vector4()
@@ -65,7 +68,6 @@ export class TerrainBoulderShadows {
   private readonly targetScissor = new Vector4()
   private target: WebGLRenderTarget | null = null
   private pending = false
-  private strength = 0
   private disposed = false
 
   public constructor(
@@ -73,15 +75,20 @@ export class TerrainBoulderShadows {
     private readonly renderer: WebGLRenderer,
     private readonly meshes: readonly InstancedMesh[],
     private readonly sizeScale = 1,
-    detail = false
+    detail = false,
+    binary = false
   ) {
-    this.frame = new BoulderShadowFrame(sizeScale)
+    // Two rows of equal near/far tiles: R8 + D16 at 2560² = 18.75 MiB.
+    // Keep the near texels at least as fine as the usual 1024² inset.
+    const limit = renderer.capabilities?.maxTextureSize ?? BOULDER_SHADOW_SIZE
+    this.size = binary ? (limit >= 2560 ? 1280 : 1024) : BOULDER_SHADOW_SIZE
+    this.frame = new BoulderShadowFrame(sizeScale, this.size)
+    if (binary) this.secondary = new BoulderShadowFrame(sizeScale, this.size)
     this.uniforms = createBoulderShadowUniforms(sizeScale)
-    this.inset =
-      detail && renderer.capabilities?.maxTextureSize >= BOULDER_SHADOW_SIZE + BOULDER_SHADOW_INSET
-        ? BOULDER_SHADOW_INSET
-        : 0
-    this.uniforms.uBoulderShadowAtlas.value.x = this.inset / BOULDER_SHADOW_SIZE
+    const inset = binary ? this.size : BOULDER_SHADOW_INSET
+    this.inset = detail && limit >= this.size + inset ? inset : 0
+    this.uniforms.uBoulderShadowSettings.value.x = 1 / this.size
+    this.uniforms.uBoulderShadowAtlas.value.x = this.inset / this.size
     const half = (BOULDER_SHADOW_WIDTH_METERS * UNIT * sizeScale) / 2
     this.camera = new OrthographicCamera(-half, half, half, -half, 0, BOULDER_SHADOW_DEPTH_METERS * UNIT * sizeScale)
   }
@@ -93,7 +100,7 @@ export class TerrainBoulderShadows {
     const previous = material.onBeforeRender
     const callback: ShaderMaterial['onBeforeRender'] = (...args) => {
       previous.apply(material, args)
-      this.beforeReceiver(args[2])
+      this.beforeReceiver(args[2], material)
       material.uniformsNeedUpdate = true
     }
     material.onBeforeRender = callback
@@ -104,15 +111,44 @@ export class TerrainBoulderShadows {
 
   public update(cameraLocal: Vector3, sunLocal: Vector3, anchor: Vector3, nearest = Infinity): void {
     if (this.disposed) return
-    if (!this.meshes.some((mesh) => mesh.count > 0) || !this.frame.update(cameraLocal, sunLocal)) {
+    if (!this.meshes.some((mesh) => mesh.count > 0)) {
       this.hide()
       return
     }
-    this.strength = MathUtils.smoothstep(this.radial.copy(cameraLocal).normalize().dot(this.frame.sun), 0.01, 0.04)
-    if (this.strength === 0) {
-      this.hide()
-      return
+    this.cameraLocal.copy(cameraLocal)
+    this.anchor.copy(anchor)
+    this.radial.copy(cameraLocal).normalize()
+    this.direction.copy(sunLocal)
+    // For a fixed primary release the atlas even if the ground is out of view.
+    if (!this.secondary && !this.resolveLights()) return
+    this.uniforms.uBoulderShadowAtlas.value.y = this.inset
+      ? 1 - MathUtils.smoothstep(nearest / (UNIT * this.sizeScale), 120, 240)
+      : 0
+    this.pending = true
+  }
+
+  private strength(frame: BoulderShadowFrame, sunLocal: Vector3): number {
+    if (!frame.update(this.cameraLocal, sunLocal)) return 0
+    return MathUtils.smoothstep(this.radial.dot(frame.sun), 0.01, 0.04)
+  }
+
+  private resolveLights(u?: ShaderMaterial['uniforms']): boolean {
+    if (u && u.uEclipseStarRadius.value > 0) {
+      this.direction.subVectors(u.uEclipseStar.value, this.cameraLocal)
     }
+    this.uniforms.uBoulderShadowStrength.value = this.strength(this.frame, this.direction)
+    this.uniforms.uSecondaryBoulderStrength.value = this.secondary && u && u.uSecondaryStarRadius.value > 0
+      ? this.strength(this.secondary, this.direction.subVectors(u.uSecondaryStar.value, this.cameraLocal))
+      : 0
+    if (this.uniforms.uBoulderShadowStrength.value > 0 || this.uniforms.uSecondaryBoulderStrength.value > 0) return true
+    this.hide()
+    return false
+  }
+
+  private prepareDepth(material: ShaderMaterial): void {
+    // EclipseSystem publishes both moving stars after terrain traversal.
+    // Read their current body-local centres just before the first draw.
+    if (this.secondary && !this.resolveLights(material.uniforms)) return
     // Cliff meshes are created only when the first exposed bed enters range.
     while (this.proxies.length < this.meshes.length) {
       const mesh = this.meshes[this.proxies.length]
@@ -122,28 +158,17 @@ export class TerrainBoulderShadows {
       this.scene.add(proxy)
       this.proxies.push(proxy)
     }
-    this.proxies.forEach((proxy, i) => {
-      proxy.count = this.meshes[i].count
-      proxy.position.copy(anchor).sub(this.frame.origin)
-    })
-    this.camera.position.copy(this.frame.sun).multiplyScalar((BOULDER_SHADOW_DEPTH_METERS * UNIT * this.sizeScale) / 2)
-    this.camera.up.copy(this.frame.up)
-    this.camera.lookAt(0, 0, 0)
-    this.uniforms.uBoulderShadowAtlas.value.y = this.inset
-      ? 1 - MathUtils.smoothstep(nearest / (UNIT * this.sizeScale), 120, 240)
-      : 0
-    this.pending = true
+    this.renderDepth()
   }
 
-  private beforeReceiver(camera: Camera): void {
+  private beforeReceiver(camera: Camera, material: ShaderMaterial): void {
     if (this.disposed) return
     // Runs inside the enclosing render/timer, and only once even when many terrain patches receive it.
-    if (this.pending) this.renderDepth()
+    if (this.pending) this.prepareDepth(material)
     if (!this.target) return
-    this.frame.viewToShadow(this.host.matrixWorld, camera.matrixWorld, this.matrix)
-    this.uniforms.uBoulderShadowMatrix.value.copy(this.matrix)
+    this.frame.viewToShadow(this.host.matrixWorld, camera.matrixWorld, this.uniforms.uBoulderShadowMatrix.value)
+    this.secondary?.viewToShadow(this.host.matrixWorld, camera.matrixWorld, this.uniforms.uSecondaryBoulderMatrix.value)
     this.uniforms.uBoulderShadowMap.value = this.target.depthTexture
-    this.uniforms.uBoulderShadowStrength.value = this.strength
   }
 
   private renderDepth(): void {
@@ -170,15 +195,15 @@ export class TerrainBoulderShadows {
       autoReset = r.info.autoReset
     try {
       if (!this.target) {
-        // R8 + D16 at 3072×2048 takes 18 MiB, within the original 20 MiB.
-        const width = BOULDER_SHADOW_SIZE + this.inset
-        this.target = new WebGLRenderTarget(width, BOULDER_SHADOW_SIZE, {
+        const width = this.size + this.inset
+        const height = this.secondary ? this.size * 2 : this.size
+        this.target = new WebGLRenderTarget(width, height, {
           format: RedFormat,
           minFilter: NearestFilter,
           magFilter: NearestFilter,
           generateMipmaps: false
         })
-        this.target.depthTexture = new DepthTexture(width, BOULDER_SHADOW_SIZE, this.inset ? UnsignedShortType : UnsignedIntType)
+        this.target.depthTexture = new DepthTexture(width, height, this.inset ? UnsignedShortType : UnsignedIntType)
         this.target.scissorTest = true
       }
       r.xr.enabled = false
@@ -189,9 +214,9 @@ export class TerrainBoulderShadows {
       r.autoClearColor = false
       r.autoClearDepth = true
       r.autoClearStencil = false
-      this.renderTile(this.target, 0, BOULDER_SHADOW_SIZE, 1)
-      if (this.uniforms.uBoulderShadowAtlas.value.y > 0) {
-        this.renderTile(this.target, BOULDER_SHADOW_SIZE, this.inset, BOULDER_SHADOW_ZOOM)
+      if (this.uniforms.uBoulderShadowStrength.value > 0) this.renderRow(this.target, this.frame, 0)
+      if (this.secondary && this.uniforms.uSecondaryBoulderStrength.value > 0) {
+        this.renderRow(this.target, this.secondary, this.size)
       }
       this.pending = false
     } catch (error) {
@@ -232,10 +257,24 @@ export class TerrainBoulderShadows {
     }
   }
 
-  private renderTile(target: WebGLRenderTarget, x: number, size: number, zoom: number): void {
+  private renderRow(target: WebGLRenderTarget, frame: BoulderShadowFrame, y: number): void {
+    this.proxies.forEach((proxy, i) => {
+      proxy.count = this.meshes[i].count
+      proxy.position.copy(this.anchor).sub(frame.origin)
+    })
+    this.camera.position.copy(frame.sun).multiplyScalar((BOULDER_SHADOW_DEPTH_METERS * UNIT * this.sizeScale) / 2)
+    this.camera.up.copy(frame.up)
+    this.camera.lookAt(0, 0, 0)
+    this.renderTile(target, 0, y, this.size, 1)
+    if (this.uniforms.uBoulderShadowAtlas.value.y > 0) {
+      this.renderTile(target, this.size, y, this.inset, BOULDER_SHADOW_ZOOM)
+    }
+  }
+
+  private renderTile(target: WebGLRenderTarget, x: number, y: number, size: number, zoom: number): void {
     // Both rectangles are physical pixels, independent of the canvas DPR.
     // A viewport alone would let the second clear erase the first tile.
-    target.viewport.set(x, 0, size, size)
+    target.viewport.set(x, y, size, size)
     target.scissor.copy(target.viewport)
     if (this.camera.zoom !== zoom) {
       this.camera.zoom = zoom
@@ -247,8 +286,8 @@ export class TerrainBoulderShadows {
 
   public hide(): void {
     this.pending = false
-    this.strength = 0
     this.uniforms.uBoulderShadowStrength.value = 0
+    this.uniforms.uSecondaryBoulderStrength.value = 0
     this.uniforms.uBoulderShadowMap.value = null
     this.target?.dispose()
     this.target = null

@@ -218,6 +218,15 @@ export const terrainMacroDetailFunctions = /* glsl */ `
       occlusion *= max(1.0 - TERRACE_SHADE * k * max(tp.x, 0.0), 0.0);
       // тень кромки на площадке ниже — только прямой свет (хост: directGain)
       terraceShadow = terraceCastShadow(terracePhase, tp.x, k, dot(sunLocal, dirLocal), -dot(sunLocal, d), slopeLen, terracePhaseFootprint);
+      #ifdef USE_BINARY_SUN
+        if (uSecondaryStarRadius > 0.0) {
+          vec3 other = normalize(uSecondaryStar - dirLocal * uBodyRadiusUnits);
+          secondaryTerraceShadow = terraceCastShadow(terracePhase, tp.x, k, dot(other, dirLocal), -dot(other, d), slopeLen, terracePhaseFootprint);
+          #ifdef USE_ROCK_DETAIL
+            secondaryTerraceShadow = mix(1.0, secondaryTerraceShadow, smoothstep(0.0, 0.67, k));
+          #endif
+        }
+      #endif
       #ifdef USE_ROCK_DETAIL
         // Мелкая ступень покрывает лишь часть обнажения. При скользящем
         // свете убывать должна и площадь тени, иначе видны изогипсы.

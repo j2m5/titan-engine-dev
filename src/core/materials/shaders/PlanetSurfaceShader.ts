@@ -1,6 +1,6 @@
 import { AbstractShader, ShaderProps } from '@/core/materials/shaders/AbstractShader'
 import { Color, IUniform, Texture, Uniform, Vector3, Vector4 } from 'three'
-import { createEclipseUniforms } from '@/core/eclipse/eclipseUniforms'
+import { createBinarySunUniforms, createEclipseUniforms } from '@/core/eclipse/eclipseUniforms'
 import { planetshinePrimaryId } from '@/core/eclipse/planetshine'
 import { Actor } from '@/core/models/Actor'
 import { IPlanetRenderingObject, IRingRenderingObject } from '@/core/models/types'
@@ -90,6 +90,7 @@ abstract class PlanetSurfaceShader<K extends string> extends AbstractShader<K> {
     this.model = model
     this.planetData = terrainDataOf(this.model)
     const planetData = this.planetData
+    const binary = (planetData.secondarySunExposure ?? 0) > 0
 
     const ringData: IRingRenderingObject = (this.model.children
       .where('categoryId', 6)
@@ -128,6 +129,7 @@ abstract class PlanetSurfaceShader<K extends string> extends AbstractShader<K> {
       uDiscVortex: new Uniform(bands?.vortex ? new Vector4(...bands.vortex) : new Vector4(0, 0, 0, 0)),
       // Затмения: без тел — 0, данные кладёт EclipseSystem (setEclipse материала)
       ...createEclipseUniforms(),
+      ...(binary && createBinarySunUniforms()),
       emission: new Uniform(planetData.emission),
       uNightThreshold: new Uniform(0.06),
       uNightSoftness: new Uniform(0.18),
@@ -157,6 +159,7 @@ abstract class PlanetSurfaceShader<K extends string> extends AbstractShader<K> {
       uBodyRadiusUnits: new Uniform(toThreeJSUnits(this.radiusKm))
     }
     this.defines = {
+      ...(binary && { USE_BINARY_SUN: '1' }),
       ...(planetshinePrimaryId(model) !== undefined && { USE_PLANETSHINE: '1' }),
       ...(disc && { USE_DISC_MATERIAL: '1' }),
       ...(disc?.landCover === 'rainforest' && { USE_RAINFOREST: '1' }),

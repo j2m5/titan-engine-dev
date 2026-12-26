@@ -18,6 +18,7 @@ import {
 import { boulderShadowFunctions, boulderShadowUniforms } from '@/core/materials/shaders/lib/chunks/BoulderShadow'
 import { BoxGeometry, InstancedBufferAttribute, InstancedMesh, Object3D } from 'three'
 import { TerrainBoulderShadows } from '@/core/terrain/TerrainBoulderShadows'
+import { createBinarySunUniforms, createEclipseUniforms } from '@/core/eclipse/eclipseUniforms'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 
 /** Synthetic depths pin filtering and receiver-plane bias independently of the terrain renderer. */
@@ -103,7 +104,7 @@ export function checkBoulderShadowDepth() {
   const cases: { name: string; actual: number }[] = [],
     metre = toThreeJSUnits(0.001)
   for (const logarithmicDepthBuffer of [false, true])
-    for (const sizeScale of [1, 0.1]) {
+    for (const [sizeScale, binary] of [[1, false], [0.1, false], [1, true]] as const) {
       const unit = metre * sizeScale
       const renderer = new WebGLRenderer({ logarithmicDepthBuffer })
       renderer.setPixelRatio(2)
@@ -121,9 +122,17 @@ export function checkBoulderShadowDepth() {
       const rock = new BoxGeometry(10 * unit, 10 * unit, 10 * unit)
       rock.setAttribute('boulderState', new InstancedBufferAttribute(new Float32Array([1, 1, 1, 1]), 2))
       const material = new ShaderMaterial({
+        defines: binary ? { USE_BINARY_SUN: 1 } : {},
+        uniforms: binary ? { ...createBinarySunUniforms(), ...createEclipseUniforms() } : {},
         vertexShader: `varying vec3 vView; void main(){vec4 p=modelViewMatrix*vec4(position,1.0);vView=p.xyz;gl_Position=projectionMatrix*p;}`,
         fragmentShader: `varying vec3 vView; ${boulderShadowUniforms} ${boulderShadowFunctions}
-        void main(){float s=boulderShadowVisibility(vView);gl_FragColor=vec4(vec3(s),1.0);}`
+        void main(){
+          float s = boulderShadowVisibility(vView);
+          #ifdef USE_BINARY_SUN
+            s = .8 * s + .2 * boulderShadowVisibility(vView, true);
+          #endif
+          gl_FragColor=vec4(vec3(s),1.0);
+        }`
       })
       const caster = new InstancedMesh(rock, material, 2)
       caster.setMatrixAt(0, new Matrix4().makeTranslation(0, 0, 10 * unit))
@@ -137,7 +146,7 @@ export function checkBoulderShadowDepth() {
       camera.position.copy(cameraLocal).applyMatrix4(host.matrixWorld)
       camera.quaternion.copy(host.quaternion)
       camera.updateMatrixWorld(true)
-      const shadows = new TerrainBoulderShadows(host, renderer, [caster], sizeScale, true)
+      const shadows = new TerrainBoulderShadows(host, renderer, [caster], sizeScale, true, binary)
       shadows.bind(material)
       const target = new WebGLRenderTarget(65, 65),
         pixel = new Uint8Array(4)
@@ -155,6 +164,24 @@ export function checkBoulderShadowDepth() {
         cases.push({ name: `${name} log=${logarithmicDepthBuffer} scale=${sizeScale}`, actual })
       }
       try {
+        if (binary) {
+          const u = material.uniforms
+          u.uEclipseStarRadius.value = 3
+          u.uSecondaryStarRadius.value = 2
+          u.uEclipseStar.value.set(1000, 0, 1000)
+          u.uSecondaryStar.value.set(-1000, 0, 1000)
+          for (const distance of [10, 300]) {
+            draw(new Vector3(0, 0, 1), distance)
+            check('primary shadow admits the companion', 24, 0.2)
+            check('secondary shadow admits the primary', 40, 0.8)
+            check('both lights reach open ground', 60, 1)
+          }
+          u.uEclipseStar.value.negate()
+          draw(new Vector3(0, 0, 1), 10)
+          check('no stale shadow after first sunset', 24, 1)
+          check('secondary shadow survives first sunset', 40, 0.8)
+          continue
+        }
         draw(new Vector3(0, 0, 1))
         check('overhead occlusion', 32, 0)
         check('unoccluded ground', 50, 1)

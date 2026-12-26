@@ -3,7 +3,7 @@ import { toThreeJSUnits } from '@/core/helpers/scaling'
 
 export const BOULDER_SHADOW_SIZE = 2048
 export const BOULDER_SHADOW_INSET = 1024
-// The outer grid snaps by one metre. A whole number of inset texels must
+// The outer grid snaps by one texel. A whole number of inset texels must
 // move with each step, otherwise shadows crawl when the camera travels.
 export const BOULDER_SHADOW_ZOOM = (6 * BOULDER_SHADOW_SIZE) / BOULDER_SHADOW_INSET
 export const BOULDER_SHADOW_WIDTH_METERS = 2048
@@ -16,7 +16,7 @@ const finite = (v: Vector3): boolean => Number.isFinite(v.x) && Number.isFinite(
 
 /** Double-precision body-local frame; the shadow scene itself contains only small RTC coordinates. */
 export class BoulderShadowFrame {
-  public constructor(private readonly sizeScale = 1) {}
+  public constructor(private readonly sizeScale = 1, private readonly resolution = BOULDER_SHADOW_SIZE) {}
   public readonly origin = new Vector3()
   public readonly right = new Vector3()
   public readonly up = new Vector3()
@@ -34,7 +34,7 @@ export class BoulderShadowFrame {
     this.up.crossVectors(this.sun, this.right).normalize()
     const width = BOULDER_SHADOW_WIDTH_METERS * UNIT * this.sizeScale,
       depth = BOULDER_SHADOW_DEPTH_METERS * UNIT * this.sizeScale
-    const texel = width / BOULDER_SHADOW_SIZE
+    const texel = width / this.resolution
     this.origin
       .copy(this.right)
       .multiplyScalar(Math.round(cameraLocal.dot(this.right) / texel) * texel)

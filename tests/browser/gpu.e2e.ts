@@ -37,6 +37,8 @@ const probes: { title: string; path: string; name: string; args?: unknown[] }[] 
   { title: 'local glare', path: 'graphic/localGlare', name: 'checkLocalGlare' },
   { title: 'eclipse distance order', path: 'eclipse/distance', name: 'checkEclipseDistance' },
   { title: 'planetshine across sphere, terrain and water', path: 'eclipse/planetshine', name: 'checkPlanetshine' },
+  { title: 'binary sunlight on Tatooine across terrain LOD', path: 'eclipse/binarySun', name: 'checkBinarySun' },
+  { title: 'binary sunlight on Tatooine through sky and haze', path: 'eclipse/binarySky', name: 'checkBinarySky' },
   { title: 'ring shadow gradients', path: 'eclipse/ringShadowGradients', name: 'checkRingShadowGradients' },
   { title: 'water near grid and shore precision', path: 'water/waterGrid', name: 'checkWaterGrid' },
   { title: 'water on new worlds across radii and datums', path: 'water/waterWorlds', name: 'checkWaterWorlds' },

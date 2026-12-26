@@ -386,6 +386,7 @@ class TerrainMaterial extends PlanetSurfaceMaterial {
 
   protected resetPath(): void {
     this.uniforms.uBoulderShadowStrength.value = 0
+    this.uniforms.uSecondaryBoulderStrength.value = 0
     this.uniforms.uBoulderShadowMap.value = null
     this.uniforms.bumpMap.value = null
     this.uniforms.uCavityStrength.value = 0

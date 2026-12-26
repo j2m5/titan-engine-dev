@@ -502,6 +502,11 @@ export const TerrainShaderTemplate: ShaderProps = {
 
       ${planetSurfaceLightBegin}
 
+      #ifdef USE_BINARY_SUN
+        sunLocal = localSun;
+        if (companion) terraceShadow = secondaryTerraceShadow;
+      #endif
+
       #if defined(USE_REGOLITH) && defined(USE_ROCK_DETAIL) && (defined(USE_TERRAIN_MACRO_DETAIL) || defined(USE_TERRAIN_BOULDER))
         NdotLraw = filterRegolithIncidence(NdotLraw, sunElevation, length(vViewPosition) * uLandformMeters);
         #if defined(USE_BASIN_RELIEF) && !defined(USE_TERRAIN_BOULDER)
@@ -528,7 +533,11 @@ export const TerrainShaderTemplate: ShaderProps = {
       #endif
 
       #ifdef USE_BOULDER_SHADOW
-        float boulderVisibility = boulderShadowVisibility(-vViewPosition);
+        #ifdef USE_BINARY_SUN
+          float boulderVisibility = boulderShadowVisibility(-vViewPosition, companion);
+        #else
+          float boulderVisibility = boulderShadowVisibility(-vViewPosition);
+        #endif
         directGain *= boulderVisibility;
         terrainShadow *= boulderVisibility;
       #endif

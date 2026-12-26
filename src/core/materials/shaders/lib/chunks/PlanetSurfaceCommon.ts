@@ -122,6 +122,15 @@ export const planetSurfaceFragmentPars = `
     // вершинный пролог) — объявление делает общий юниформ программы видимым.
     uniform mat3 normalMatrix;
 
+    #ifdef USE_BINARY_SUN
+      uniform vec3 uPrimaryLight, uSecondaryLight;
+      uniform int uSecondaryCount;
+      uniform vec3 uSecondaryStar;
+      uniform float uSecondaryStarRadius;
+      uniform vec4 uSecondaryOccluders[4], uSecondaryUmbra[4];
+      float secondaryTerraceShadow = 1.0;
+    #endif
+
     #ifdef USE_LIGHT_TINT
       // Цвет прямого света звезды, linear; амбиент и ночная сторона им не красятся
       uniform vec3 uLightColor;
@@ -226,7 +235,28 @@ export const planetSurfaceFragmentPrologue = `
 
 /** Свет: направления, тинт солнца, амбиент; кончается заготовкой тени облаков. */
 export const planetSurfaceLightBegin = `
-      vec3 lightDirection = normalize(vViewLightDirection);
+      // Нормали, цвет пород и полости рассчитаны один раз. Повторяем только
+      // освещение. Последняя итерация выводит суммарный свет в planetSurfaceFragmentOutput.
+      #ifdef USE_BINARY_SUN
+        vec3 combinedLight = vec3(0.0);
+        vec3 datum = normalize(vLocalDir) * uBodyRadiusUnits;
+        #ifdef USE_BODY_FIGURE
+          datum *= uBodyAxes;
+        #endif
+        int sunCount = uSecondaryStarRadius > 0.0 ? 2 : 1;
+        for (int sunIndex = 0; sunIndex < sunCount; ++sunIndex) {
+          bool companion = sunIndex == 1;
+          // Первое светило уже в lightPosition. Этот путь работает и при
+          // предварительной отрисовке до того, как будут известны обе орбиты.
+          vec3 localSun = companion ? normalize(uSecondaryStar - datum) : -normalize(vLocalLightDirection);
+          #ifdef USE_BODY_FIGURE
+            vec3 lightDirection = normalize(normalMatrix * (localSun * uBodyAxes));
+          #else
+            vec3 lightDirection = normalize(normalMatrix * localSun);
+          #endif
+      #else
+        vec3 lightDirection = normalize(vViewLightDirection);
+      #endif
       float NdotLraw = dot(normal, lightDirection);
       // Направление на камеру (view-space) — вход закона реголита и бликов
       vec3 viewDir = normalize(vViewPosition);
@@ -236,7 +266,9 @@ export const planetSurfaceLightBegin = `
       // Косинус солнца по радиальному направлению тела: общий вход амбиента
       // и тинта солнца. vLocalLightDirection направлен ОТ солнца к точке
       // (см. вершинник) — минус даёт +1 в зените.
-      #ifdef USE_BODY_FIGURE
+      #ifdef USE_BINARY_SUN
+        float muS = sunElevation;
+      #elif defined(USE_BODY_FIGURE)
         float muS = dot(normalize(vLocalDir), -normalize(vLocalLightDirection / uBodyAxes));
       #else
         float muS = dot(normalize(vLocalDir), -normalize(vLocalLightDirection));
@@ -249,7 +281,11 @@ export const planetSurfaceLightBegin = `
       #endif
 
       // Затмение: свет звезды в точке датума с учётом тел-соседей (1 — без затмения)
-      #ifdef USE_BODY_FIGURE
+      #ifdef USE_BINARY_SUN
+        vec3 eclipse = companion
+          ? eclipseLightAt(datum, uSecondaryCount, uSecondaryOccluders, uSecondaryStar, uSecondaryStarRadius, uSecondaryUmbra)
+          : eclipseLight(datum);
+      #elif defined(USE_BODY_FIGURE)
         vec3 eclipse = eclipseLight(normalize(vLocalDir) * uBodyRadiusUnits * uBodyAxes);
       #else
         vec3 eclipse = eclipseLight(normalize(vLocalDir) * uBodyRadiusUnits);
@@ -371,6 +407,9 @@ export const planetSurfaceComposite = `
 
       // Bloom-guard владельца: диффуз-композит планеты клампится НИЖЕ порога
       // bloom (0.99 < 1.0) — планета не блумит. Блики добавляются ПОСЛЕ.
+      #ifdef USE_BINARY_SUN
+        finalColor *= companion ? uSecondaryLight : uPrimaryLight;
+      #endif
       finalColor = clamp(finalColor, 0.0, 0.99);
 
       #ifdef USE_LIGHT_TINT
@@ -385,6 +424,12 @@ export const planetSurfaceFragmentOutput = `
         finalColor = preGlint + (finalColor - preGlint) * uLightColor;
       #endif
 
+      #ifdef USE_BINARY_SUN
+        combinedLight += finalColor;
+        if (sunIndex + 1 < sunCount) continue;
+        finalColor = min(combinedLight, vec3(0.99));
+      #endif
+
       // Потолок глинта: планета целиком остаётся далеко под half-float/AgX.
       // Потолок 4.0 оставляет запас под блики (пик глинта воды ≈ 0.027·uWaterGlintGain;
       // у льда и мокрой кромки свои пики).
@@ -395,4 +440,7 @@ export const planetSurfaceFragmentOutput = `
 
       ${ShaderChunk['tonemapping_fragment']}
       ${ShaderChunk['colorspace_fragment']}
+      #ifdef USE_BINARY_SUN
+        }
+      #endif
 `

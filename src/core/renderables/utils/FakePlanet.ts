@@ -1,6 +1,7 @@
 import { AdditiveBlending, Color, MathUtils, PerspectiveCamera, Sprite, SpriteMaterial, Vector3 } from 'three'
 import { Actor } from '@/core/models/Actor'
 import type { Planetshine } from '@/core/eclipse/planetshine'
+import type { BinarySun } from '@/core/eclipse/binarySun'
 import { resourceStorage } from '@/core/services/ResourceStorage'
 import { config } from '@/core/framework/config'
 import { IMPOSTOR_MAX_CHANNEL, impostorColorFromActor, impostorPhaseAngle, regolithPhase } from '@/core/renderables/utils/planetImpostorMath'
@@ -31,6 +32,7 @@ class FakePlanet extends Sprite {
   /** Затмение: множитель цвета точки (свет звезды в центре тела) — пишет EclipseSystem */
   public readonly eclipseLight = new Color(1, 1, 1)
   public planetshine?: Planetshine
+  public binarySun?: BinarySun
 
   private readonly viewport?: Pick<HTMLCanvasElement, 'height'>
   private readonly mappedColor?: Color
@@ -83,19 +85,29 @@ class FakePlanet extends Sprite {
     this.getWorldPosition(this.bodyWorld)
     camera.getWorldPosition(this.cameraWorld)
 
-    const alpha = impostorPhaseAngle(this.bodyWorld, this.cameraWorld)
     const { regolithMix, oppositionSurge } = this.regolith
     // всплеск — только у тел под законом реголита, как гейт USE_REGOLITH на диске
     const surge = regolithMix > 0 ? oppositionSurge : 0
-    const phase = regolithPhase(alpha, regolithMix, surge)
     const floor = config('planetImpostor.phaseFloor')
     const color = this.material.color.copy(this.baseColor)
     if (this.mappedColor && this.diameter > 0) {
       const projected = this.diameter / Math.max(this.bodyWorld.distanceTo(this.cameraWorld), 1e-12)
       color.lerp(this.mappedColor, MathUtils.smoothstep(projected / this.scale.x, 0.4, 1))
     }
+    const binary = this.binarySun
+    const view = this.cameraWorld
+    const alpha = binary
+      ? view.sub(this.bodyWorld).angleTo(binary.primaryDirection)
+      : impostorPhaseAngle(this.bodyWorld, this.cameraWorld)
+    const phase = regolithPhase(alpha, regolithMix, surge)
     const shine = this.planetshine
-    if (shine && shine.intensity > 0) {
+    if (binary) {
+      const a = Math.max(phase, floor)
+      const b = Math.max(regolithPhase(view.angleTo(binary.secondaryDirection), regolithMix, surge), floor)
+      color.r *= a * this.eclipseLight.r + b * binary.secondaryEclipse.r
+      color.g *= a * this.eclipseLight.g + b * binary.secondaryEclipse.g
+      color.b *= a * this.eclipseLight.b + b * binary.secondaryEclipse.b
+    } else if (shine && shine.intensity > 0) {
       // На точке видны две фазы. Отражённый свет заполняет только ночную
       // долю диска и заменяет часть минимальной яркости тонкого серпа.
       const night = 0.5 * (1 - Math.cos(alpha))

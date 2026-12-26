@@ -56,14 +56,12 @@ export function eclipseLightCpu(point: Vec3, star: Vec3, starRadius: number, occ
   return [visible + glow[0], visible + glow[1], visible + glow[2]]
 }
 
-export interface Candidate {
-  center: Vec3
-  radius: number
+export interface Candidate extends Occluder {
   actorId: number
 }
 
 /**
- * Затеняющие тела получателя (индексы в candidates, ≤ MAX_OCCLUDERS). Звезда — в нуле.
+ * Затеняющие тела получателя (индексы в candidates, ≤ MAX_OCCLUDERS) для заданного светила.
  * Кандидат: ближе к звезде вдоль направления на неё и в пределах суммы угловых радиусов
  * (свой + звезды) с запасом на размер получателя; порядок — по запасу перекрытия.
  */
@@ -72,9 +70,10 @@ export function selectOccluders(
   receiverRadius: number,
   starRadius: number,
   candidates: Candidate[],
-  selfActorId: number
+  selfActorId: number,
+  starCenter: Vec3 = [0, 0, 0]
 ): number[] {
-  const toStar: Vec3 = [-receiverCenter[0], -receiverCenter[1], -receiverCenter[2]]
+  const toStar = sub(starCenter, receiverCenter)
   const dS = len(toStar)
   if (dS <= 0) return []
   const nS: Vec3 = [toStar[0] / dS, toStar[1] / dS, toStar[2] / dS]

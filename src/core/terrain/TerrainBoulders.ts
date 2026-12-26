@@ -136,7 +136,9 @@ export class TerrainBoulders {
     this.obstacles = new TerrainBoulderObstacles(host, field.maxDetailLevel)
     this.unregister = registerBoulderObstacles(actor, this.obstacles)
     this.shadows = renderer
-      ? new TerrainBoulderShadows(host, renderer, this.meshes, this.sizeScale, !!field.bedrock?.landforms)
+      ? new TerrainBoulderShadows(
+          host, renderer, this.meshes, this.sizeScale, !!field.bedrock?.landforms, !!parentMaterial.defines.USE_BINARY_SUN
+        )
       : null
     this.shadows?.bind(parentMaterial)
     this.shadows?.bind(this.material)

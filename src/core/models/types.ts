@@ -273,6 +273,8 @@ export interface IPlanetRenderingObject {
    * max(N·L, 0) с полом terrainAmbient. Дефолт 0.
    */
   terrainLambert?: number
+  /** Видимость второго солнца. 1 — отношение потоков по R²T⁴/d², 0 или отсутствие — один источник. */
+  secondarySunExposure?: number
   /** Пол ламберта (0..1): рассеянный свет в тени рельефа. Дефолт 0.15. */
   terrainAmbient?: number
   /** Геометрический N·L, при котором пол ламберта полный; ниже пол ∝ солнцу над горизонтом (0 на терминаторе). Дефолт 0.3. */

@@ -102,6 +102,12 @@ class SceneManager {
 
     const target = scenario.initialTargetId === undefined ? undefined : this.buffer.get(scenario.initialTargetId)
     const light = this.buffer.get(scenario.lightSources[0])
+    if (scenario.lightSources.length === 2) {
+      const companion = this.buffer.get(scenario.lightSources[1])
+      if (light instanceof DynamicNode && companion instanceof DynamicNode) {
+        this.factory.eclipses.setBinaryStars(light, companion)
+      }
+    }
     this.buffer.clear()
     this.syncOrbitVisibility()
 

@@ -116,6 +116,13 @@ export function buildSlotGlsl(i: number): string {
   uniform vec3 ${u('eclipseStar')};
   uniform float ${u('eclipseStarRadius')};
   uniform vec4 ${u('eclipseUmbra')}[4];
+  uniform vec3 ${u('primaryLight')};
+  uniform vec3 ${u('secondaryLight')};
+  uniform vec3 ${u('secondaryStar')};
+  uniform float ${u('secondaryStarRadius')};
+  uniform int ${u('secondaryCount')};
+  uniform vec4 ${u('secondaryOccluders')}[4];
+  uniform vec4 ${u('secondaryUmbra')}[4];
 
   AtmosphereParameters buildSlot${i}() {
     return AtmosphereParameters(
@@ -141,6 +148,16 @@ export function buildSlotGlsl(i: number): string {
       ${u('ground_albedo')},
       ${u('mu_s_min')}
     );
+  }
+
+  vec3 slotRadiance${i}(AtmosphereParameters atm, vec3 p0, vec3 p1, vec3 dir, bool hitSurface, vec3 sun, out vec3 transmission) {
+    if (hitSurface) {
+      return GetSkyRadianceToPoint(atm, ${u('transmittance')}, ${u('scattering')}, ${u('scattering')},
+        p0, p1, 0.0, sun, transmission);
+    }
+    // Диски — меши сцены за оболочкой, уже во входном кадре.
+    return GetSkyRadiance(atm, ${u('transmittance')}, ${u('scattering')}, ${u('scattering')},
+      p0, dir, 0.0, sun, transmission);
   }
 
   /**
@@ -212,25 +229,27 @@ export function buildSlotGlsl(i: number): string {
     float r0 = length(p0);
     p0 *= max(r0, atm.bottom_radius + 0.01) / max(r0, 1e-6);
 
-    vec3 transmittance;
-    vec3 radiance;
+    vec3 p1 = dir * t1 - center;
     if (hitSurface) {
-      vec3 p1 = dir * t1 - center;
       // Страховка: точка конца не ниже дна (погрешность декода глубины ~20 м)
       float r1 = length(p1);
       p1 *= max(r1, atm.bottom_radius + 0.01) / max(r1, 1e-6);
-      radiance = GetSkyRadianceToPoint(atm, ${u('transmittance')}, ${u('scattering')}, ${u('scattering')},
-        p0, p1, 0.0, sun, transmittance);
-    } else {
-      // Аналитического диска солнца здесь нет: импостор звезды — меш сцены за
-      // оболочкой, и его цвет во входном кадре уже умножается на transmittance
-      // ниже. Второй диск давал двойной источник под блумом.
-      radiance = GetSkyRadiance(atm, ${u('transmittance')}, ${u('scattering')}, ${u('scattering')},
-        p0, dir, 0.0, sun, transmittance);
     }
 
+    // Рассеяние линейно по источникам. Одна таблица и одна прозрачность
+    // отрезка камера–фон, но своё направление и затмение у каждой звезды.
+    vec3 transmittance;
+    vec3 radiance = slotRadiance${i}(atm, p0, p1, dir, hitSurface, sun, transmittance);
+    bool binary = ${u('secondaryStarRadius')} > 0.0;
+    vec3 secondary = vec3(0.0);
+    if (binary) {
+      vec3 sun2 = normalize(atmosphereToSphere(${u('secondaryStar')}, figure));
+      vec3 unused;
+      secondary = slotRadiance${i}(atm, p0, p1, dir, hitSurface, sun2, unused) * ${u('secondaryLight')};
+      radiance *= ${u('primaryLight')};
+    }
     if (uDebugView > 0.5) {
-      color = uDebugView < 1.5 ? radiance * ${u('exposure')}
+      color = uDebugView < 1.5 ? (radiance + secondary) * ${u('exposure')}
             : uDebugView < 2.5 ? transmittance
             : vec3(1.0 - dot(transmittance, vec3(1.0 / 3.0)));
       return;
@@ -239,6 +258,14 @@ export function buildSlotGlsl(i: number): string {
     // Линейный HDR-выход; колено сжимает только избыток над 1.0; потолок 64
     // держит half-float буфер от переполнения у лимба вблизи солнца
     vec3 scatter = radiance * ${u('exposure')};
+    // В тени тел-соседей: точка поверхности или ближайшая к центру точка луча в мировых осях.
+    float eclipseT = hitSurface ? t1 : clamp(b, t0, t1);
+    vec3 eclipseQ = worldRay * (eclipseT / rayScale) - ${u('center')};
+    scatter *= eclipseLightAt(eclipseQ, ${u('eclipseCount')}, ${u('eclipseOcc')}, ${u('eclipseStar')}, ${u('eclipseStarRadius')}, ${u('eclipseUmbra')});
+    if (binary) {
+      scatter += secondary * ${u('exposure')} * eclipseLightAt(eclipseQ, ${u('secondaryCount')}, ${u('secondaryOccluders')},
+        ${u('secondaryStar')}, ${u('secondaryStarRadius')}, ${u('secondaryUmbra')});
+    }
     vec4 haze = ${u('hazePole')};
     if (haze.w != 0.0) {
       // Широта в толще аэрозоля. Модулируем только рассеянный свет,
@@ -250,11 +277,6 @@ export function buildSlotGlsl(i: number): string {
       float contrast = haze.w * mix(zone, latitude, 0.47) * opaque;
       scatter *= 1.0 + vec3(0.65, 1.0, 1.44) * contrast;
     }
-    // Затмение: рассеяние гаснет в тени тел-соседей — точка поверхности или ближайшая к центру точка луча
-    // Затмевающие тела заданы в мировой системе координат.
-    float eclipseT = hitSurface ? t1 : clamp(b, t0, t1);
-    vec3 eclipseQ = worldRay * (eclipseT / rayScale) - ${u('center')};
-    scatter *= eclipseLightAt(eclipseQ, ${u('eclipseCount')}, ${u('eclipseOcc')}, ${u('eclipseStar')}, ${u('eclipseStarRadius')}, ${u('eclipseUmbra')});
     vec3 excess = max(scatter - vec3(1.0), vec3(0.0));
     scatter = min(scatter, vec3(1.0)) + excess * ${u('hdrKnee')};
     scatter = min(scatter, vec3(64.0));

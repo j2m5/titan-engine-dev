@@ -4,6 +4,7 @@ import { BlendFunction, Effect, EffectAttribute, EffectPass } from 'postprocessi
 import { DataTexture, PerspectiveCamera, Uniform, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget } from 'three'
 import { SpaceScale } from '@/core/constants'
 import { MAX_OCCLUDERS } from '@/core/eclipse/eclipseMath'
+import { applyBinarySunUniforms, createBinarySunUniforms } from '@/core/eclipse/eclipseUniforms'
 import { AtmosphereRegistry, AtmosphereEntry } from '@/core/services/AtmosphereRegistry'
 import { captureAtmosphereFrame, type AtmosphereFrameSnapshot } from './atmosphereFrame'
 import type { SceneCloudOutput } from '@/core/clouds/takram/SceneCloudBackend'
@@ -57,6 +58,7 @@ interface SlotItem {
 export class AtmosphereEffect extends Effect {
   private readonly camera: PerspectiveCamera
   private readonly registry: AtmosphereRegistry
+  private readonly binarySlots: ReturnType<typeof createBinarySunUniforms>[]
   private filled = 0
   private warnedDropped = false
 
@@ -87,7 +89,11 @@ export class AtmosphereEffect extends Effect {
 
     // Значения юниформов создаются здесь и только заполняются в update:
     // fillSlot зовётся каждый кадр, аллокации в нём — мусор на GC
+    const binarySlots = Array.from({ length: ATMOSPHERE_SLOTS }, createBinarySunUniforms)
     for (let i = 0; i < ATMOSPHERE_SLOTS; i++) {
+      for (const [key, uniform] of Object.entries(binarySlots[i])) {
+        uniforms.set(slotUniformName(i, key[1].toLowerCase() + key.slice(2)), uniform)
+      }
       for (const name of SLOT_PARAM_NAMES) {
         const value = SLOT_VEC3_PARAMS.includes(name)
           ? new Vector3()
@@ -126,6 +132,7 @@ export class AtmosphereEffect extends Effect {
 
     this.camera = camera
     this.registry = registry
+    this.binarySlots = binarySlots
     this.neutralOverlay.needsUpdate = true
     this.uniforms.set('sceneCloudSlot', new Uniform(-1))
     this.uniforms.set('sceneCloudOverlay', new Uniform(this.neutralOverlay))
@@ -280,6 +287,7 @@ export class AtmosphereEffect extends Effect {
 
     // Затмение оболочки: пишет EclipseSystem; нет данных — без затмения
     const eclipse = entry.eclipse
+    applyBinarySunUniforms(this.binarySlots[i], eclipse?.binary)
     u('eclipseCount').value = eclipse ? Math.min(eclipse.count, MAX_OCCLUDERS) : 0
     const occ = u('eclipseOcc').value as Vector4[]
     const umbra = u('eclipseUmbra').value as Vector4[]

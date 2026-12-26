@@ -12,6 +12,8 @@ export function createBoulderShadowUniforms(sizeScale = 1) {
     uBoulderShadowMap: new Uniform<Texture | null>(null),
     uBoulderShadowMatrix: new Uniform(new Matrix4()),
     uBoulderShadowStrength: new Uniform(0),
+    uSecondaryBoulderMatrix: new Uniform(new Matrix4()),
+    uSecondaryBoulderStrength: new Uniform(0),
     uBoulderShadowAtlas: new Uniform(new Vector2()),
     uBoulderShadowSettings: new Uniform(
       new Vector4(
@@ -28,6 +30,10 @@ export const boulderShadowUniforms = `
   uniform sampler2D uBoulderShadowMap;
   uniform mat4 uBoulderShadowMatrix;
   uniform float uBoulderShadowStrength;
+  #ifdef USE_BINARY_SUN
+    uniform mat4 uSecondaryBoulderMatrix;
+    uniform float uSecondaryBoulderStrength;
+  #endif
   // inset size relative to the main tile, weight of the inset this frame
   uniform vec2 uBoulderShadowAtlas;
   // inverse map size, normalized metric bias, near/far fade in scene units
@@ -35,14 +41,18 @@ export const boulderShadowUniforms = `
 `
 
 export const boulderShadowFunctions = `
-  float boulderShadowTap(vec2 uv, vec3 receiver, vec2 planeGradient, vec2 tile) {
+  // tile: scale, horizontal offset, stellar row (in units of the outer tile).
+  float boulderShadowTap(vec2 uv, vec3 receiver, vec2 planeGradient, vec3 tile) {
     float expected = receiver.z + dot(planeGradient, uv - receiver.xy) - uBoulderShadowSettings.y;
     vec2 sampleUv = uv * tile.x;
     sampleUv.x = (sampleUv.x + tile.y) / (1.0 + uBoulderShadowAtlas.x);
+    #ifdef USE_BINARY_SUN
+      sampleUv.y = (sampleUv.y + tile.z) * 0.5;
+    #endif
     return step(expected, textureLod(uBoulderShadowMap, sampleUv, 0.0).r);
   }
 
-  float boulderShadowFilter(vec3 p, vec2 planeGradient, vec2 tile) {
+  float boulderShadowFilter(vec3 p, vec2 planeGradient, vec3 tile) {
     float stepUv = uBoulderShadowSettings.x / tile.x;
     vec2 grid = clamp(p.xy / stepUv - 0.5, vec2(0.0), vec2(1.0 / stepUv - 1.0));
     vec2 fraction = fract(grid);
@@ -54,9 +64,19 @@ export const boulderShadowFunctions = `
     return mix(mix(a, b, fraction.x), mix(c, d, fraction.x), fraction.y);
   }
 
-  float boulderShadowVisibility(vec3 viewPosition) {
-    if (uBoulderShadowStrength <= 0.0) return 1.0;
-    vec3 p = (uBoulderShadowMatrix * vec4(viewPosition, 1.0)).xyz;
+  float boulderShadowVisibility(vec3 viewPosition, bool companion) {
+    float strength = uBoulderShadowStrength;
+    mat4 projection = uBoulderShadowMatrix;
+    float row = 0.0;
+    #ifdef USE_BINARY_SUN
+      if (companion) {
+        strength = uSecondaryBoulderStrength;
+        projection = uSecondaryBoulderMatrix;
+        row = 1.0;
+      }
+    #endif
+    if (strength <= 0.0) return 1.0;
+    vec3 p = (projection * vec4(viewPosition, 1.0)).xyz;
     // Derivatives precede pixel-dependent gates. Correct the receiver plane at each tap,
     // so a sloping lit surface does not shadow itself through the filter footprint.
     vec3 dx = dFdx(p), dy = dFdy(p);
@@ -69,7 +89,7 @@ export const boulderShadowFunctions = `
     float invSize = uBoulderShadowSettings.x;
     float borderDistance = min(min(p.x, p.y), min(1.0 - p.x, 1.0 - p.y));
     float borderFade = smoothstep(0.0, min(4.0 * invSize, 0.1), borderDistance);
-    float weight = uBoulderShadowStrength * rangeFade * borderFade;
+    float weight = strength * rangeFade * borderFade;
     if (weight <= 0.0) return 1.0;
     // Both projections share the same origin and linear depth. Only the
     // narrow transition annulus samples both scales.
@@ -77,11 +97,15 @@ export const boulderShadowFunctions = `
     vec2 local = (p.xy - 0.5) * zoom;
     float inset = uBoulderShadowAtlas.y * (1.0 - smoothstep(0.31, 0.48, length(local)));
     float visibility = 1.0;
-    if (inset < 1.0) visibility = boulderShadowFilter(p, planeGradient, vec2(1.0, 0.0));
+    if (inset < 1.0) visibility = boulderShadowFilter(p, planeGradient, vec3(1.0, 0.0, row));
     if (inset > 0.0) {
-      float fine = boulderShadowFilter(vec3(local + 0.5, p.z), planeGradient / zoom, vec2(uBoulderShadowAtlas.x, 1.0));
+      float fine = boulderShadowFilter(vec3(local + 0.5, p.z), planeGradient / zoom, vec3(uBoulderShadowAtlas.x, 1.0, row));
       visibility = mix(visibility, fine, inset);
     }
     return mix(1.0, visibility, weight);
+  }
+
+  float boulderShadowVisibility(vec3 viewPosition) {
+    return boulderShadowVisibility(viewPosition, false);
   }
 `
