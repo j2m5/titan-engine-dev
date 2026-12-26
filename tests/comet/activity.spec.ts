@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { KeplerianModel } from '@/core/libs/KeplerianModel'
 import { Actor } from '@/core/models/Actor'
 import { DEFAULT_COMET } from '@/core/renderables/Comet/cometProfile'
@@ -53,6 +53,19 @@ describe('comet activity at simulation time', () => {
     const heavy = dust.at(-1)!.at(-1)!
     expect(fine.angleTo(antiSun)).toBeLessThan(heavy.angleTo(antiSun))
     expect(fine.length()).toBeGreaterThan(1e6)
+  })
+
+  it('shares orbital elements across the entire dust history of one frame', () => {
+    const actor = Actor.find(168)!
+    const reads = vi.spyOn(actor, 'orbit', 'get')
+    try {
+      const { dust } = tailAt(new KeplerianModel(actor), DEFAULT_COMET, tp)
+      expect(dust.at(-1)!.length).toBeGreaterThan(20)
+      // One set of elements and a normal, independent of the number of grains and integration steps.
+      expect(reads.mock.calls.length).toBeLessThan(16)
+    } finally {
+      reads.mockRestore()
+    }
   })
 
   it('shorter dust extent selects younger grains with less orbital curvature', () => {

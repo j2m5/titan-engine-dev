@@ -162,8 +162,10 @@ class KeplerianModel implements TKeplerianModel {
   }
 
   public getEccentricAnomalyByMeanAnomaly(ma: number): number {
-    // Геттер запрашивает связанную модель; значение неизменно внутри одного расчёта.
-    const eccentricity: number = this.eccentricity
+    return KeplerianModel.solveKepler(ma, this.eccentricity)
+  }
+
+  private static solveKepler(ma: number, eccentricity: number): number {
     const maxIter: number = 30
     const delta: number = 0.00000001
     let M: number = ma
@@ -271,6 +273,27 @@ class KeplerianModel implements TKeplerianModel {
       diff += CIRCLE
     }
     return this.epoch + diff / this.meanMotion
+  }
+
+  /**
+   * Для серии точек эллипса внутри одного кадра читаем элементы один раз.
+   * В следующем кадре создаём новую функцию, чтобы видеть правки орбиты.
+   * Координаты в а.е. записываются в переданный вектор, как в getStateByEpoch.
+   */
+  public createPositionSampler(): (date: number, target: Vector3) => Vector3 {
+    const a = this.semiMajorAxis
+    const e = this.eccentricity
+    if (!(a > 0 && e < 1)) return (date, target) => target.copy(this.getStateByEpoch(date).position)
+
+    const b = a * Math.sqrt(1 - e * e)
+    const frame = this.getOrbitalFrameQuaternion()
+    const phase = this.__meanAnomalyAtEpoch
+    const motion = this.meanMotion
+    const epoch = this.epoch
+    return (date, target) => {
+      const ea = KeplerianModel.solveKepler(phase + motion * (date - epoch), e)
+      return target.set(a * (Math.cos(ea) - e), b * Math.sin(ea), 0).applyQuaternion(frame)
+    }
   }
 
   /**

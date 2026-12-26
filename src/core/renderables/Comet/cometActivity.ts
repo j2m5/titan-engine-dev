@@ -28,7 +28,8 @@ const grains = [
 ]
 
 export function tailAt(orbit: KeplerianModel, profile: CometProfile, epoch: number): TailFrame {
-  const { position } = orbit.getStateByEpoch(epoch)
+  const sample = orbit.createPositionSampler()
+  const position = sample(epoch, new Vector3())
   const radius = position.length()
   const antiSun = position.normalize()
   const normal = orbit.getNormalVector()
@@ -39,11 +40,12 @@ export function tailAt(orbit: KeplerianModel, profile: CometProfile, epoch: numb
   const fineDays = radius * Math.sqrt(2 * profile.dustLengthKm / (grains[0].beta * muKm))
   const step = Math.min(fineDays / grains[0].steps, 90 / grains[grains.length - 1].steps)
   const offset = new Vector3()
+  const past = new Vector3()
   for (let i = 1; i <= grains[grains.length - 1].steps; i++) {
     // Первое приближение относительного движения: суммируем τ a(t−τ) dτ
     // вдоль орбиты ядра. Одной истории достаточно для всех размеров пыли.
     const age = (i - 0.5) * step
-    const past = orbit.getStateByEpoch(epoch - age).position
+    sample(epoch - age, past)
     offset.addScaledVector(past, muKm * age * step / Math.max(1e-18, past.length() ** 3))
     for (let g = 0; g < grains.length; g++) {
       if (i <= grains[g].steps) dust[g].push(offset.clone().multiplyScalar(grains[g].beta))

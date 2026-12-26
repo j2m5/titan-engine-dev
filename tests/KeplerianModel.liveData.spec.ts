@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Vector3 } from 'three'
 import { database } from '@/config/database'
 import { EarthMass, G, J2000, SolarMass } from '@/core/constants'
 import { KeplerianModel } from '@/core/libs/KeplerianModel'
@@ -39,6 +40,41 @@ describe('KeplerianModel — чтение живых данных при рас�
 
       expect(Math.abs(residual)).toBeLessThanOrEqual(1e-8)
       expect(reads).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('повторно использует элементы внутри серии и видит правки в следующей серии', () => {
+    const actor = new Actor({ id: 2, parentId: 1 })
+    const model = new KeplerianModel(actor)
+    const reads = vi.spyOn(actor, 'orbit', 'get')
+    const point = new Vector3()
+    const dates = [-12400, -13.49, 0, 0.00001, 50.125, 36517].map(day => J2000 + day)
+    for (const [semiMajorAxis, eccentricity, period] of [[1, 0, 0], [17.86, 0.967, 27563], [3, 0.71, 0]]) {
+      database.set('orbits', [{
+        id: 11, actorId: 2, epoch: J2000 - 20, meanAnomalyAtEpoch: 37, inclination: 162,
+        ascendingNode: 59, argOfPeriapsis: 112, semiMajorAxis, eccentricity, period
+      }])
+      const expected = dates.map(date => model.getStateByEpoch(date).position)
+      const sample = model.createPositionSampler()
+      reads.mockClear()
+      dates.forEach((date, index) => {
+        expect(sample(date, point)).toBe(point)
+        expect(point.toArray()).toEqual(expected[index].toArray())
+      })
+      expect(reads).not.toHaveBeenCalled()
+    }
+  })
+
+  it('вне эллипса серия использует обычный расчёт позиции', () => {
+    const model = new KeplerianModel(new Actor({ id: 2, parentId: 1 }))
+    const point = new Vector3(1, 2, 3)
+    for (const rows of [[], [{ id: 11, actorId: 2, semiMajorAxis: -2, eccentricity: 1.4 }]]) {
+      database.set('orbits', rows)
+      const sample = model.createPositionSampler()
+      for (const day of [-70, 0, 100]) {
+        expect(sample(J2000 + day, point)).toBe(point)
+        expect(point.toArray()).toEqual(model.getStateByEpoch(J2000 + day).position.toArray())
+      }
     }
   })
 
