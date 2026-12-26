@@ -1,8 +1,9 @@
 import {
   DataTexture, FloatType, GLSL3, Matrix4, Mesh, NoBlending, OrthographicCamera,
-  PlaneGeometry, RawShaderMaterial, RGBAFormat, Vector3, WebGLRenderer, WebGLRenderTarget
+  PlaneGeometry, RawShaderMaterial, RGBAFormat, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget
 } from 'three'
 import { BlackHoleShaderTemplate } from '@/core/renderables/BlackHole/BlackHoleShaderTemplate'
+import { refractionGLSL } from '@/core/graphic/effects/atmosphere/refractionShader'
 
 type RGB = [number, number, number]
 interface BackgroundCase {
@@ -16,6 +17,7 @@ interface BackgroundCase {
   alpha?: number
   color?: 'tiles' | 'clamped'
   rotated?: boolean
+  air?: boolean
 }
 
 const sky: RGB = [1.125, 1.25, 1.375], composite: RGB = [0.8125, 1.125, 1.6875]
@@ -36,6 +38,10 @@ const cases: BackgroundCase[] = [
   { name: 'lower left texel', projection: [0.5, 0.5], color: 'tiles', expected: composite },
   { name: 'lower right texel', projection: [-0.5, 0.5], color: 'tiles', expected: [1.3125, 2.125, 3.6875] },
   { name: 'upper left texel', projection: [0.5, -0.5], color: 'tiles', expected: [2.3125, 4.125, 7.6875] },
+  {
+    name: 'refracted scene, geometric sky', projection: [0.5, 0.004], color: 'tiles',
+    air: true, expected: [2.3125, 4.125, 7.6875]
+  },
   { name: 'upper right texel', projection: [-0.5, -0.5], color: 'tiles', expected: [4.3125, 8.125, 15.6875] },
   { name: 'foreground depth', depth: 0.5, expected: sky },
   { name: 'depth on closest plane', depth: 0.5, centerDistance: 3, expected: composite },
@@ -71,6 +77,7 @@ export function checkBlackHoleBackgroundSampling(): object {
       uSceneEnabled: { value: 1 }, uSceneColor: { value: color }, uSceneDepth: { value: depth },
       uSkyLayer: { value: layer }, uSceneLogFarFactor: { value: 4 },
       crModelViewMatrix: { value: modelView }, crProjectionMatrix: { value: projection },
+      uObserverZenith: { value: new Vector4(0, 1, 0, 1) }, uObserverAir: { value: new Vector4(0, 0.05, 0, 0) },
       direction: { value: direction }, dDx: { value: new Vector3(1, 0, 0) }, dDy: { value: new Vector3(0, 1, 0) },
       dPixDx: { value: new Vector3(0, 0, 1) }, dPixDy: { value: new Vector3(1, 1, 1) }
     },
@@ -85,6 +92,7 @@ export function checkBlackHoleBackgroundSampling(): object {
       vec3 sampleSkyLensed(vec3 direction, vec3 dDx, vec3 dDy, vec3 dPixDx, vec3 dPixDy) {
         return (direction + dDx + 2.0 * dDy + 4.0 * dPixDx + 8.0 * dPixDy) * 0.125;
       }
+      ${refractionGLSL}
       ${backgroundFunction}
       void main() { fragColor = vec4(sampleBackground(direction, dDx, dDy, dPixDx, dPixDy), 1.0); }`
   })
@@ -101,6 +109,7 @@ export function checkBlackHoleBackgroundSampling(): object {
       projection.elements[9] = fixture.projection?.[1] ?? 0
       direction.fromArray(fixture.direction ?? [0, 0, -1])
       material.uniforms.uSceneEnabled.value = fixture.enabled ?? 1
+      material.uniforms.uObserverAir.value.x = fixture.air ? 0.0098 : 0
       material.uniforms.uSceneColor.value = fixture.color === 'tiles' ? tiles : fixture.color === 'clamped' ? clamped : color
       depth.image.data![0] = fixture.depth ?? 1
       layer.image.data![3] = fixture.alpha ?? 0.5

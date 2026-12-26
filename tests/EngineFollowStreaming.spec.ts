@@ -48,7 +48,8 @@ function makeFrame(speed: number, fps: number, following = true) {
     renderClock: { getDelta: () => 1 / fps, elapsedTime: 0 }, stats: null,
     clock, camera: controller, renderCamera: camera, astroControls: controls,
     sceneManager: { update, updateView() {}, updateMarkers() {} }, sceneObserver: observer,
-    cameraCollision: collision, scene, labelRenderer: { render() {} }, postprocessing: { render() {} }
+    cameraCollision: collision, scene, labelRenderer: { render() {} },
+    postprocessing: { captureFrame: () => ({ serial: 1, slots: [], dropped: [] }), render() {} }
   }
   return {
     scene, earth, node, surface, camera, controls, observer, radius, controller,

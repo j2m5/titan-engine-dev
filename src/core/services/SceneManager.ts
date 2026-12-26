@@ -1,4 +1,5 @@
-import { Object3D, PerspectiveCamera, Scene, Vector3 } from 'three'
+import { Matrix3, Object3D, PerspectiveCamera, Scene, Vector3 } from 'three'
+import { bendDirection, type ObserverRefraction } from '@/core/graphic/effects/atmosphere/observerRefraction'
 import { smoothstep } from 'three/src/math/MathUtils'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer'
@@ -11,6 +12,7 @@ import { Actor } from '@/core/models/Actor'
 import { resolveLightSource } from '@/core/helpers/lightSource'
 import { BrownDwarf } from '@/core/renderables/BrownDwarf/BrownDwarf'
 import { Crosshair } from '@/core/renderables/utils/Crosshair'
+import { DistanceBasedCSS2DObject } from '@/core/renderables/utils/DistanceBasedCSS2DObject'
 import { DynamicNode } from '@/core/renderables/utils/DynamicNode'
 import type { RenderableFactory } from '@/core/renderables/RenderableFactory'
 import { RenderableObject3D, ShouldRenderOrbitLine } from '@/core/renderables/types'
@@ -43,6 +45,7 @@ class SceneManager {
   private orbitDisplayEnabled: boolean | null = null
   private readonly eye = new Vector3()
   private readonly center = new Vector3()
+  private readonly toLocal = new Matrix3()
 
   public constructor(
     private markerManager: MarkerManager,
@@ -212,9 +215,26 @@ class SceneManager {
     this.markerManager.update()
   }
 
-  public updateView(camera: PerspectiveCamera): void {
+  public updateView(camera: PerspectiveCamera, refraction?: ObserverRefraction): void {
+    if (refraction) camera.getWorldPosition(this.eye)
     // Включая скрытые уровни LOD: рендерер может выбрать их в этом же кадре.
-    this.scene.traverse((object: Object3D): void => object.updateView?.(camera))
+    this.scene.traverse((object: Object3D): void => {
+      if ((object === this.crosshair || object instanceof DistanceBasedCSS2DObject) && object.parent) {
+        // Маркеры и прицел привязаны к центру родителя. Смещаем только
+        // дочерний DOM-якорь, до того как Crosshair вычислит стрелку.
+        const offset = object.position.set(0, 0, 0)
+        if (refraction) {
+          this.center.setFromMatrixPosition(object.parent.matrixWorld).sub(this.eye)
+          const range = this.center.length()
+          if (range > toThreeJSUnits(refraction.topKm)) {
+            bendDirection(offset.copy(this.center).normalize(), refraction, true)
+            this.toLocal.setFromMatrix4(object.parent.matrixWorld).invert()
+            offset.multiplyScalar(range).sub(this.center).applyMatrix3(this.toLocal)
+          }
+        }
+      }
+      object.updateView?.(camera)
+    })
   }
 }
 

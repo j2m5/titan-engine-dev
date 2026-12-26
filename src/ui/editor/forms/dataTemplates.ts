@@ -1,5 +1,11 @@
 import type { IPlanetRenderingObject, IPulsarRenderingObject, IWhiteDwarfRenderingObject } from '@/core/models/types'
-import { EARTH_SOLAR, EMPTY_LAYER, expLayer } from '@/core/renderables/Atmosphere/AtmosphereConfig'
+import {
+  DEFAULT_HORIZON_SHIMMER,
+  EARTH_REFRACTIVITY,
+  EARTH_SOLAR,
+  EMPTY_LAYER,
+  expLayer
+} from '@/core/renderables/Atmosphere/AtmosphereConfig'
 import { BROWN_DWARF_DEFAULTS } from '@/core/renderables/BrownDwarf/BrownDwarfParameters'
 
 /**
@@ -77,6 +83,8 @@ export const renderingDataTemplates: DataTemplate[] = [
       sunAngularRadius: 0.004675,
       bottomRadius: 6360,
       topRadius: 6420,
+      refractivity: EARTH_REFRACTIVITY,
+      horizonShimmer: DEFAULT_HORIZON_SHIMMER,
       rayleighDensity: [EMPTY_LAYER, expLayer(8)],
       rayleighScattering: [0.005802, 0.013558, 0.0331],
       mieDensity: [EMPTY_LAYER, expLayer(1.2)],

@@ -1,7 +1,9 @@
 import { ShaderProps } from '@/core/materials/shaders/AbstractShader'
+import { celestialVertexGLSL } from '@/core/graphic/effects/atmosphere/refractionShader'
 import { Color, ShaderChunk, Uniform, Vector3 } from 'three'
 import { DEFAULT_STAR_TEMPERATURE_K, STAR_CORE_INTENSITY, STAR_LIMB_COEFF } from '@/core/materials/shaders/lib/helpers'
 import { starPhotosphere } from './chunks/StarPhotosphere'
+import { stellarDetailGLSL } from './chunks/StarSurface'
 import { starGranuleScale, starSpots } from '@/core/renderables/utils/starRegions'
 
 export const StarShaderTemplate: ShaderProps = {
@@ -26,11 +28,12 @@ export const StarShaderTemplate: ShaderProps = {
 
     ${ShaderChunk['common']}
     ${ShaderChunk['logdepthbuf_pars_vertex']}
+    ${celestialVertexGLSL}
 
     void main() {
       vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
 
-      gl_Position = projectionMatrix * mvPosition;
+      gl_Position = projectionMatrix * apparentPosition(mvPosition);
 
       vViewNormal = normalMatrix * normal;
       vPosition = position;
@@ -57,6 +60,7 @@ export const StarShaderTemplate: ShaderProps = {
 
     #include <noiseFunctions>
     #include <starSurface>
+    ${stellarDetailGLSL}
     ${starPhotosphere}
 
     void main() {
@@ -81,6 +85,12 @@ export const StarShaderTemplate: ShaderProps = {
       float projected = pixelAngle * (distanceToCenter / max(uStarRadius, 1e-8) - 1.0);
       const float farPixel = 0.0067;
       float resolved = uStarRadius > 0.0 ? 1.0 - smoothstep(0.00315, farPixel, projected) : 0.0;
+      // Зум с поверхности не должен открывать пятна. В плотном воздухе
+      // используем среднее излучение полного спектра грануляции, как у
+      // неразрешённого диска. Лимб и спектральная палитра сохраняются.
+      float detail = stellarDetail(-ray);
+      resolved *= detail;
+      domainPerPixel = mix(1.0, domainPerPixel, detail);
       vec3 radiance = vec3(0.0);
       if (resolved < 1.0) {
         radiance = starGranulationRadiance(vec4(noiseDomain, time), uGranulation, domainPerPixel,

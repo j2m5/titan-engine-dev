@@ -94,7 +94,8 @@ describe('слот', () => {
       'float t1 = hitSurface ? distKm : tExit;',
       'float cBottom = cc - bottom * bottom;',
       'float discBottom = bottom * bottom - miss2;',
-      'if (cBottom > 0.0 && discBottom > 0.0) {',
+      'if (inside) discBottom = GroundDiscriminant(length(center), bottom, -b);',
+      'if (cBottom > 0.0 && discBottom >= 0.0) {',
       'float tBottom = b - sqrt(discBottom);',
       'if (tBottom > 0.0 && tBottom < t1) {',
       't1 = tBottom;',
@@ -112,11 +113,11 @@ describe('слот', () => {
 
   it('обе точки отрезка вытянуты на дно: кламп p1 симметричен клампу p0', () => {
     const p1 = slot.indexOf('vec3 p1 = dir * t1 - center;')
-    const clamp1 = slot.indexOf('p1 *= max(r1, atm.bottom_radius + 0.01) / max(r1, 1e-6);')
+    const clamp1 = slot.indexOf('if (r1 < atm.bottom_radius + 0.01) p1 *= (atm.bottom_radius + 0.01) / max(r1, 1e-6);')
     expect(p1).toBeGreaterThan(-1)
     expect(clamp1).toBeGreaterThan(p1)
     expect(slot).toContain('float r1 = length(p1);')
-    expect(slot).toContain('p0 *= max(r0, atm.bottom_radius + 0.01) / max(r0, 1e-6);')
+    expect(slot).toContain('if (r0 < atm.bottom_radius + 0.01) p0 *= (atm.bottom_radius + 0.01) / max(r0, 1e-6);')
   })
 })
 

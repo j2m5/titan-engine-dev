@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { CubeTexture, ShaderChunk } from 'three'
 import { WaterShaderTemplate } from '@/core/materials/shaders/lib/WaterShaderTemplate'
+import { celestialVertexGLSL } from '@/core/graphic/effects/atmosphere/refractionShader'
 import { WaterMaterial } from '@/core/renderables/Water/WaterMaterial'
 import { WaterShader } from '@/core/materials/shaders/WaterShader'
 import { Actor } from '@/core/models/Actor'
@@ -564,6 +565,7 @@ const BASELINE_VERTEX_SHADER = `
 
     ${ShaderChunk['common']}
     ${ShaderChunk['logdepthbuf_pars_vertex']}
+    ${celestialVertexGLSL}
 
     uniform vec3 lightPosition;
 
@@ -586,7 +588,7 @@ const BASELINE_VERTEX_SHADER = `
       vDetailPos = position + detailOrigin;
       vec4 worldPosition = modelMatrix * vec4(localPosition, 1.0);
       vec4 mvPosition = modelViewMatrix * vec4(localPosition, 1.0);
-      gl_Position = projectionMatrix * mvPosition;
+      gl_Position = projectionMatrix * apparentPosition(mvPosition);
 
       // Направление ОТ солнца к фрагменту в body-локальных осях — вход μ_s
       // тинта заката (см. фрагментник): те же строки, что у палубы

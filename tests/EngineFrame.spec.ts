@@ -1,7 +1,21 @@
 import { describe, it, expect, vi } from 'vitest'
 import '@/core/framework/TitanThree'
-import { Clock, Color, Group, Mesh, PerspectiveCamera, Scene, Texture, Vector2, Vector3, WebGLRenderer } from 'three'
-import type { CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer'
+import {
+  Clock,
+  Color,
+  Group,
+  Mesh,
+  MeshBasicMaterial,
+  PerspectiveCamera,
+  PlaneGeometry,
+  Scene,
+  SphereGeometry,
+  Texture,
+  Vector2,
+  Vector3,
+  WebGLRenderer
+} from 'three'
+import { CSS2DObject, type CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer'
 import { Engine } from '@/core/Engine'
 import { SceneManager } from '@/core/services/SceneManager'
 import type { SceneObserver } from '@/core/services/SceneObserver'
@@ -18,6 +32,7 @@ import { StarLod } from '@/core/renderables/utils/StarLod'
 import { Star } from '@/core/renderables/Star'
 import { FakeStar } from '@/core/renderables/utils/FakeStar'
 import { OrbitLine } from '@/core/renderables/utils/OrbitLine'
+import { ObjectLabel } from '@/core/renderables/utils/ObjectLabel'
 import { Ring } from '@/core/renderables/Ring'
 import { SkyboxBackground } from '@/core/renderables/SkyboxBackground'
 import { resourceStorage } from '@/core/services/ResourceStorage'
@@ -53,6 +68,7 @@ function makeEngine(scene = new Scene(), manager?: SceneManager, queue?: NebulaB
   } as unknown as SceneObserver
   const postprocessing = {
     initialize: vi.fn(),
+    captureFrame: vi.fn(() => ({ serial: 1, slots: [], dropped: [] })),
     render: vi.fn((): void => void order.push('render')),
     dispose: vi.fn(),
     setSize: vi.fn()
@@ -422,6 +438,73 @@ describe('Engine: Nebula uses the final camera in the current frame', () => {
       nebula.dispose()
     }
   })
+})
+
+it('показывает подпись и принимает клик по поднятому диску, учитывая передний план', () => {
+  const scene = new Scene()
+  const manager = new SceneManager(
+    { update() {} } as unknown as MarkerManager,
+    { showOrbitLines: false } as Settings,
+    scene,
+    { eclipses: { update() {} } } as unknown as RenderableFactory
+  )
+  const { engine, renderCamera, postprocessing, renderer } = makeEngine(scene, manager)
+  const refraction = { up: new Vector3(0, 1, 0), topKm: 6420, rise: 0.0098, width: 0.05, shimmer: 0, phase: 0 }
+  vi.mocked(postprocessing.captureFrame).mockImplementation(() => {
+    scene.updateMatrixWorld(true)
+    renderCamera.updateMatrixWorld(true)
+    return { refraction, serial: 1, slots: [], dropped: [] }
+  })
+  const body = new Group()
+  const disc = new Mesh(new SphereGeometry(0.2), new MeshBasicMaterial())
+  const marker = new ObjectLabel(
+    { model: Actor.find(4)!, object: body, shape: 'hex', depth: 1 },
+    { getData: () => undefined } as unknown as SceneObserver
+  )
+  const annotation = new CSS2DObject(document.createElement('div'))
+  annotation.position.x = 0.1
+  disc.userData.clickable = true
+  body.position.z = -100
+  body.rotation.z = 0.4
+  body.add(disc, marker, annotation)
+  scene.add(body)
+  renderCamera.rotation.x = (0.48 * Math.PI) / 180
+  renderCamera.fov = 2
+  renderCamera.updateProjectionMatrix()
+  const ridge = new Mesh(new PlaneGeometry(1, 1), new MeshBasicMaterial())
+  ridge.userData.clickable = true
+  ridge.position.z = -1
+  const foreground = new Group().add(ridge)
+  const click = () =>
+    renderer.domElement.dispatchEvent(
+      new MouseEvent('click', { clientX: window.innerWidth / 2, clientY: window.innerHeight / 2 })
+    )
+  try {
+    engine.start()
+    const projected = () => marker.getWorldPosition(new Vector3()).project(renderCamera).y
+    expect(Math.abs(projected())).toBeLessThan(0.01)
+    expect(body.position.y).toBe(0)
+    expect(annotation.position.x).toBe(0.1)
+    click()
+    expect(manager.crosshair.parent === body).toBe(true)
+    engine.stop()
+    scene.add(foreground)
+    engine.start()
+    expect(manager.crosshair.getWorldPosition(new Vector3()).project(renderCamera).y).toBeCloseTo(projected(), 6)
+    click()
+    expect(manager.crosshair.parent === foreground).toBe(true)
+    engine.stop()
+    vi.mocked(postprocessing.captureFrame).mockReturnValue({ serial: 2, slots: [], dropped: [] })
+    engine.start()
+    expect(marker.position.length()).toBe(0)
+    expect(annotation.position.x).toBe(0.1)
+  } finally {
+    engine.stop()
+    disc.geometry.dispose()
+    disc.material.dispose()
+    ridge.geometry.dispose()
+    ridge.material.dispose()
+  }
 })
 
 describe('Engine: звезда использует окончательную камеру текущего кадра', () => {

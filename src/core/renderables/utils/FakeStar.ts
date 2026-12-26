@@ -11,6 +11,8 @@ import {
   WebGLRenderer
 } from 'three'
 import { Actor } from '@/core/models/Actor'
+import { observerUniforms } from '@/core/graphic/effects/atmosphere/refractionShader'
+import { starAtmosphereUniforms } from '@/core/sky/atmosphereSkyVisibility'
 import { STAR_IMPOSTOR_PIXELS, worldSizeForPixels } from '@/core/helpers/apparentSize'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 import {
@@ -71,7 +73,11 @@ class FakeStar extends Mesh {
     this.material = new ShaderMaterial({
       vertexShader: FakeStarShaderTemplate.vertexShader,
       fragmentShader: FakeStarShaderTemplate.fragmentShader,
-      uniforms: UniformsUtils.clone(FakeStarShaderTemplate.uniforms),
+      uniforms: {
+        ...UniformsUtils.clone(FakeStarShaderTemplate.uniforms),
+        ...observerUniforms,
+        ...starAtmosphereUniforms
+      },
       transparent: true,
       depthTest: true,
       depthWrite: false,

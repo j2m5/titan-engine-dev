@@ -1,4 +1,5 @@
 import { AbstractShaderMaterial } from '@/core/materials/AbstractShaderMaterial'
+import { observerUniforms } from '@/core/graphic/effects/atmosphere/refractionShader'
 import { Actor } from '@/core/models/Actor'
 import type { PlanetSurfaceShader } from '@/core/materials/shaders/PlanetSurfaceShader'
 import { Color, Texture, Uniform, Vector3 } from 'three'
@@ -86,7 +87,7 @@ abstract class PlanetSurfaceMaterial extends AbstractShaderMaterial {
 
     const { uniforms, defines, vertexShader, fragmentShader } = shader
 
-    this.uniforms = uniforms
+    this.uniforms = { ...uniforms, ...observerUniforms }
     this.figure = bodyFigureOf(model)
     if (this.figure) this.uniforms.uBodyAxes = new Uniform(new Vector3(1, 1, 1))
     // У стримера ещё не было кадра на синхронизацию, а сфера уже может попасть в кадр.

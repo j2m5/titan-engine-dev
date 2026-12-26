@@ -1,3 +1,4 @@
+import { observerUniforms } from '@/core/graphic/effects/atmosphere/refractionShader'
 import {
   AlwaysDepth,
   BackSide,
@@ -61,7 +62,7 @@ class GiantStarShell extends Mesh {
     this.material = new ShaderMaterial({
       vertexShader: AbstractShader.prepareSource(GiantStarShellShaderTemplate.vertexShader),
       fragmentShader: AbstractShader.prepareSource(GiantStarShellShaderTemplate.fragmentShader),
-      uniforms: UniformsUtils.clone(GiantStarShellShaderTemplate.uniforms),
+      uniforms: { ...UniformsUtils.clone(GiantStarShellShaderTemplate.uniforms), ...observerUniforms },
       transparent: true,
       premultipliedAlpha: true,
       depthTest: true,

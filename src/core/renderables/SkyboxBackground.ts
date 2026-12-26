@@ -1,5 +1,6 @@
 import { BufferAttribute, BufferGeometry, CubeTexture, GLSL3, Mesh, RawShaderMaterial, Uniform } from 'three'
 import { SKY_VERTEX_SHADER, buildSkyFragmentShader } from '@/core/renderables/skyShader'
+import { observerUniforms } from '@/core/graphic/effects/atmosphere/refractionShader'
 import { createSkyUniforms } from '@/core/materials/shaders/lib/chunks/SkySample'
 import { registerRestorableGeometry } from '@/core/lifecycle/retainedSceneGeometry'
 
@@ -29,6 +30,7 @@ class SkyboxBackground extends Mesh {
       glslVersion: GLSL3,
       uniforms: {
         skybox: new Uniform(texture),
+        ...observerUniforms,
         // Юниформы неба: в режиме gaia — общие экземпляры GaiaSky; в режиме
         // cubemap — ручки кубмапы с флипом X (см. `createSkyboxSampleUniforms`)
         ...createSkyUniforms()

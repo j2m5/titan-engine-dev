@@ -1,4 +1,5 @@
 import { AbstractShader } from '@/core/materials/shaders/AbstractShader'
+import { refractionGLSL } from '@/core/graphic/effects/atmosphere/refractionShader'
 
 /**
  * Вершинник неба на полноэкранном треугольнике: луч из клип-пространства
@@ -43,6 +44,7 @@ export function buildSkyFragmentShader(layer: boolean): string {
 
     #include <skySampleUniforms>
     #include <skySampleFunctions>
+    ${refractionGLSL}
 
     in vec3 vRay;
 
@@ -51,6 +53,7 @@ export function buildSkyFragmentShader(layer: boolean): string {
     void main() {
       // Производные — до любых ветвлений: по ним фильтр звёзд берёт отпечаток пикселя
       vec3 dir = normalize(vRay);
+      if (uObserverAir.x > 0.0) dir = bendCelestialRay(dir, false);
       vec3 sky = sampleSky(dir, dFdx(dir), dFdy(dir));
       ${output}
     }

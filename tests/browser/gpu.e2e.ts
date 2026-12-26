@@ -14,6 +14,11 @@ const probes: { title: string; path: string; name: string; args?: unknown[] }[] 
   { title: 'boulder shadow filtering', path: 'terrain/boulderShadows', name: 'checkBoulderShadowFiltering' },
   { title: 'boulder linear shadow depth', path: 'terrain/boulderShadows', name: 'checkBoulderShadowDepth' },
   { title: 'atmosphere output', path: 'graphic/atmosphereOutput', name: 'checkAtmosphereOutput' },
+  {
+    title: 'atmospheric refraction of stars and moons',
+    path: 'atmosphere/refraction',
+    name: 'checkObserverRefraction'
+  },
   { title: 'terminal HDR output', path: 'graphic/terminalEffects', name: 'checkTerminalEffects' },
   { title: 'frame grading', path: 'graphic/grading', name: 'checkGrading' },
   { title: 'volume MSAA batch', path: 'graphic/volumeBatch', name: 'checkVolumeBatch' },
@@ -144,6 +149,7 @@ const probes: { title: string; path: string; name: string; args?: unknown[] }[] 
     args: [4]
   },
   { title: 'star LOD photometry', path: 'star/lodPhotometry', name: 'checkStarLodPhotometry' },
+  { title: 'star details through the atmosphere', path: 'star/atmosphere', name: 'checkStarAtmosphere' },
   { title: 'giant star convection and LOD', path: 'giantStar/appearance', name: 'checkGiantStar' },
   { title: 'brown dwarf weather', path: 'brownDwarf/weather', name: 'checkBrownDwarfWeather' },
   { title: 'brown dwarf LOD photometry', path: 'brownDwarf/photometry', name: 'checkBrownDwarfPhotometry' },

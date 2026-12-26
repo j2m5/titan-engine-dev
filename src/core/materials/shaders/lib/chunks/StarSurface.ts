@@ -1,3 +1,18 @@
+/** Контраст деталей диска и петель. Яркость и цвет всего диска по-прежнему
+ * проходят через таблицу пропускания атмосферы ровно один раз. */
+export const stellarDetailGLSL = /* glsl */ `
+  uniform vec4 uStarColumn;
+
+  float stellarDetail(vec3 viewDirection) {
+    if (uStarColumn.w <= 0.0) return 1.0;
+    float elevation = max(0.0, dot(viewDirection, mat3(viewMatrix) * uStarColumn.xyz));
+    // У горизонта плавно ограничиваем наклонный столб десятью
+    // вертикальными. Пороги задают только видимость мелких структур.
+    float depth = uStarColumn.w * inversesqrt(0.01 + 0.99 * elevation * elevation);
+    return 1.0 - smoothstep(0.002, 0.05, depth);
+  }
+`
+
 /**
  * Формулы поверхности звезды, общие для диска (StarShaderTemplate, через
  * #include <starSurface>) и билборда-импостора (FakeStarShaderTemplate,

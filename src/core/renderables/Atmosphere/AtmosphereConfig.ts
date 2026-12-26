@@ -9,6 +9,11 @@ import { Uniform, Vector3 } from 'three'
 import { IUniform } from 'three/src/renderers/shaders/UniformsLib'
 import { AU } from '@/core/constants'
 
+/** Отсчёт для землеподобной атмосферы и предел вариаций рефракции. */
+export const EARTH_REFRACTIVITY = 0.000277
+export const DEFAULT_HORIZON_SHIMMER = 0.003
+export const MAX_HORIZON_SHIMMER = 0.02
+
 export const EMPTY_LAYER: DensityProfileLayer = {
   width: 0,
   expTerm: 0,
@@ -93,6 +98,10 @@ export interface AtmosphereConfig {
   bottomRadius: number
   topRadius: number
   densityOriginKm?: number
+  /** n − 1 у опорной поверхности, оптический диапазон. Ноль отключает преломление. */
+  refractivity?: number
+  /** Относительная амплитуда колебаний у горизонта, в долях среднего отклонения. */
+  horizonShimmer?: number
   rayleighDensity: [DensityProfileLayer, DensityProfileLayer]
   rayleighScattering: [number, number, number] // 1/km
   mieDensity: [DensityProfileLayer, DensityProfileLayer]

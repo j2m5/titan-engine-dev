@@ -2,6 +2,7 @@ import { SceneManager, type InitialCameraView } from '@/core/services/SceneManag
 import { SceneObserver } from '@/core/services/SceneObserver'
 import { CameraCollision } from '@/core/services/CameraCollision'
 import { Postprocessing } from '@/core/graphic/Postprocessing'
+import { bendDirection, type ObserverRefraction } from '@/core/graphic/effects/atmosphere/observerRefraction'
 import { config } from '@/core/framework/config'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { SimulationClock } from '@/core/time/SimulationClock'
@@ -35,6 +36,7 @@ class Engine {
   private readonly onSceneContextLost = (): void => releaseSceneGeometryGpuHandles(this.scene)
 
   private readonly raycaster: Raycaster = Engine.createRaycaster()
+  private refraction?: ObserverRefraction
 
   private static createRaycaster(): Raycaster {
     const raycaster = new Raycaster()
@@ -162,6 +164,7 @@ class Engine {
   public dispose(): void {
     // Цель принадлежит сценарию: освобождаем ссылку до разборки его графа.
     this.initialView = undefined
+    this.refraction = undefined
     this.camera.stopFollowing()
     this.sceneManager.dispose()
     this.postprocessing.dispose()
@@ -270,14 +273,16 @@ class Engine {
     // явно выбранную цель даже при более близком соседнем теле.
     if (followUpdate) this.astroControls.setTarget(followUpdate.targetPosition)
     // Импосторы и свечение должны видеть камеру после follow и коллизий.
-    this.sceneManager.updateView(this.renderCamera)
+    const frame = this.postprocessing.captureFrame(delta)
+    this.sceneManager.updateView(this.renderCamera, frame.refraction)
     this.scene.updateMatrixWorld(true)
     this.renderCamera.updateMatrixWorld(true)
     this.labelRenderer.render(this.scene, this.renderCamera)
     this.sceneManager.updateMarkers()
     this.asteroidImpostors?.pumpFrame()
     this.nebulaBakes?.pumpFrame()
-    this.postprocessing.render(delta)
+    this.postprocessing.render(delta, 'temporal', frame)
+    this.refraction = frame.refraction
   }
 
   private onResize(): void {
@@ -307,15 +312,20 @@ class Engine {
     // Список от getObjectsByUserDataProperty уже плоский — рекурсивный
     // пересечь задвоил бы каждый патч кубосферы (сам патч + повторно через
     // траверс его группы, тоже входящей в список)
-    const intersects = this.raycaster.intersectObjects(
-      this.scene.getObjectsByUserDataProperty('clickable', true),
-      false
-    )
+    const objects = this.scene.getObjectsByUserDataProperty('clickable', true)
+    let target = this.raycaster.intersectObjects(objects, false).at(0)
+    if (this.refraction) {
+      // Передний план проверяется прямым лучом. За ним нужен обратный
+      // ход луча, иначе поднятая звезда промахнётся мимо своей геометрии.
+      const local = toThreeJSUnits(this.refraction.topKm)
+      if (!target || target.distance > local) {
+        bendDirection(this.raycaster.ray.direction, this.refraction, false)
+        target = this.raycaster.intersectObjects(objects, false).find((hit) => hit.distance > local)
+      }
+    }
 
-    if (intersects.length) {
-      const target = intersects.find((el) => el.object.userData.clickable !== undefined)
-
-      if (target) resolveCrosshairAnchor(target.object).parent?.add(this.sceneManager.crosshair)
+    if (target) {
+      resolveCrosshairAnchor(target.object).parent?.add(this.sceneManager.crosshair)
     } else {
       this.sceneManager.crosshair.parent?.remove(this.sceneManager.crosshair)
     }

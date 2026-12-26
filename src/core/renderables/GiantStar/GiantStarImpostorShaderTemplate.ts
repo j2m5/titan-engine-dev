@@ -1,4 +1,5 @@
 import { ShaderProps } from '@/core/materials/shaders/AbstractShader'
+import { celestialVertexGLSL } from '@/core/graphic/effects/atmosphere/refractionShader'
 import { Color, Matrix3, ShaderChunk, Uniform, Vector3 } from 'three'
 import { STAR_CORE_INTENSITY } from '@/core/materials/shaders/lib/helpers'
 
@@ -39,10 +40,11 @@ export const GiantStarImpostorShaderTemplate: ShaderProps = {
 
     ${ShaderChunk['common']}
     ${ShaderChunk['logdepthbuf_pars_vertex']}
+    ${celestialVertexGLSL}
 
     void main() {
       vUv = uv;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      gl_Position = projectionMatrix * apparentPosition(modelViewMatrix * vec4(position, 1.0));
       ${ShaderChunk['logdepthbuf_vertex']}
     }
   `,

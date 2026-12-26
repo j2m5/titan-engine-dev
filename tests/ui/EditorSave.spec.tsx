@@ -594,6 +594,8 @@ it('blocks saving an atmosphere without irradiance, then exports a config usable
   const files = saveSpy.mock.calls[0][0] as GeneratedFile[]
   expect(files.find((file) => file.path.includes('renderingObjects'))!.content).toContain('solarIrradiance:')
   const config = editor.draft.renderingObjects[0].data as unknown as AtmosphereConfig
+  expect(config.refractivity).toBe(0.000277)
+  expect(config.horizonShimmer).toBe(0.003)
   const uniforms = createAtmosphereUniforms(config)
   expect(uniforms.u_solar_irradiance.value.toArray()).toEqual(initial.solarIrradiance)
   expect(uniforms.u_sun_angular_radius.value).toBe(initial.sunAngularRadius)

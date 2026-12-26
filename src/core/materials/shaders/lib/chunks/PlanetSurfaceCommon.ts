@@ -1,4 +1,5 @@
 import { Color, ShaderChunk, Uniform, Vector3, Vector4 } from 'three'
+import { celestialVertexGLSL } from '@/core/graphic/effects/atmosphere/refractionShader'
 import { discMaterialFunctions } from './DiscMaterial'
 import { planetshineFunctions } from './Planetshine'
 import { createEclipseUniforms } from '@/core/eclipse/eclipseUniforms'
@@ -60,6 +61,7 @@ export const planetSurfaceVertexPars = `
 
     ${ShaderChunk['common']}
     ${ShaderChunk['logdepthbuf_pars_vertex']}
+    ${celestialVertexGLSL}
 
     uniform vec3 lightPosition;
 
@@ -71,7 +73,7 @@ export const planetSurfaceVertexLight = `
       vec4 worldPosition = modelMatrix * vec4(morphedPosition, 1.0);
       vec4 mvPosition = modelViewMatrix * vec4(morphedPosition, 1.0);
 
-      gl_Position = projectionMatrix * mvPosition;
+      gl_Position = projectionMatrix * apparentPosition(mvPosition);
 
       vec3 worldLightDirection = normalize(worldPosition.xyz - lightPosition);
       // Транспонирование даёт обратный поворот с покомпонентным

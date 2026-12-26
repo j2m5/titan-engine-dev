@@ -1,4 +1,6 @@
 import { ShaderProps } from '@/core/materials/shaders/AbstractShader'
+import { celestialVertexGLSL } from '@/core/graphic/effects/atmosphere/refractionShader'
+import { stellarDetailGLSL } from './chunks/StarSurface'
 import { Uniform, Color, ShaderChunk } from 'three'
 
 export const StarOuterLayerShaderTemplate: ShaderProps = {
@@ -22,6 +24,8 @@ export const StarOuterLayerShaderTemplate: ShaderProps = {
     // материал с depthTest проигрывает тест любому телу независимо от расстояния
     ${ShaderChunk['common']}
     ${ShaderChunk['logdepthbuf_pars_vertex']}
+    ${celestialVertexGLSL}
+    ${stellarDetailGLSL}
 
     // Атрибуты строит buildProminenceGeometry (renderables/utils/prominenceGeometry.ts).
     // Лента — дуга между двумя основаниями петли на единичной сфере
@@ -73,6 +77,13 @@ export const StarOuterLayerShaderTemplate: ShaderProps = {
     }
 
     void main() {
+      // Общая высота центра для всех лент. В плотном воздухе не строим
+      // дугу и касательную для десятков тысяч невидимых вершин.
+      float detail = stellarDetail(normalize(modelViewMatrix[3].xyz));
+      if (detail <= 0.0) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        return;
+      }
       vSide = aRibbon.y;
       float phase = aRibbon.x;
       float age = fract(uTime * (0.19 + 0.66 * aRibbonRandom.y) + aRibbonRandom.x);
@@ -108,11 +119,12 @@ export const StarOuterLayerShaderTemplate: ShaderProps = {
       energy *= mix(1.0, 0.085, haze) * smoothstep(0.001, 0.080, projectedSlope);
       vOpacity = uOpacity * pulse * pulse * energy * mix(0.19, 1.0, sky);
       vOpacity *= clamp(uVisibleRibbons - aRibbonOrder, 0.0, 1.0);
+      vOpacity *= detail * detail;
       vec3 plasma = mix(uColorCool, uColorBase, aRibbonRandom.z);
       plasma *= vec3(1.0, 0.16, 0.045);
       vColor = plasma * uProtuberanceIntensity * mix(0.11, 1.0, sky);
 
-      gl_Position = projectionMatrix * vec4(pV, 1.0);
+      gl_Position = projectionMatrix * apparentPosition(vec4(pV, 1.0));
 
       ${ShaderChunk['logdepthbuf_vertex']}
     }

@@ -4,6 +4,7 @@ import { SpaceScale } from '@/core/constants'
 import { AtmosphereRegistry, type AtmosphereEntry } from '@/core/services/AtmosphereRegistry'
 import { orderSlots } from './atmosphereDepthMath'
 import { ATMOSPHERE_SLOTS } from './atmosphereSlotShader'
+import { maxRefraction, refractionAtCamera, type ObserverRefraction } from './observerRefraction'
 
 // Контраст пропадает в равноденствие. Знак меняется вместе с направлением
 // на Солнце, ось берём из экваториальной системы наблюдаемого тела.
@@ -18,6 +19,7 @@ function seasonalHaze(entry: AtmosphereEntry, sun: Vector3): Vector4 | undefined
 
 export interface AtmosphereFrameSnapshot {
   readonly serial: number
+  readonly refraction?: ObserverRefraction
   readonly dropped: readonly AtmosphereEntry[]
   readonly slots: readonly {
     readonly index: number
@@ -34,20 +36,24 @@ export interface AtmosphereFrameSnapshot {
 export function captureAtmosphereFrame(
   camera: PerspectiveCamera,
   registry: AtmosphereRegistry,
-  serial: number
+  serial: number,
+  airPhase = 0
 ): AtmosphereFrameSnapshot {
   const cameraWorld = new Vector3().setFromMatrixPosition(camera.matrixWorld)
   const frustum = new Frustum().setFromProjectionMatrix(
     new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
   )
   const shell = new Sphere()
-  const items = registry
-    .entries()
+  const entries = registry.entries()
+  const refraction = refractionAtCamera(entries, cameraWorld, airPhase)
+  const margin = refraction ? maxRefraction(refraction) : 0
+  const items = entries
     .filter((entry) => {
       if (!entry.ready) return false
       shell.center.setFromMatrixPosition(entry.object.matrixWorld)
       // Консервативная граница растянутого экватора, в том числе у края экрана.
       shell.radius = entry.config.topRadius * SpaceScale * (entry.figure ? Math.exp(entry.figure.x) : 1)
+      if (margin) shell.radius += margin * shell.center.distanceTo(cameraWorld)
       return shell.containsPoint(cameraWorld) || frustum.intersectsSphere(shell)
     })
     .map((entry) => {
@@ -80,5 +86,5 @@ export function captureAtmosphereFrame(
       sunDirection: Object.freeze(item.sunDirection)
     })
   })
-  return Object.freeze({ serial, slots: Object.freeze(slots), dropped: Object.freeze(dropped) })
+  return Object.freeze({ serial, refraction, slots: Object.freeze(slots), dropped: Object.freeze(dropped) })
 }

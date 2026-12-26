@@ -1,4 +1,5 @@
 import { giantMediumGLSL } from './giantMediumShader'
+import { refractionGLSL } from './refractionShader'
 /**
  * atmosphereSlotShader.ts
  *
@@ -169,6 +170,10 @@ export function buildSlotGlsl(i: number): string {
     vec3 center = ${u('center')};
     vec3 sun = ${u('sunDir')};
     vec4 figure = ${u('figure')};
+    // У наблюдателя луч идёт к пикселю. За местной оболочкой он уже
+    // отклонился, иначе кайма дальней планеты оторвётся от её диска.
+    float top = ${u('top_radius')};
+    if (uObserverAir.x > 0.0 && dot(center, center) > top * top) dir = bendCelestialRay(dir, false);
     vec3 worldRay = dir;
     float rayScale = 1.0;
     if (figure.w != 1.0) {
@@ -181,7 +186,6 @@ export function buildSlotGlsl(i: number): string {
       distKm *= rayScale;
       sun = normalize(atmosphereToSphere(sun, figure));
     }
-    float top = ${u('top_radius')};
     float bottom = ${u('bottom_radius')};
 
     float b = dot(dir, center);
@@ -215,9 +219,15 @@ export function buildSlotGlsl(i: number): string {
     if (!hitSurface && cc > top * top && deck > bottom) bottom = deck;
     float cBottom = cc - bottom * bottom;
     float discBottom = bottom * bottom - miss2;
-    if (cBottom > 0.0 && discBottom > 0.0) {
+    // У наблюдателя и LUT должен быть один горизонт. Для дальней
+    // оболочки сохраняем поперечный промах, устойчивый на больших дистанциях.
+    if (inside) discBottom = GroundDiscriminant(length(center), bottom, -b);
+    if (cBottom > 0.0 && discBottom >= 0.0) {
       float tBottom = b - sqrt(discBottom);
       if (tBottom > 0.0 && tBottom < t1) {
+        // Море не пишет глубину. До обрезки луча его цвет
+        // мог получить ещё и свечение оболочки за горизонтом.
+        if (inside && uCount > 1) color = texelFetch(inputBuffer, ivec2(gl_FragCoord.xy), 0).rgb;
         t1 = tBottom;
         hitSurface = true;
       }
@@ -227,13 +237,15 @@ export function buildSlotGlsl(i: number): string {
     vec3 p0 = dir * t0 - center;
     // Страховка на 5-метровый зазор CameraCollision у дна
     float r0 = length(p0);
-    p0 *= max(r0, atm.bottom_radius + 0.01) / max(r0, 1e-6);
+    // У некоторых GPU r * reciprocal(r) отличается от единицы на один
+    // разряд. У Земли это до метра по высоте. Сохраняем исходную точку.
+    if (r0 < atm.bottom_radius + 0.01) p0 *= (atm.bottom_radius + 0.01) / max(r0, 1e-6);
 
     vec3 p1 = dir * t1 - center;
     if (hitSurface) {
       // Страховка: точка конца не ниже дна (погрешность декода глубины ~20 м)
       float r1 = length(p1);
-      p1 *= max(r1, atm.bottom_radius + 0.01) / max(r1, 1e-6);
+      if (r1 < atm.bottom_radius + 0.01) p1 *= (atm.bottom_radius + 0.01) / max(r1, 1e-6);
     }
 
     // Рассеяние линейно по источникам. Одна таблица и одна прозрачность
@@ -281,7 +293,18 @@ export function buildSlotGlsl(i: number): string {
     scatter = min(scatter, vec3(1.0)) + excess * ${u('hdrKnee')};
     scatter = min(scatter, vec3(64.0));
 
+    vec3 incident = color;
     color = color * transmittance + scatter;
+    // Ищем силуэты в полосе около 15° над и под горизонтом.
+    if (uResolveHorizon && inside && hitSurface && abs(b) < 0.25 * r0) {
+      // При смешанном покрытии часть света прошла весь путь до неба.
+      vec3 background = coveredSky(incident, -center, bottom, top);
+      if (any(greaterThan(background, vec3(0.0)))) {
+        float r = length(p0);
+        vec3 farT = GetTransmittanceToTopAtmosphereBoundary(atm, ${u('transmittance')}, r, dot(p0, dir) / r);
+        color -= background * max(transmittance - farT, vec3(0.0));
+      }
+    }
   }
   `
 }
@@ -292,6 +315,36 @@ export function buildSlotGlsl(i: number): string {
  * (они зовут).
  */
 const SLOT_HELPERS_GLSL = /* glsl */ `
+  // MSAA усредняет цвет, но оставляет глубину одной пробы. На силуэте
+  // яркая доля неба может получить короткий путь до ближнего склона.
+  // Вдоль проекции зенита оцениваем её по соседним чистым цветам.
+  vec3 coveredSky(vec3 color, vec3 eye, float bottom, float top) {
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    vec3 upView = eye * mat3(uCameraWorldMatrix);
+    ivec2 dy = ivec2(round(upView.xy / max(length(upView.xy), 1e-6)));
+    ivec2 size = textureSize(depthBuffer, 0);
+    if (any(lessThan(p, abs(dy))) || any(greaterThanEqual(p + abs(dy), size))) return vec3(0.0);
+    float z = texelFetch(depthBuffer, p + dy, 0).r;
+    if ((exp2(z * uLogFarFactor) - 1.0) * uInverseSpaceScale < top) return vec3(0.0);
+    // У воды нет глубины. Если и соседний луч пересекает дно оболочки,
+    // оба пикселя принадлежат поверхности. Сохраняем блики на волнах.
+    vec2 ndc = (vec2(p + dy) + 0.5) * 2.0 / vec2(size) - 1.0;
+    vec3 ray = normalize((uProjectionInverse * vec4(ndc, 0.0, 1.0)).xyz);
+    float rmu = dot(upView, ray);
+    if (rmu < 0.0 && GroundDiscriminant(length(eye), bottom, rmu) >= 0.0) return vec3(0.0);
+    vec3 sky = texelFetch(inputBuffer, p + dy, 0).rgb;
+    vec3 land = texelFetch(inputBuffer, p - dy, 0).rgb;
+    vec3 delta = sky - land;
+    float span = dot(delta, delta);
+    if (span < 1e-8 || dot(delta, vec3(1.0)) <= 0.0) return vec3(0.0);
+    float fraction = dot(color - land, delta) / span;
+    // Отсекаем чистые пиксели и самостоятельные детали переднего плана.
+    vec3 error = color - mix(land, sky, fraction);
+    if (fraction < 0.03 || fraction > 0.97 || dot(error, error) > 0.01 * span) return vec3(0.0);
+    // Коррекция ограничена избытком яркости над передним планом.
+    return min(max(color - land, vec3(0.0)), sky * fraction);
+  }
+
   vec3 atmosphereToSphere(vec3 v, vec4 figure) {
     return v * figure.w + figure.xyz * dot(v, figure.xyz);
   }
@@ -325,10 +378,12 @@ export function buildAtmosphereEffectFragment(): string {
   uniform float uLogFarFactor;
   uniform float uInverseSpaceScale;
   uniform float uDebugView;
+  uniform bool uResolveHorizon;
   uniform int sceneCloudSlot;
   uniform sampler2D sceneCloudOverlay;
 
   ${buildAtmosphereCoreGlsl()}
+  ${refractionGLSL}
   ${SLOT_HELPERS_GLSL}
   ${eclipseFunctions}
   ${slots}

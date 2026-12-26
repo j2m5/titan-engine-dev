@@ -31,7 +31,7 @@ export function checkBinarySky() {
     uniforms: { ...Object.fromEntries(effect.uniforms), distanceKm: { value: 0 }, backdrop: { value: 0 } },
     vertexShader: 'void main() { gl_Position = vec4(position.xy, 0., 1.); }',
     fragmentShader: `
-      uniform sampler2D depthBuffer;
+      uniform sampler2D depthBuffer, inputBuffer;
       ${buildAtmosphereEffectFragment()}
       uniform float distanceKm, backdrop;
       void main() {

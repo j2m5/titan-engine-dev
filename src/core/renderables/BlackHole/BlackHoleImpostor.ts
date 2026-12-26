@@ -15,6 +15,7 @@ import { degToRad } from 'three/src/math/MathUtils'
 import { Actor } from '@/core/models/Actor'
 import { UpdateContext } from '@/core/UpdateContext'
 import { BlackHoleParameters } from '@/core/renderables/BlackHole/BlackHoleParameters'
+import { celestialVertexGLSL, observerUniforms } from '@/core/graphic/effects/atmosphere/refractionShader'
 import { blackHoleDiskIntensity } from '@/core/renderables/BlackHole/diskEmission'
 import { BlackHoleNoiseTexture } from '@/core/renderables/BlackHole/BlackHoleNoiseTexture'
 import { config } from '@/core/framework/config'
@@ -70,10 +71,19 @@ class BlackHoleImpostor extends Group {
 
     // ── Тень: чёрная сфера читается как чёрный круг с любого ракурса,
     // без билбординга; перекрывает фон и пишет глубину штатным пайплайном ──
-    const shadow: Mesh = new Mesh(
+    const shadow = new Mesh(
       new SphereGeometry(this.parameters.shadowRadiusUnits, 24, 16),
       new MeshBasicMaterial({ color: 0x000000 })
     )
+    shadow.material.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, observerUniforms)
+      shader.vertexShader =
+        celestialVertexGLSL +
+        shader.vertexShader.replace(
+          '#include <project_vertex>',
+          '#include <project_vertex>\n gl_Position = projectionMatrix * apparentPosition(mvPosition);'
+        )
+    }
     shadow.name = this.name + 'Shadow'
     shadow.userData.type = 'blackHole'
     shadow.userData.clickable = true

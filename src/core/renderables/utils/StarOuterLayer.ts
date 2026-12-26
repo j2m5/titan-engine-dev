@@ -7,6 +7,8 @@ import { starSeed } from './starRegions'
 import { Actor } from '@/core/models/Actor'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { StarOuterLayerShaderTemplate } from '@/core/materials/shaders/lib/StarOuterLayerShaderTemplate'
+import { observerUniforms } from '@/core/graphic/effects/atmosphere/refractionShader'
+import { starAtmosphereUniforms } from '@/core/sky/atmosphereSkyVisibility'
 import { UpdateContext } from '@/core/UpdateContext'
 import { buildStarPalette, DEFAULT_STAR_TEMPERATURE_K, StarPalette } from '@/core/materials/shaders/lib/helpers'
 import { buildProminenceGeometry, PROMINENCE_RIBBON_COUNT } from '@/core/renderables/utils/prominenceGeometry'
@@ -61,7 +63,11 @@ class StarOuterLayer extends Mesh {
     this.material = new ShaderMaterial({
       vertexShader: StarOuterLayerShaderTemplate.vertexShader,
       fragmentShader: StarOuterLayerShaderTemplate.fragmentShader,
-      uniforms: UniformsUtils.clone(StarOuterLayerShaderTemplate.uniforms),
+      uniforms: {
+        ...UniformsUtils.clone(StarOuterLayerShaderTemplate.uniforms),
+        ...observerUniforms,
+        ...starAtmosphereUniforms
+      },
       transparent: true,
       premultipliedAlpha: true,
       depthTest: true,

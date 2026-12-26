@@ -7,6 +7,7 @@ import { MAX_OCCLUDERS } from '@/core/eclipse/eclipseMath'
 import { applyBinarySunUniforms, createBinarySunUniforms } from '@/core/eclipse/eclipseUniforms'
 import { AtmosphereRegistry, AtmosphereEntry } from '@/core/services/AtmosphereRegistry'
 import { captureAtmosphereFrame, type AtmosphereFrameSnapshot } from './atmosphereFrame'
+import { observerUniforms } from './refractionShader'
 import type { SceneCloudOutput } from '@/core/clouds/takram/SceneCloudBackend'
 import {
   ATMOSPHERE_SLOTS,
@@ -70,6 +71,7 @@ export class AtmosphereEffect extends Effect {
 
   public constructor(camera: PerspectiveCamera, registry: AtmosphereRegistry, options: { debugView?: number } = {}) {
     const uniforms = new Map<string, Uniform>([
+      ...Object.entries(observerUniforms),
       ['uCount', new Uniform(0)],
       ['giantCenter', new Uniform(new Vector3())],
       ['giantSun', new Uniform(new Vector3())],
@@ -84,6 +86,7 @@ export class AtmosphereEffect extends Effect {
       ['uProjectionInverse', new Uniform(camera.projectionMatrixInverse)],
       ['uLogFarFactor', new Uniform(Math.log2(camera.far + 1))],
       ['uInverseSpaceScale', new Uniform(1 / SpaceScale)],
+      ['uResolveHorizon', new Uniform(false)],
       ['uDebugView', new Uniform(options.debugView ?? 0)]
     ])
 
@@ -168,8 +171,9 @@ export class AtmosphereEffect extends Effect {
     return this.filled
   }
 
-  public override update(_renderer: WebGLRenderer, _inputBuffer: WebGLRenderTarget, _deltaTime?: number): void {
+  public override update(_renderer: WebGLRenderer, inputBuffer: WebGLRenderTarget, _deltaTime?: number): void {
     const camera = this.camera
+    this.uniforms.get('uResolveHorizon')!.value = inputBuffer.samples > 1
     this.uniforms.get('uCameraWorldMatrix')!.value = camera.matrixWorld
     this.uniforms.get('uProjectionInverse')!.value = camera.projectionMatrixInverse
     this.uniforms.get('uLogFarFactor')!.value = Math.log2(camera.far + 1)

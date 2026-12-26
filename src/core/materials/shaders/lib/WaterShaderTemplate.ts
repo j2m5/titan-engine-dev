@@ -1,4 +1,5 @@
 import { waterColorUniforms } from './waterColorUniforms'
+import { celestialVertexGLSL } from '@/core/graphic/effects/atmosphere/refractionShader'
 import { planetshineFunctions } from './chunks/Planetshine'
 import { waterWindFunctions } from './chunks/WaterWind'
 import { waterBreakerFunctions, waterPatternFunctions, waterSurfFunctions } from './chunks/WaterSurf'
@@ -109,6 +110,7 @@ export const WaterShaderTemplate: ShaderProps = {
 
     ${ShaderChunk['common']}
     ${ShaderChunk['logdepthbuf_pars_vertex']}
+    ${celestialVertexGLSL}
 
     uniform vec3 lightPosition;
 
@@ -144,7 +146,7 @@ export const WaterShaderTemplate: ShaderProps = {
       #endif
       vec4 worldPosition = modelMatrix * vec4(localPosition, 1.0);
       vec4 mvPosition = modelViewMatrix * vec4(localPosition, 1.0);
-      gl_Position = projectionMatrix * mvPosition;
+      gl_Position = projectionMatrix * apparentPosition(mvPosition);
 
       // Направление ОТ солнца к фрагменту в body-локальных осях — вход μ_s
       // тинта заката (см. фрагментник): те же строки, что у палубы

@@ -326,6 +326,21 @@ describe('AtmosphereEffect', () => {
     expect(effect.uniforms.get('uCameraWorldMatrix')!.value).toBe(camera.matrixWorld)
   })
 
+  it('корректирует смешанные пиксели горизонта только при рендере с MSAA', () => {
+    const effect = new AtmosphereEffect(cameraAtOrigin(), new AtmosphereRegistry())
+    const target = new WebGLRenderTarget(1, 1, { samples: 4 })
+    try {
+      effect.update(renderer, target)
+      expect(effect.uniforms.get('uResolveHorizon')?.value).toBe(true)
+      target.samples = 0
+      effect.update(renderer, target)
+      expect(effect.uniforms.get('uResolveHorizon')?.value).toBe(false)
+    } finally {
+      target.dispose()
+      effect.dispose()
+    }
+  })
+
   it('dispose эффекта не освобождает LUT — они принадлежат узлу', () => {
     const registry = new AtmosphereRegistry()
     const e = entry(1, new Vector3(0, 0, -50000), 6360, 6420)

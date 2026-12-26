@@ -1,3 +1,4 @@
+import { observerUniforms } from '@/core/graphic/effects/atmosphere/refractionShader'
 import {
   BufferGeometry,
   Matrix4,
@@ -65,7 +66,7 @@ class GiantStarImpostor extends Mesh {
     this.material = new ShaderMaterial({
       vertexShader: AbstractShader.prepareSource(GiantStarImpostorShaderTemplate.vertexShader),
       fragmentShader: AbstractShader.prepareSource(GiantStarImpostorShaderTemplate.fragmentShader),
-      uniforms: UniformsUtils.clone(GiantStarImpostorShaderTemplate.uniforms),
+      uniforms: { ...UniformsUtils.clone(GiantStarImpostorShaderTemplate.uniforms), ...observerUniforms },
       transparent: true,
       premultipliedAlpha: true,
       depthTest: true,

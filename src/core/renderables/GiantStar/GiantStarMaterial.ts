@@ -1,4 +1,5 @@
 import { ShaderMaterial, UniformsUtils } from 'three'
+import { observerUniforms } from '@/core/graphic/effects/atmosphere/refractionShader'
 import { AbstractShader } from '@/core/materials/shaders/AbstractShader'
 import { GiantStarShaderTemplate } from '@/core/renderables/GiantStar/GiantStarShaderTemplate'
 import {
@@ -21,7 +22,7 @@ class GiantStarMaterial extends ShaderMaterial {
     super({
       vertexShader: AbstractShader.prepareSource(GiantStarShaderTemplate.vertexShader),
       fragmentShader: AbstractShader.prepareSource(GiantStarShaderTemplate.fragmentShader),
-      uniforms: UniformsUtils.clone(GiantStarShaderTemplate.uniforms)
+      uniforms: { ...UniformsUtils.clone(GiantStarShaderTemplate.uniforms), ...observerUniforms }
     })
 
     const palette: StarPalette = buildStarPalette(params.temperature, params.spreadK)

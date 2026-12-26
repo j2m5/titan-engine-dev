@@ -3,6 +3,7 @@ import { Color, DoubleSide, Uniform } from 'three'
 import { AbstractShaderMaterial } from '@/core/materials/AbstractShaderMaterial'
 import { Actor } from '@/core/models/Actor'
 import { RingShader } from '@/core/materials/shaders/RingShader'
+import { observerUniforms } from '@/core/graphic/effects/atmosphere/refractionShader'
 import { resolveLightTint } from '@/core/helpers/lightSource'
 
 class RingMaterial extends AbstractShaderMaterial {
@@ -14,7 +15,7 @@ class RingMaterial extends AbstractShaderMaterial {
 
     const { uniforms, vertexShader, fragmentShader } = new RingShader(this.model)
 
-    this.uniforms = uniforms
+    this.uniforms = { ...uniforms, ...observerUniforms }
     this.vertexShader = vertexShader
     this.fragmentShader = fragmentShader
     this.side = DoubleSide

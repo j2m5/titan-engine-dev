@@ -2,6 +2,7 @@ import { IUniform, Matrix4, Texture, Uniform, Vector2, Vector3 } from 'three'
 import { BlackHoleParameters } from '@/core/renderables/BlackHole/BlackHoleParameters'
 import { config } from '@/core/framework/config'
 import { createSkyUniforms } from '@/core/materials/shaders/lib/chunks/SkySample'
+import { observerUniforms, refractionGLSL } from '@/core/graphic/effects/atmosphere/refractionShader'
 
 /**
  * Шейдер чёрной дыры, этап 3: лензирование Шварцшильда + аккреционный диск
@@ -108,6 +109,7 @@ export function createBlackHoleUniforms(parameters: BlackHoleParameters): Record
      * Юниформы неба — общий набор всех мест чтения фона (SkySample): в режиме
      * gaia те же экземпляры, что у фонового прохода, расхождение невозможно
      */
+    ...observerUniforms,
     ...createSkyUniforms()
   }
 }
@@ -127,13 +129,22 @@ export const BlackHoleShaderTemplate = {
     out vec3 vCameraRs;
     out float vFragDepth;
 
+    ${refractionGLSL}
+
     void main() {
       vec4 mvPosition = crModelViewMatrix * vec4(position, 1.0);
-      gl_Position = crProjectionMatrix * mvPosition;
-
       vPositionRs = position * invRsUnits;
       vCameraRs = localCameraPos * invRsUnits;
 
+      // Прокси охватывает видимую зону линзы. Передаём видимый луч с
+      // исходной дистанцией, чтобы интерполяция оставалась перспективной.
+      if (uObserverAir.x > 0.0) {
+        vec3 ray = position - localCameraPos;
+        vec3 apparent = bendCelestialRay(normalize(ray), true) * length(ray);
+        mvPosition.xyz = mat3(crModelViewMatrix) * apparent;
+        vPositionRs = vCameraRs + apparent * invRsUnits;
+      }
+      gl_Position = crProjectionMatrix * mvPosition;
       vFragDepth = 1.0 + gl_Position.w;
     }
   `,
@@ -188,6 +199,8 @@ export const BlackHoleShaderTemplate = {
 
     layout(location = 0) out vec4 fragColor;
 
+    ${refractionGLSL}
+
     const float TWO_PI = 6.28318530718;
     // Потолок шагов — СТРАХОВКА от бесконечного цикла, а не рабочий предел:
     // типичный луч выходит за 60–140 шагов, рабочий ограничитель — PHI_MAX.
@@ -228,7 +241,10 @@ export const BlackHoleShaderTemplate = {
       if (uSceneEnabled < 0.5) {
         return sampleSkyLensed(direction, dDx, dDy, dPixDx, dPixDy);
       } else {
-        vec3 dirView = normalize(mat3(crModelViewMatrix) * direction);
+        // Копия сцены уже в видимых координатах, исходное небо читаем
+        // по направлению побега без повторного атмосферного отклонения.
+        vec3 directionOnScreen = uObserverAir.x > 0.0 ? bendCelestialRay(direction, true) : direction;
+        vec3 dirView = normalize(mat3(crModelViewMatrix) * directionOnScreen);
         vec4 p = crProjectionMatrix * vec4(dirView, 0.0);
         vec2 uv = p.xy / max(p.w, 1e-6) * 0.5 + 0.5;
         if (p.w <= 0.0 || any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
@@ -440,6 +456,8 @@ export const BlackHoleShaderTemplate = {
     void main() {
       vec3 cameraRs = vCameraRs;
       vec3 rayDir = normalize(vPositionRs - cameraRs);
+      vec3 pixelDir = rayDir;
+      if (uObserverAir.x > 0.0) rayDir = bendCelestialRay(rayDir, false);
 
       // Производные неотклонённого луча пикселя — до ветвлений: площадь
       // пикселя и усиление звёзд линзой (sampleSkyLensed). Меш не вращается —
@@ -524,12 +542,12 @@ export const BlackHoleShaderTemplate = {
       // попадают в sampleBackground, перед ней остаются в основном кадре
       float wEye;
       if (cameraInside && tMid > 0.0) {
-        vec3 rayView = mat3(crModelViewMatrix) * rayDir;
+        vec3 rayView = mat3(crModelViewMatrix) * pixelDir;
         wEye = 1.0 + tMid * rsUnits * max(-rayView.z, 0.0);
       } else if (cameraInside) {
         wEye = vFragDepth;
       } else {
-        vec3 entryObjectSpace = (cameraRs + tEnter * rayDir) * rsUnits;
+        vec3 entryObjectSpace = (cameraRs + tEnter * pixelDir) * rsUnits;
         vec4 mvEntry = crModelViewMatrix * vec4(entryObjectSpace, 1.0);
         wEye = 1.0 - mvEntry.z;
       }

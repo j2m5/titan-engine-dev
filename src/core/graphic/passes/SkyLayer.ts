@@ -15,6 +15,7 @@ import {
 } from 'three'
 import { createSkyUniforms } from '@/core/materials/shaders/lib/chunks/SkySample'
 import { SKY_VERTEX_SHADER, buildSkyFragmentShader } from '@/core/renderables/skyShader'
+import { observerUniforms } from '@/core/graphic/effects/atmosphere/refractionShader'
 
 export type SkyLayerRenderer = Pick<WebGLRenderer, 'getRenderTarget' | 'setRenderTarget' | 'render'>
 
@@ -46,6 +47,7 @@ export class SkyLayer {
       uniforms: {
         skybox: new Uniform<CubeTexture | null>(null),
         uSceneDepth: new Uniform<Texture | null>(null),
+        ...observerUniforms,
         ...createSkyUniforms()
       },
       vertexShader: SKY_VERTEX_SHADER,

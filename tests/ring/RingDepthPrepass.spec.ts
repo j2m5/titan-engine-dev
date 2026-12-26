@@ -88,6 +88,16 @@ describe('Депт-пре-пасс кольца', () => {
     expect(ring.material.depthWrite).toBe(false)
   })
 
+  it('не оставляет глубину кольца на старом месте при преломлении', () => {
+    const ring = new Ring(ringActor())
+    const depth = prepassOf(ring).material as RingDepthMaterial
+    for (const key of ['uObserverAir', 'uObserverZenith']) {
+      expect(depth.uniforms[key]).toBeDefined()
+      expect(depth.uniforms[key]).toBe(ring.material.uniforms[key])
+    }
+    expect(depth.vertexShader).toBe(ring.material.vertexShader)
+  })
+
   it('пре-пасс берёт ту же радиальную uv, что и цветовой проход, и режет по uDepthAlphaTest', () => {
     const material = prepassOf(new Ring(ringActor())).material as RingDepthMaterial
 

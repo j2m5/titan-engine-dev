@@ -18,10 +18,9 @@ const METER = toThreeJSUnits(0.001)
 const AXES = ['x', 'y', 'z'] as const
 
 /**
- * Вода прозрачна и живёт в прозрачной очереди; отрицательный renderOrder
- * держит её раньше прочих прозрачных тел. Суша (TerrainSphere) непрозрачна и
- * рисуется раньше воды в любом случае — opaque/transparent разделение three.js
- * само разводит очереди.
+ * Отрицательный порядок отдельных патчей оставляет дальний океан за
+ * прозрачными телами. У местного горизонта меняется приоритет всей группы.
+ * Суша непрозрачна и рисуется первой в обоих случаях.
  */
 export const WATER_RENDER_ORDER = -1
 
@@ -106,6 +105,10 @@ class WaterSphere extends TerrainPatchGroup {
     const radius = this.waterRadiusUnits / METER
     const distance = cameraLocal.length()
     const altitude = (distance - this.waterRadiusUnits) / METER
+    // В пределах одного радиуса над морем вода закрывает дальнее небо.
+    // Она не пишет глубину, поэтому протуберанцы и импосторы должны быть
+    // уже в кадре. Three сортирует Group раньше renderOrder самих патчей.
+    this.renderOrder = altitude < radius ? 1 : 0
     const limit = gridAltitudeLimit(radius)
     const useGrid = altitude > 0 && altitude < limit && this.sharedMaterial.defines.USE_WATER_GRID !== undefined
     if (this.grid) this.grid.visible = false

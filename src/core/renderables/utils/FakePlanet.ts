@@ -1,5 +1,6 @@
 import { AdditiveBlending, Color, MathUtils, PerspectiveCamera, Sprite, SpriteMaterial, Vector3 } from 'three'
 import { Actor } from '@/core/models/Actor'
+import { celestialVertexGLSL, observerUniforms } from '@/core/graphic/effects/atmosphere/refractionShader'
 import type { Planetshine } from '@/core/eclipse/planetshine'
 import type { BinarySun } from '@/core/eclipse/binarySun'
 import { resourceStorage } from '@/core/services/ResourceStorage'
@@ -73,6 +74,15 @@ class FakePlanet extends Sprite {
       depthWrite: false,
       blending: AdditiveBlending
     })
+
+    // У SpriteMaterial вершинник принадлежит three. Преломляем центр до
+    // расширения спрайта, чтобы минимальный размер точки остался прежним.
+    this.material.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, observerUniforms)
+      shader.vertexShader =
+        celestialVertexGLSL +
+        shader.vertexShader.replace(/vec4\s+mvPosition\s*=[^;]+;/, '$&\n mvPosition = apparentPosition(mvPosition);')
+    }
 
     this.scale.setScalar(scaleFactor)
   }

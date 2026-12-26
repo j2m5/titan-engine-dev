@@ -11,6 +11,7 @@ import {
   IActorResource
 } from '@/core/models/types'
 import { nebulaDataProblems } from '@/core/renderables/Nebula/nebulaDataProblems'
+import { MAX_HORIZON_SHIMMER } from '@/core/renderables/Atmosphere/AtmosphereConfig'
 import { isBrownDwarfSpectralType } from '@/core/models/brownDwarfSpectrum'
 import { ringMoonletProblems } from '@/core/renderables/DetailedRingStreamingSystem/ringMoonlets'
 import { LinearSRGBColorSpace, NoColorSpace, SRGBColorSpace } from 'three'
@@ -277,6 +278,16 @@ function checkAtmosphereShapes(
     for (const field of ['sunAngularRadius', 'miePhaseFunctionG', 'muSMin']) {
       if (typeof row.data[field] !== 'number' || !Number.isFinite(row.data[field])) {
         bad(field, 'must be a finite number')
+      }
+    }
+
+    for (const field of ['refractivity', 'horizonShimmer']) {
+      const value = row.data[field]
+      if (value === undefined) continue
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+        bad(field, 'must be a non-negative finite number')
+      } else if (field === 'horizonShimmer' && value > MAX_HORIZON_SHIMMER) {
+        bad(field, `must not exceed ${MAX_HORIZON_SHIMMER}`)
       }
     }
 

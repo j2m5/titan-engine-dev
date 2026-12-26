@@ -4,6 +4,7 @@ import { Color, CubeTexture, Texture, Uniform, ShaderMaterial, Vector2, Vector4,
 import { AbstractShaderMaterial } from '@/core/materials/AbstractShaderMaterial'
 import { Actor } from '@/core/models/Actor'
 import { WaterShader } from '@/core/materials/shaders/WaterShader'
+import { observerUniforms } from '@/core/graphic/effects/atmosphere/refractionShader'
 import { resourceStorage } from '@/core/services/ResourceStorage'
 import { applyEclipseUniforms, type EclipseUniformData } from '@/core/eclipse/eclipseUniforms'
 import { SunTintBinding } from '@/core/materials/SunTintBinding'
@@ -201,7 +202,7 @@ class WaterMaterial extends AbstractShaderMaterial {
     const data = terrainDataOf(model)
     const { uniforms, defines, vertexShader, fragmentShader } = new WaterShader(this.model, bathymetry?.waterLevelMeters, data)
 
-    this.uniforms = uniforms
+    this.uniforms = { ...uniforms, ...observerUniforms }
     if (bathymetry) {
       const { map, waterLevelMeters } = bathymetry
       this.uniforms.uWaterHeightMap.value = createWaterHeightTexture(map)

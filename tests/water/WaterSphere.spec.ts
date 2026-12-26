@@ -241,6 +241,21 @@ describe('WaterSphere: оболочка без смещения', { timeout: 300
     expect(patch.renderOrder).toBe(WATER_RENDER_ORDER)
   })
 
+  it('у горизонта накрывает прозрачные детали звезды, при отлёте возвращает обычную очередь', () => {
+    const sea = new WaterSphere(moon(), 0, makeRenderer())
+    const prominence = new Group()
+    try {
+      updateTerrainFrame(sea, makeCtx(0.035))
+      expect(sea.renderOrder).toBeGreaterThan(prominence.renderOrder)
+      updateTerrainFrame(sea, makeCtx(20))
+      expect(sea.renderOrder).toBeGreaterThan(prominence.renderOrder)
+      updateTerrainFrame(sea, makeCtx(MOON_RADIUS_KM * 5))
+      expect(sea.renderOrder).toBe(0)
+    } finally {
+      sea.dispose()
+    }
+  })
+
   it('патчи воды не перехватывают клик (userData.clickable = false)', () => {
     const sphere = new WaterSphere(moon(), -667.2, makeRenderer())
     const patch = sphere.children[0] as Mesh

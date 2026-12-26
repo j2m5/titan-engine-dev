@@ -1,4 +1,5 @@
 import { ShaderProps } from '@/core/materials/shaders/AbstractShader'
+import { celestialVertexGLSL } from '@/core/graphic/effects/atmosphere/refractionShader'
 import { Color, ShaderChunk, Uniform, Vector3 } from 'three'
 import { STAR_CORE_INTENSITY } from '@/core/materials/shaders/lib/helpers'
 
@@ -33,6 +34,7 @@ export const GiantStarShaderTemplate: ShaderProps = {
 
     ${ShaderChunk['common']}
     ${ShaderChunk['logdepthbuf_pars_vertex']}
+    ${celestialVertexGLSL}
 
     void main() {
       // modelViewMatrix собирается на CPU в double: мировой сдвиг тела
@@ -43,7 +45,7 @@ export const GiantStarShaderTemplate: ShaderProps = {
       vViewNormal = normalize(normalMatrix * normal);
       vObjectPosition = position;
 
-      gl_Position = projectionMatrix * mvPosition;
+      gl_Position = projectionMatrix * apparentPosition(mvPosition);
       ${ShaderChunk['logdepthbuf_vertex']}
     }
   `,

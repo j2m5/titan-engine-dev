@@ -202,6 +202,20 @@ describe('validateDatabase — форма данных атмосфер', () => 
     expect(validateDatabase(snapshotWith(row, 5)).errors).toEqual([])
   })
 
+  it.each(['refractivity', 'horizonShimmer'])('validates optional %s, including explicit zero', (field) => {
+    const row = atmosphereRow()
+    const db = snapshotWith(row, 5)
+    expect(validateDatabase(db).errors).toEqual([])
+    for (const value of [-1, null, '0', false, NaN, Infinity, ...(field === 'horizonShimmer' ? [0.021] : [])]) {
+      row.data[field] = value
+      expect(validateDatabase(db).errors.some(e => e.message.includes(`data.${field}`)), String(value)).toBe(true)
+    }
+    for (const value of [0, 0.000277, 0.02]) {
+      row.data[field] = value
+      expect(validateDatabase(db).errors).toEqual([])
+    }
+  })
+
   it('keeps radius and extent checks active without irradiance', () => {
     const row = atmosphereRow()
     delete row.data.solarIrradiance

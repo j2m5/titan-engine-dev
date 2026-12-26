@@ -68,20 +68,12 @@ class RingDepthMaterial extends AbstractShaderMaterial {
     this.source = source
 
     this.uniforms = {
-      diffuseMap: source.uniforms.diffuseMap,
-      innerRadius: source.uniforms.innerRadius,
-      outerRadius: source.uniforms.outerRadius,
-      minDistance: source.uniforms.minDistance,
-      maxDistance: source.uniforms.maxDistance,
-      ringEdgeOpacity: source.uniforms.ringEdgeOpacity,
-      ringAngleCurve: source.uniforms.ringAngleCurve,
-      alphaTest: source.uniforms.alphaTest,
-      uRingGaps: source.uniforms.uRingGaps,
-      uRingGapCount: source.uniforms.uRingGapCount,
+      ...source.uniforms,
       uDepthAlphaTest: new Uniform(depthAlphaTest)
     }
 
-    this.vertexShader = RingDepthMaterial.vertexSource
+    // У обоих проходов одна проекция, включая изгиб лучей у горизонта.
+    this.vertexShader = source.vertexShader
     this.fragmentShader = RingDepthMaterial.fragmentSource
 
     this.side = DoubleSide
@@ -99,28 +91,6 @@ class RingDepthMaterial extends AbstractShaderMaterial {
   public resetMaterial(): void {
     this.updateMaterial()
   }
-
-  /** Позиция считается ровно как в RingShaderTemplate — глубина обязана совпасть с цветовым проходом */
-  private static readonly vertexSource: string = `
-    precision highp float;
-
-    ${ShaderChunk['common']}
-    ${ShaderChunk['logdepthbuf_pars_vertex']}
-
-    varying vec3 vPosition;
-    varying vec3 vLocalCameraPosition;
-
-    void main() {
-      vec3 viewPosition = (modelViewMatrix * vec4(position, 1.0)).xyz;
-
-      gl_Position = projectionMatrix * vec4(viewPosition, 1.0);
-
-      vPosition = position;
-      mat3 worldToLocal = transpose(mat3(modelMatrix));
-      vLocalCameraPosition = worldToLocal * (cameraPosition - modelMatrix[3].xyz);
-      ${ShaderChunk['logdepthbuf_vertex']}
-    }
-  `
 
   private static readonly fragmentSource: string = `
     precision highp float;

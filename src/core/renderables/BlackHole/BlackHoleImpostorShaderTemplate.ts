@@ -1,4 +1,5 @@
 import { IUniform, ShaderChunk, Texture, Uniform, Vector2 } from 'three'
+import { celestialVertexGLSL, observerUniforms } from '@/core/graphic/effects/atmosphere/refractionShader'
 import { BlackHoleParameters } from '@/core/renderables/BlackHole/BlackHoleParameters'
 import { BLACKBODY_GLSL } from '@/core/renderables/BlackHole/BlackHoleShaderChunks'
 
@@ -18,6 +19,7 @@ import { BLACKBODY_GLSL } from '@/core/renderables/BlackHole/BlackHoleShaderChun
  */
 export function createBlackHoleImpostorUniforms(parameters: BlackHoleParameters): Record<string, IUniform> {
   return {
+    ...observerUniforms,
     uDiskTemperature: new Uniform(parameters.temperature),
     uDiskIntensity: new Uniform(parameters.diskIntensity),
     uDopplerStrength: new Uniform(parameters.dopplerStrength),
@@ -40,6 +42,7 @@ export const BlackHoleImpostorShaderTemplate = {
   vertexShader: /* glsl */ `
     ${ShaderChunk['common']}
     ${ShaderChunk['logdepthbuf_pars_vertex']}
+    ${celestialVertexGLSL}
 
     varying vec2 vLocal;
 
@@ -48,7 +51,7 @@ export const BlackHoleImpostorShaderTemplate = {
       // считаются в локальной системе, согласованной с базисом диска L0
       vLocal = position.xy;
 
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      gl_Position = projectionMatrix * apparentPosition(modelViewMatrix * vec4(position, 1.0));
 
       ${ShaderChunk['logdepthbuf_vertex']}
     }

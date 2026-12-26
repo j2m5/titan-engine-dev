@@ -94,6 +94,8 @@ The [rocky terrain guide](docs/rocky-landscapes.md) and [ice terrain guide](docs
 
 Explore [Earth’s surf](http://127.0.0.1:8085/tests/terrain/flight.html#earth/shore), [Yavin IV’s shallows](http://127.0.0.1:8085/tests/terrain/flight.html#yavin-iv/shore) and [Titan’s methane lakes](http://127.0.0.1:8085/tests/terrain/flight.html#titan/low). The [oceans and lakes guide](docs/liquid-worlds.md) lists all 15 water routes and explains how to add a liquid surface to another planet.
 
+Watch [Tatooine’s two suns](docs/tatooine-sunlight.md) set behind a ridge or compare the Moon from 7.6 and 41 km above Earth. The [atmospheric refraction guide](docs/atmospheric-refraction.md) gives the camera positions, simulation times and optical settings for each view.
+
 ## Tests and GPU checks
 
 `npm test -- --run` works from a clean clone without the external resource archive. Measurements of actual water textures and terrain heightmaps run only when the corresponding local files exist; Vitest reports those measurements as skipped otherwise. Water precision guards and the moonlet upload-manifest checks always run. A present but invalid water texture still fails its measurements. Use `npm run cloud:manifest -- --check` to require all runtime resources locally before uploading them.

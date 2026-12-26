@@ -1,7 +1,8 @@
 import { Color, ShaderChunk, Uniform, Vector3 } from 'three'
+import { celestialVertexGLSL } from '@/core/graphic/effects/atmosphere/refractionShader'
 import { ShaderProps } from '@/core/materials/shaders/AbstractShader'
 import { noiseFunctions } from '@/core/materials/shaders/lib/chunks/Noise'
-import { starSurface } from '@/core/materials/shaders/lib/chunks/StarSurface'
+import { starSurface, stellarDetailGLSL } from '@/core/materials/shaders/lib/chunks/StarSurface'
 import { STAR_CORE_INTENSITY, STAR_LIMB_COEFF } from '@/core/materials/shaders/lib/helpers'
 
 /**
@@ -41,13 +42,17 @@ export const FakeStarShaderTemplate: ShaderProps = {
   },
   vertexShader: `
     varying vec2 vUv;
+    varying float vDetail;
 
     ${ShaderChunk['common']}
     ${ShaderChunk['logdepthbuf_pars_vertex']}
+    ${celestialVertexGLSL}
+    ${stellarDetailGLSL}
 
     void main() {
       vUv = uv;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      vDetail = stellarDetail(normalize(modelViewMatrix[3].xyz));
+      gl_Position = projectionMatrix * apparentPosition(modelViewMatrix * vec4(position, 1.0));
       ${ShaderChunk['logdepthbuf_vertex']}
     }
   `,
@@ -66,6 +71,7 @@ export const FakeStarShaderTemplate: ShaderProps = {
     uniform float uTime;
 
     varying vec2 vUv;
+    varying float vDetail;
 
     ${noiseFunctions}
     ${starSurface}
@@ -94,6 +100,7 @@ export const FakeStarShaderTemplate: ShaderProps = {
       float edgeWidth = max(0.5 * fwidth(r), 1e-6);
       float alpha = 1.0 - smoothstep(1.0 - edgeWidth, 1.0 + edgeWidth, r);
       float domainPerPixel = starDomainPerPixel(noiseDomain);
+      domainPerPixel = mix(1.0, domainPerPixel, vDetail);
 
       if (alpha <= 0.0) {
         gl_FragColor = vec4(0.0);

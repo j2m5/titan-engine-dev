@@ -1,4 +1,5 @@
 import { planetShadowFunctions } from './chunks/PlanetShadow'
+import { celestialVertexGLSL } from '@/core/graphic/effects/atmosphere/refractionShader'
 import { ShaderProps } from '@/core/materials/shaders/AbstractShader'
 import { Color, ShaderChunk, Uniform, Vector3 } from 'three'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
@@ -28,6 +29,7 @@ export const RingShaderTemplate: ShaderProps = {
 
     ${ShaderChunk['common']}
     ${ShaderChunk['logdepthbuf_pars_vertex']}
+    ${celestialVertexGLSL}
 
     uniform vec3 lightPosition;
 
@@ -39,7 +41,7 @@ export const RingShaderTemplate: ShaderProps = {
       vec4 worldPosition = modelMatrix * vec4(position, 1.0);
       vec3 viewPosition = (modelViewMatrix * vec4(position, 1.0)).xyz;
 
-      gl_Position = projectionMatrix * vec4(viewPosition, 1.0);
+      gl_Position = projectionMatrix * apparentPosition(vec4(viewPosition, 1.0));
 
       vec3 lightDirWorld = normalize(worldPosition.xyz - lightPosition);
       // modelMatrix — поворот + трансляция (без scale): обратная = транспонированная

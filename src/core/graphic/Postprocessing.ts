@@ -12,8 +12,10 @@ import {
   ToneMappingMode
 } from 'postprocessing'
 import { AtmosphereEffect } from '@/core/graphic/effects/atmosphere/AtmosphereEffect'
-import { captureAtmosphereFrame } from './effects/atmosphere/atmosphereFrame'
-import { atmosphereSkyVisibility, skyAtmosphereUniforms } from '@/core/sky/atmosphereSkyVisibility'
+import { captureAtmosphereFrame, type AtmosphereFrameSnapshot } from './effects/atmosphere/atmosphereFrame'
+import { bindObserver } from './effects/atmosphere/refractionShader'
+import { includeRefractedEdges } from './effects/atmosphere/refractionCulling'
+import { bindAtmosphereSky } from '@/core/sky/atmosphereSkyVisibility'
 import { createSceneEndpointPasses } from './sceneEndpointPasses'
 import type { LensFrontSorter } from './passes/LensFrontSorter'
 import { SceneCloudRuntime } from '@/core/clouds/SceneCloudRuntime'
@@ -177,6 +179,7 @@ class Postprocessing {
   private composition: SceneCloudComposition | null = null
   private blend = new CloudBlendPass()
   private serial = 0
+  private airPhase = 0
   private contextLost = false
   private restoreAfterLoss = false
   private readonly onContextLost = (event: Event): void => {
@@ -316,17 +319,24 @@ class Postprocessing {
       })
   }
 
-  public render(delta?: number, cloudSampling: CloudSampling = 'temporal'): void {
-    if (!this.composer || this.contextLost) return
-    if (this.settings) this.cloudRuntime?.setOptions(this.settings.showClouds, this.settings.cloudQuality)
+  /** Один снимок на кадр для CSS2D, выбора мышью и обоих проходов облаков. */
+  public captureFrame(delta = 0): AtmosphereFrameSnapshot {
     this.scene.updateMatrixWorld(true)
     this.camera.updateMatrixWorld(true)
-    const snapshot = captureAtmosphereFrame(this.camera, this.atmosphereRegistry, ++this.serial)
+    if (delta > 0) this.airPhase = (this.airPhase + delta * 0.37) % (2 * Math.PI)
+    return captureAtmosphereFrame(this.camera, this.atmosphereRegistry, ++this.serial, this.airPhase)
+  }
+
+  public render(delta?: number, cloudSampling: CloudSampling = 'temporal', frame?: AtmosphereFrameSnapshot): void {
+    if (!this.composer || this.contextLost) return
+    if (this.settings) this.cloudRuntime?.setOptions(this.settings.showClouds, this.settings.cloudQuality)
+    const snapshot = frame ?? this.captureFrame(delta)
     const giant = this.cloudRuntime?.giantView?.(this.camera) ?? null
-    const skyVisibility = skyAtmosphereUniforms.uSkyAtmosphereVisibility
-    const previousVisibility = skyVisibility.value
-    skyVisibility.value = atmosphereSkyVisibility(snapshot)
+    const restoreSky = bindAtmosphereSky(snapshot)
+    const restoreObserver = bindObserver(snapshot.refraction)
+    let restoreEdges: (() => void) | undefined
     try {
+      if (snapshot.refraction) restoreEdges = includeRefractedEdges(this.scene, this.camera, snapshot.refraction)
       this.atmosphere?.setFrame(snapshot)
       this.atmosphere?.setCloudOverlay(null)
       const lensBlocksClouds = this.lensRegistry.entries().some((entry) => {
@@ -341,7 +351,7 @@ class Postprocessing {
         : this.cloudRuntime?.beginFrame(
             this.camera,
             this.renderer.getDrawingBufferSize(new Vector2()),
-            this.serial,
+            snapshot.serial,
             delta ?? 0,
             snapshot,
             lensBlocksClouds,
@@ -370,8 +380,10 @@ class Postprocessing {
       withoutGiantSurface(deck, () => this.composer!.render(delta))
       this.cloudRuntime?.recordPasses({ farRenders: main ? 1 : 0, finalRenders: 1 })
     } finally {
+      restoreEdges?.()
+      restoreObserver()
       if (giant) this.atmosphere?.setGiantView(null)
-      skyVisibility.value = previousVisibility
+      restoreSky()
       this.blend.setNear(null, 0)
       this.atmosphere?.setFrame(null)
       this.lensFront?.restore()

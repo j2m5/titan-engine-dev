@@ -706,6 +706,7 @@ void main() {
       },
       { name: 'near-bottom', origin: new Vector3(0, 0, RADIUS + 2000), endpoint: new Vector3(0, 0, RADIUS + 5) }
     ]
+    const slotShader = `uniform sampler2D depthBuffer, inputBuffer;\n${buildAtmosphereEffectFragment()}`
     for (const bottom of [6371, 6360]) {
       entry.config.bottomRadius = bottom
       entry.lut = generator.generate(entry.config)
@@ -721,7 +722,7 @@ void main() {
         const uniforms = Object.fromEntries(atmosphere.uniforms)
         uniforms.depthBuffer = new Uniform(depth)
         const expected = draw(
-          `uniform sampler2D depthBuffer;\n${buildAtmosphereEffectFragment()}\nvoid main(){vec4 result; mainImage(vec4(.25,.5,.75,1.),vec2(.5),result);gl_FragColor=result*.4;}`,
+          `${slotShader}\nvoid main(){vec4 result; mainImage(vec4(.25,.5,.75,1.),vec2(.5),result);gl_FragColor=result*.4;}`,
           uniforms
         )
         const effect = recreate(f)
@@ -782,7 +783,6 @@ void main() {
     atmosphere.update(renderer, input)
     check(atmosphere.uniforms.get('sceneCloudSlot')!.value === 0, 'selected atmosphere is the far slot')
     const compositionUniforms = { ...Object.fromEntries(atmosphere.uniforms), depthBuffer: new Uniform(depth) }
-    const slotShader = `uniform sampler2D depthBuffer;\n${buildAtmosphereEffectFragment()}`
     const farColor = draw(
       `${slotShader}\nvoid main(){vec3 c=vec3(.3,.4,.5);applySlot0(vec3(0.,0.,-1.),1e30,c);gl_FragColor=vec4(c,1.);}`,
       compositionUniforms

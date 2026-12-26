@@ -233,6 +233,13 @@ export const atmosphereShader = /* glsl */ `
     return ClampDistance(-r * mu + SafeSqrt(discriminant));
   }
   
+  // У поверхности r и bottom различаются на метры. Считаем квадрат
+  // касательной без вычитания двух радиусов в квадрате. Это же выражение
+  // выбирает между лучом в небо и коротким отрезком до моря в applySlot.
+  Area GroundDiscriminant(Length r, Length bottom, Length rmu) {
+    return rmu * rmu - (r - bottom) * (r + bottom);
+  }
+
   /**
    * Computes the distance from a point in the atmosphere to the bottom boundary
    * along a ray with direction mu
@@ -241,8 +248,7 @@ export const atmosphereShader = /* glsl */ `
       Length r, Number mu) {
     assert(r >= atmosphere.bottom_radius);
     assert(mu >= -1.0 && mu <= 1.0);
-    Area discriminant = r * r * (mu * mu - 1.0) +
-        atmosphere.bottom_radius * atmosphere.bottom_radius;
+    Area discriminant = GroundDiscriminant(r, atmosphere.bottom_radius, r * mu);
     return ClampDistance(-r * mu - SafeSqrt(discriminant));
   }
   
@@ -254,8 +260,7 @@ export const atmosphereShader = /* glsl */ `
       Length r, Number mu) {
     assert(r >= atmosphere.bottom_radius);
     assert(mu >= -1.0 && mu <= 1.0);
-    return mu < 0.0 && r * r * (mu * mu - 1.0) +
-        atmosphere.bottom_radius * atmosphere.bottom_radius >= 0.0 * m2;
+    return mu < 0.0 && GroundDiscriminant(r, atmosphere.bottom_radius, r * mu) >= 0.0 * m2;
   }
   
   /**

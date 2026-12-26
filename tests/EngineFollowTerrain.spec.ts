@@ -46,7 +46,8 @@ it.each([1, 10_000])('keeps water geometry near its analytical surface while fol
     sceneManager,
     sceneObserver: { tick() {} },
     cameraCollision: { translateReferenceFrame() {}, resolve() {}, nearestSurface: () => null },
-    scene, labelRenderer: { render() {} }, postprocessing: { render() {} }
+    scene, labelRenderer: { render() {} },
+    postprocessing: { captureFrame: () => ({ serial: 1, slots: [], dropped: [] }), render() {} }
   }
   try {
     for (let i = 0; i < 90; i++) Engine.prototype['renderFrame'].call(frame)
