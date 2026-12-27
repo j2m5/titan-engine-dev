@@ -5,7 +5,18 @@ import reactRefresh from 'eslint-plugin-react-refresh'
 import tseslint from 'typescript-eslint'
 
 export default tseslint.config(
-  { ignores: ['dist', '.superpowers/**', '.claude/**', 'playwright-report/**', 'test-results/**', 'benchmark-results/**'] },
+  {
+    ignores: [
+      'dist',
+      '**/.superpowers/**',
+      '**/.claude/**',
+      'storage/local/textures/**',
+      'tmpscreenshots/**',
+      'playwright-report/**',
+      'test-results/**',
+      'benchmark-results/**'
+    ]
+  },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ['**/*.{ts,tsx}'],

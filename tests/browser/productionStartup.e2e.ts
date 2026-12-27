@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
 import { attachJson } from './probe'
 
@@ -9,6 +9,12 @@ const entry = html.match(/<script[^>]+src="([^"]+\.js)"/)?.[1]
 if (!entry) throw new Error('Build the production app before running browser tests')
 const entryURL = new URL(entry, 'http://127.0.0.1:8092/')
 const appURL = new URL(entryURL.pathname.slice(0, entryURL.pathname.lastIndexOf('/assets/') + 1), entryURL.origin).href
+
+test('production build excludes the development database editor client', () => {
+  const editorScripts = readdirSync('dist/assets')
+    .filter(file => file.endsWith('.js') && readFileSync(`dist/assets/${file}`, 'utf8').includes('/__db/save'))
+  expect(editorScripts).toEqual([])
+})
 
 test('production home loads without the simulation and requests it only on Run', async ({ page }, testInfo) => {
   const errors: string[] = []
@@ -39,6 +45,7 @@ test('production home loads without the simulation and requests it only on Run',
   try {
     await page.goto(appURL)
     await expect(page.getByRole('button', { name: 'Run Solar system', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Data Editor' })).toHaveCount(0)
     const homeVisibleMs = performance.now() - start
     await page.waitForLoadState('networkidle')
     await Promise.all(pending)

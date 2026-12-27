@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
+    "types": []
+  },
+  "include": ["src/**/*", "storage/database/**/*", "types/*"],
+  "exclude": ["node_modules", "**/.superpowers/**", "**/.claude/**"]
+}

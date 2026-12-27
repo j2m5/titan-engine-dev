@@ -1,3 +1,4 @@
+import { deepStrictEqual } from 'node:assert'
 import { describe, expect, it, vi } from 'vitest'
 import { DataTexture, RedFormat, RGBAFormat, SRGBColorSpace, Texture } from 'three'
 import { createEarthCloudProfile } from '@/core/clouds/profiles/earthCloudProfile'
@@ -146,7 +147,8 @@ describe('resumable cloud preparation', () => {
         count++
         step = job.next()
       }
-      expect(step.value).toEqual(oracle)
+      // Compare the entire typed arrays without enumerating each byte as an object key.
+      deepStrictEqual(step.value, oracle)
       // Four native reads including both partial edges. Keep cancellation
       // between tiles without suspending the generator per pixel block.
       expect(count).toBeGreaterThanOrEqual(4)
@@ -185,7 +187,7 @@ describe('resumable cloud preparation', () => {
         const oracle = prepareCloudSource(config, () => texture)
         setBounded(true)
         const prepared = await prepareCloudSourceAsync(config, () => texture, { yield: async () => {}, budgetMs: 0 })
-        expect(prepared.textures.weather.image.data).toEqual(oracle.textures.weather.image.data)
+        deepStrictEqual(prepared.textures.weather.image.data, oracle.textures.weather.image.data)
         expect([prepared.textures.weather.image.width, prepared.textures.weather.image.height]).toEqual(
           config.layers[0].pattern.kind === 'appearance' ? [1024, 17] : [2048, 34]
         )
@@ -216,12 +218,12 @@ describe('resumable cloud preparation', () => {
         const prepared = await prepareCloudSourceAsync(createEarthCloudProfile(), () => texture, {
           yield: async () => {}
         })
-        expect(prepared.textures.weather.image.data).toEqual(oracle.textures.weather.image.data)
+        deepStrictEqual(prepared.textures.weather.image.data, oracle.textures.weather.image.data)
         outputs.push(prepared.textures.weather.image.data as Uint8Array)
         prepared.dispose()
         oracle.dispose()
       }
-      expect(outputs[0]).toEqual(outputs[1])
+      deepStrictEqual(outputs[0], outputs[1])
     } finally {
       native.mockRestore()
       texture.dispose()
@@ -342,7 +344,7 @@ describe('resumable cloud preparation', () => {
         expect(textures.weather.unpackAlignment).toBe(1)
         expect(textures.color?.format).toBe(RGBAFormat)
       }
-      expect(async.textures.weather.image.data).toEqual(sync.textures.weather.image.data)
+      deepStrictEqual(async.textures.weather.image.data, sync.textures.weather.image.data)
       expect(async.textures.color!.source).not.toBe(color.source)
       expect((async.textures.color as DataTexture).image.data).toBe(color.image.data)
       expect(async.textures.colorStrength).toBe(0.7)
@@ -379,7 +381,7 @@ describe('resumable cloud preparation', () => {
     const result = await prepareCloudSourceAsync(config, () => source, { yield: async () => {}, budgetMs: 0 })
     expect(result.textures.weather.image.width).toBe(2048)
     expect(result.textures.weather.image.height).toBe(2)
-    expect(result.textures.weather.image.data).toEqual(sync.textures.weather.image.data)
+    deepStrictEqual(result.textures.weather.image.data, sync.textures.weather.image.data)
     expect(config).toEqual(before)
     result.dispose()
     sync.dispose()

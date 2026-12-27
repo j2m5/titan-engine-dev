@@ -1,12 +1,13 @@
-/// <reference types="vitest" />
-import { defineConfig } from 'vite'
+/// <reference types="vitest/config" />
+import { defineConfig, normalizePath } from 'vite'
 import react from '@vitejs/plugin-react'
 import * as path from 'path'
 import { dbEditorPlugin } from './vite/dbEditorPlugin'
+import { cloudPublicAssetsPlugin } from './vite/cloudPublicAssetsPlugin'
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), dbEditorPlugin({ writableRoot: 'storage/database' })],
+  plugins: [react(), dbEditorPlugin({ writableRoot: 'storage/database' }), cloudPublicAssetsPlugin()],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
@@ -32,21 +33,18 @@ export default defineConfig({
     setupFiles: ['./tests/setup.ts'],
     // Только тесты проекта: копии в worktree/scratch используют чужой корневой @ alias.
     include: ['tests/**/*.{test,spec}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}'],
-    exclude: ['**/node_modules/**', '**/dist/**', '**/.claude/**'],
+    exclude: ['**/node_modules/**', '**/dist/**', '**/.claude/**', '**/.superpowers/**'],
     /**
      * `.env` не отслеживается git, поэтому значения оттуда у каждого свои, и
      * прогон, зависящий от них, воспроизводится по-разному на разных машинах.
-     * Здесь закреплены все пять переменных, которые читает `src/config`:
-     * `VITE_SHOW_STATS_PANEL` (панель статистики берёт 2D-контекст канваса,
-     * которого в jsdom нет) и четыре остальных — `VITE_APP_NAME`,
-     * `VITE_FS_DRIVER`, `VITE_FILE_BUCKET`, `VITE_S3_URL`. Последние сейчас ни
-     * в одном тесте не проверяются, но `VITE_FS_DRIVER` читается в
-     * `ResourceManager` при конструировании, то есть уже лежит на пути резолва.
+     * Закрепляем настройки из `src/config`, включая выбор шейдеров неба.
+     * Отключаем панель статистики, которой нужен отсутствующий в jsdom 2D-контекст.
      * Значения намеренно нерабочие: если тест начнёт зависеть от реального
      * хранилища, это станет видно сразу, а не превратится в тихий сетевой вызов.
      */
     env: {
       VITE_SHOW_STATS_PANEL: 'false',
+      VITE_SKY_SOURCE: 'gaia',
       VITE_APP_NAME: 'Titan Engine (test)',
       VITE_FS_DRIVER: 'local',
       VITE_FILE_BUCKET: 'test-bucket',
@@ -56,6 +54,11 @@ export default defineConfig({
   server: {
     host: '127.0.0.1',
     port: 8085,
-    strictPort: true
+    strictPort: true,
+    watch: {
+      // Привязка к корню сохраняет HMR, если сам проект открыт в рабочей копии внутри .superpowers.
+      ignored: ['.superpowers', '.claude', 'tmpscreenshots', 'playwright-report', 'benchmark-results']
+        .map(dir => `${normalizePath(path.resolve(__dirname, dir))}/**`)
+    }
   }
 })

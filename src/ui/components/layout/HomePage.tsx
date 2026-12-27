@@ -11,7 +11,7 @@ import { engineStore } from '@/ui/mobx/EngineStore'
 import { app } from '@/config/app'
 import { getFullURL } from '@/core/helpers'
 
-const DataEditorModal = lazy(() => import('@/ui/editor/DataEditorModal'))
+const DataEditorModal = import.meta.env.DEV ? lazy(() => import('@/ui/editor/DataEditorModal')) : null
 
 const HomePage = observer(() => {
   const [editorOpen, setEditorOpen] = useState(false)
@@ -27,7 +27,7 @@ const HomePage = observer(() => {
           <TitanFlex style={{ textTransform: 'uppercase' }}>{app.name}</TitanFlex>
         </TitanFlex>
 
-        {import.meta.env.DEV && (
+        {DataEditorModal && (
           <TitanFlex align="center">
             <TitanButton onClick={() => { setEditorRequested(true); setEditorOpen(true) }}>Data Editor</TitanButton>
           </TitanFlex>
@@ -51,7 +51,7 @@ const HomePage = observer(() => {
         ))}
       </TitanGrid>
 
-      {import.meta.env.DEV && editorRequested && (
+      {DataEditorModal && editorRequested && (
         <Suspense fallback={null}>
           <DataEditorModal visible={editorOpen} onClose={() => setEditorOpen(false)} />
         </Suspense>

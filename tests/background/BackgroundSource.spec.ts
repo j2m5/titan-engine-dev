@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
-import { resolveBackgroundSource } from '@/config/background'
+import { background, resolveBackgroundSource } from '@/config/background'
 
 describe('источник неба из окружения сборки', () => {
   it('по умолчанию — небо Gaia', () => {
@@ -9,6 +9,10 @@ describe('источник неба из окружения сборки', () =>
 
   it('VITE_SKY_SOURCE=cubemap — прежняя кубмапа', () => {
     expect(resolveBackgroundSource('cubemap')).toBe('cubemap')
+  })
+
+  it('в Vitest выбор неба не зависит от локального окружения разработчика', () => {
+    expect(background.background.source).toBe('gaia')
   })
 
   it('публичное демо собирается на небе Gaia: тайлы в бакете по манифесту облака', () => {

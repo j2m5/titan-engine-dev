@@ -1,0 +1,17 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.tools.tsbuildinfo",
+    "types": ["node", "vitest/globals"]
+  },
+  "include": [
+    "src/**/*.d.ts",
+    "types/*",
+    "tests/**/*",
+    "scripts/**/*",
+    "vite/**/*",
+    "vite.config.ts",
+    "playwright*.config.ts"
+  ],
+  "exclude": ["node_modules", "**/.superpowers/**", "**/.claude/**"]
+}
