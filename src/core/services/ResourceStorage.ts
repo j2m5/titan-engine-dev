@@ -9,9 +9,16 @@ class ResourceStorage {
   private readonly textureRevisions = new Map<string, number>()
   private readonly textureListeners = new Set<(key: string) => void>()
 
-  private notifyTextureChange(key: string): void {
+  private notifyTextureChange(key: string, releaseErrors?: unknown[]): void {
     this.textureRevisions.set(key, (this.textureRevisions.get(key) ?? 0) + 1)
-    for (const listener of this.textureListeners) listener(key)
+    for (const listener of this.textureListeners) {
+      try {
+        listener(key)
+      } catch (error) {
+        if (!releaseErrors) throw error
+        releaseErrors.push(error)
+      }
+    }
   }
 
   public getTextureSnapshot(key: string): CloudSourceStamp | undefined {
@@ -39,7 +46,7 @@ class ResourceStorage {
   }
 
   public getTexture(key: string): Texture | undefined {
-    return this._textures.where('name', key).first()
+    return this._textures.first(texture => texture.name === key)
   }
 
   /**
@@ -67,47 +74,43 @@ class ResourceStorage {
 
   /** Device loss invalidates GPU allocations, not source content or streaming residency. */
   public invalidateTextureGpuHandles(): void {
-    const textures = new Set<Texture>()
-    this._textures.each((texture: Texture) => {
-      textures.add(texture)
-    })
-    for (const texture of textures) disposeTextureGpuAllocation(texture)
+    for (const texture of new Set(this._textures)) disposeTextureGpuAllocation(texture)
   }
 
-  /**
-   * Диспоузит КАЖДУЮ текстуру с этим именем, а не только первую найденную.
-   *
-   * Реестр не гарантирует уникальность имени сам по себе — конкурентная
-   * загрузка одного пути двумя акторами одного цикла (см. `ResourceObserver.
-   * loadPath`, `pathLoads`) в принципе может оставить два объекта `Texture`
-   * под одним именем, если что-то в цепочке дедупликации однажды не
-   * сработает. Раньше `dispose()` вызывался только у первого совпадения по
-   * `getTexture`, а `reject` убирал из коллекции ВСЕ совпадения разом — вторая
-   * текстура выпадала из реестра недиспоузнутой и недостижимой: `deleteAllTextures()`
-   * при разборке сценария больше не мог её найти. Утечка ровно того ресурса,
-   * ради учёта которого существует эта арка.
-   */
   public deleteTexture(key: string): void {
-    if (!this.isExistsTexture(key)) return
-    this.notifyTextureChange(key)
-    this._textures.where('name', key).each((texture: Texture): void => {
-      texture.dispose()
-    })
-
-    this._textures = this._textures.reject((texture: Texture): boolean => texture.name === key)
+    const [removed, remaining] = this._textures.partition(texture => texture.name === key)
+    if (removed.isEmpty()) return
+    this._textures = remaining
+    this.releaseTextures(removed)
   }
 
   public deleteAllTextures(): void {
-    const keys = new Set<string>()
-    this._textures.each((texture: Texture): void => {
-      keys.add(texture.name)
-    })
-    for (const key of keys) this.notifyTextureChange(key)
-    this._textures.each((texture: Texture): void => {
-      texture.dispose()
-    })
-
+    const removed = this._textures
     this._textures = new Collection()
+    this.releaseTextures(removed)
+  }
+
+  /**
+   * Перед уведомлением исключаем записи из реестра. Подписчики синхронно
+   * освобождают заимствованные ссылки до первого dispose. За одним именем
+   * могут стоять разные текстуры и повторные ссылки на один объект.
+   */
+  private releaseTextures(removed: Collection<Texture>): void {
+    const textures = new Set(removed)
+    const keys = new Set<string>()
+    for (const texture of textures) keys.add(texture.name)
+    // Удалённые записи уже недоступны для повторной очистки. Сообщаем
+    // первую ошибку только после попытки освободить каждый объект.
+    const errors: unknown[] = []
+    for (const key of keys) this.notifyTextureChange(key, errors)
+    for (const texture of textures) {
+      try {
+        texture.dispose()
+      } catch (error) {
+        errors.push(error)
+      }
+    }
+    if (errors.length) throw errors[0]
   }
 
   public isExistsTexture(key: string): boolean {

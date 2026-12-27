@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeAll, afterAll, type MockInstance } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { CubeTexture, SRGBColorSpace, Texture } from 'three'
 import type { WebGLRenderer } from 'three'
 import { TextureProvider } from '@/core/textures/TextureProvider'
@@ -6,19 +6,6 @@ import { PlaceholderTexture } from '@/core/textures/PlaceholderTexture'
 import { BitmapTransport } from '@/core/textures/BitmapTransport'
 import { ImageBitmapStrategy } from '@/core/textures/strategies/ImageBitmapStrategy'
 import type { TextureLoadStrategy, TextureRequest } from '@/core/textures/types'
-
-/**
- * jsdom без node-canvas не умеет 2D-контекст (см. tests/textures/
- * PlaceholderTexture.spec.ts — тот же приём). Провал обычной текстуры в
- * TextureProvider.load() достаёт PlaceholderTexture.get(), которая без стаба
- * canvas.getContext('2d') упадёт на context.fillStyle.
- */
-const stubCanvas = (): HTMLCanvasElement =>
-  ({
-    width: 0,
-    height: 0,
-    getContext: () => ({ fillStyle: '', fillRect: () => undefined })
-  }) as unknown as HTMLCanvasElement
 
 function rendererSpy(): { renderer: WebGLRenderer; initTexture: ReturnType<typeof vi.fn> } {
   const initTexture = vi.fn()
@@ -47,16 +34,6 @@ function failingStrategy(error: Error): TextureLoadStrategy {
 }
 
 describe('TextureProvider', () => {
-  let createElementSpy: MockInstance | null = null
-
-  beforeAll(() => {
-    createElementSpy = vi.spyOn(document, 'createElement').mockReturnValue(stubCanvas())
-  })
-
-  afterAll(() => {
-    createElementSpy?.mockRestore()
-  })
-
   it('успех: возвращает текстуру с ok, применяет параметры и заливает в GPU', async () => {
     const { renderer, initTexture } = rendererSpy()
     const texture = new Texture()

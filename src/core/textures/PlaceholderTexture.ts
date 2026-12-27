@@ -1,4 +1,4 @@
-import { CanvasTexture, Texture } from 'three'
+import { DataTexture, type Texture } from 'three'
 
 /**
  * Разделяемая заглушка для текстур, которые не удалось загрузить.
@@ -16,9 +16,6 @@ import { CanvasTexture, Texture } from 'three'
 class PlaceholderTexture {
   private static texture: Texture | null = null
 
-  private static readonly SIZE: number = 64
-  private static readonly COLOR: string = '#cccccc'
-
   /** Identity check without allocating the lazy shared texture. */
   public static isShared(texture: Texture): boolean {
     return texture === this.texture
@@ -31,14 +28,8 @@ class PlaceholderTexture {
   }
 
   private static generate(): Texture {
-    const canvas: HTMLCanvasElement = document.createElement('canvas')
-    canvas.width = canvas.height = this.SIZE
-
-    const context: CanvasRenderingContext2D = canvas.getContext('2d')!
-    context.fillStyle = this.COLOR
-    context.fillRect(0, 0, this.SIZE, this.SIZE)
-
-    const texture: CanvasTexture = new CanvasTexture(canvas)
+    // Резервный путь должен работать и при недоступном 2D-контексте.
+    const texture = new DataTexture(new Uint8Array([0xcc, 0xcc, 0xcc, 0xff]), 1, 1)
     texture.name = '__placeholder__'
     texture.needsUpdate = true
 

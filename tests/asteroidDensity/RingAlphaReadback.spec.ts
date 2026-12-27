@@ -55,9 +55,14 @@ describe('readRingAlphaProfile: построение профиля из аль�
     expect(readRingAlphaProfile(texture, 100, 200)).toBeNull()
   })
 
-  it('2D-контекст недоступен (jsdom/страховка) → null, не исключение', () => {
-    // Без мока createElement: jsdom-канвас без node-canvas отдаёт null-контекст
-    expect(readRingAlphaProfile(fakeTexture({ width: 4, height: 4 }), 100, 200)).toBeNull()
+  it('возвращает null при недоступном 2D-контексте', () => {
+    const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    try {
+      expect(readRingAlphaProfile(fakeTexture({ width: 4, height: 4 }), 100, 200)).toBeNull()
+      expect(context).toHaveBeenCalledOnce()
+    } finally {
+      context.mockRestore()
+    }
   })
 
   it('альфа не выше alphaTest считается пустотой (семантика гейта 2D-кольца)', () => {

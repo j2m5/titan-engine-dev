@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach, beforeAll, afterAll, type MockInstance } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import { Scene, Texture } from 'three'
 import { ResourceObserver } from '@/core/services/ResourceObserver'
 import { TextureBudget } from '@/core/streaming/TextureBudget'
@@ -13,18 +13,6 @@ import { PlaceholderTexture } from '@/core/textures/PlaceholderTexture'
 
 const RESIDENT_PATH = 'stamp-parity/resident.jpg'
 const FAILING_PATH = 'stamp-parity/failing.jpg'
-
-/**
- * jsdom без node-canvas не умеет 2D-контекст (см. tests/textures/
- * PlaceholderTexture.spec.ts — тот же приём). PlaceholderTexture.get() без
- * стаба canvas.getContext('2d') упадёт на context.fillStyle.
- */
-const stubCanvas = (): HTMLCanvasElement =>
-  ({
-    width: 0,
-    height: 0,
-    getContext: () => ({ fillStyle: '', fillRect: () => undefined })
-  }) as unknown as HTMLCanvasElement
 
 function makeObserver(load: TextureProvider['load']): ResourceObserver {
   const sceneObserver = { subscribe: vi.fn() } as unknown as SceneObserver
@@ -55,16 +43,6 @@ function resource(path: string, extra: Partial<IResource> = {}): IResource {
  * поэтому он сохранён как есть; добавлен только зеркальный успешный случай.
  */
 describe('ResourceObserver — реестр после loadPrimaryTextures', () => {
-  let createElementSpy: MockInstance | null = null
-
-  beforeAll(() => {
-    createElementSpy = vi.spyOn(document, 'createElement').mockReturnValue(stubCanvas())
-  })
-
-  afterAll(() => {
-    createElementSpy?.mockRestore()
-  })
-
   afterEach(() => {
     resourceStorage.deleteAllTextures()
   })

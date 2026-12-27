@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, it, expect } from 'vitest'
-import { Color, Texture } from 'three'
+import { describe, it, expect } from 'vitest'
+import { Color } from 'three'
 import type { Actor } from '@/core/models/Actor'
 import { lightColorOf, lightTintOf, resolveLightTint } from '@/core/helpers/lightSource'
 import { buildStarPalette } from '@/core/materials/shaders/lib/helpers'
@@ -20,7 +20,6 @@ import {
   ringDustFunctions,
   ringDustRaymarchFunctions
 } from '@/core/materials/shaders/lib/chunks/RingDust'
-import { resourceStorage } from '@/core/services/ResourceStorage'
 import { withoutComments } from '../helpers/glsl'
 
 function star(temperature: number, data: object | null): Actor {
@@ -228,20 +227,7 @@ function ringActor(parent: Actor | null): Actor {
   } as unknown as Actor
 }
 
-/** `getTextureOrMake` промахом строит PlaceholderTexture (canvas 2d, недоступен в jsdom) — сеем ключи-заглушки. */
-function seedPlaceholderKeys(): void {
-  for (const name of ['', 'default.png', 'night.jpg']) {
-    const texture = new Texture()
-    texture.name = name
-    texture.image = { width: 4, height: 2 }
-    resourceStorage.addTexture(texture)
-  }
-}
-
 describe('проводка материалов: гейт USE_LIGHT_TINT и юниформ uLightColor', () => {
-  beforeEach(seedPlaceholderKeys)
-  afterEach(() => resourceStorage.deleteAllTextures())
-
   it.each([
     ['SphereSurfaceMaterial', (actor: Actor) => new SphereSurfaceMaterial(actor)],
     ['TerrainMaterial', (actor: Actor) => new TerrainMaterial(actor)]

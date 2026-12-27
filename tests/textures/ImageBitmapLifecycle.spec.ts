@@ -1,5 +1,5 @@
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { CanvasTexture, MeshBasicMaterial, Texture, type WebGLRenderer } from 'three'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { CanvasTexture, MeshBasicMaterial, type WebGLRenderer } from 'three'
 import { resourceStorage } from '@/core/services/ResourceStorage'
 import { ImageBitmapStrategy } from '@/core/textures/strategies/ImageBitmapStrategy'
 import { TextureProvider } from '@/core/textures/TextureProvider'
@@ -16,13 +16,8 @@ async function raster() {
 }
 
 describe('raster bitmap final ownership', () => {
-  let fallback: Texture
-  beforeAll(() => {
-    const create = vi.spyOn(document, 'createElement').mockReturnValue({
-      width: 0, height: 0, getContext: () => ({ fillStyle: '', fillRect: () => undefined })
-    } as unknown as HTMLCanvasElement)
-    try { fallback = PlaceholderTexture.get() } finally { create.mockRestore() }
-  })
+  const fallback = PlaceholderTexture.get()
+
   afterEach(() => {
     resourceStorage.deleteAllTextures()
     vi.restoreAllMocks()

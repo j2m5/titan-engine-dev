@@ -1,28 +1,13 @@
-import { describe, it, expect, vi, beforeAll, afterAll, type MockInstance } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { PlaceholderTexture } from '@/core/textures/PlaceholderTexture'
 import { resourceStorage } from '@/core/services/ResourceStorage'
 
-/**
- * jsdom без node-canvas не умеет 2D-контекст (см. tests/asteroidDensity/
- * RingAlphaReadback.spec.ts — тот же приём). Без стаба canvas.getContext('2d')
- * вернёт null и PlaceholderTexture.generate() упадёт на context.fillStyle.
- */
-const stubCanvas = (): HTMLCanvasElement =>
-  ({
-    width: 0,
-    height: 0,
-    getContext: () => ({ fillStyle: '', fillRect: () => undefined })
-  }) as unknown as HTMLCanvasElement
-
 describe('PlaceholderTexture', () => {
-  let createElementSpy: MockInstance | null = null
-
-  beforeAll(() => {
-    createElementSpy = vi.spyOn(document, 'createElement').mockReturnValue(stubCanvas())
-  })
-
-  afterAll(() => {
-    createElementSpy?.mockRestore()
+  it('создаёт непрозрачный серый пиксель без доступа к 2D-контексту', () => {
+    const texture = PlaceholderTexture.get()
+    expect(texture.image).toMatchObject({ width: 1, height: 1, data: new Uint8Array([204, 204, 204, 255]) })
+    expect(texture.name).toBe('__placeholder__')
+    expect(texture.version).toBeGreaterThan(0)
   })
 
   it('повторные обращения дают ОДИН И ТОТ ЖЕ объект', () => {
