@@ -1,0 +1,108 @@
+{
+  "date": "2026-12-27",
+  "scenario": "Solar system",
+  "report": "../project-audit-2026-12-27.md",
+  "environment": {
+    "platform": "Windows x64",
+    "browser": "Headless Chromium 156",
+    "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5070 Ti (0x00002C05) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "viewport": [
+      1280,
+      720
+    ],
+    "deviceScaleFactor": 1,
+    "build": "production",
+    "base": "/titan-engine/",
+    "sky": "gaia",
+    "localGzip": true,
+    "assetDelivery": "Playwright fulfilled S3 texture requests from the local archive."
+  },
+  "control": {
+    "base": "e80a5fe69d453dddff6c86eaf3a5f0f87d76ae9f",
+    "description": "The control restores these five modules from the base revision. All other code and dependencies match the updated build.",
+    "restored": [
+      "src/core/graphic/Postprocessing.ts",
+      "src/core/graphic/passes/TerminalEffectPasses.ts",
+      "src/core/renderables/Atmosphere/AtmosphereLUTGenerator.ts",
+      "src/core/renderables/DetailedRingStreamingSystem/impostors/impostorWarmup.ts",
+      "src/core/services/ProceduralSurfaceGenerator.ts"
+    ]
+  },
+  "timing": {
+    "unit": "ms",
+    "origin": "Click on Run Solar system",
+    "controls": "First DOM observation of the Search objects field",
+    "twoAnimationFrames": "Second requestAnimationFrame after controls appear",
+    "textureRequests": "S3 route interceptions by the time the measurement was collected, including streaming requests",
+    "textureBytes": "Sum of file sizes for the intercepted texture requests"
+  },
+  "series": {
+    "pairs": "Launches in recorded order. Each build starts a new process per pair. First and repeat use separate browser contexts in that process.",
+    "profile": "Separate runs with WebGL call instrumentation. Links and logs count linkProgram and getProgramInfoLog calls. Reads count readPixels calls. Times are sums of call durations in ms.",
+    "network": "Updated build in a single process. One warmup followed by five alternating pairs of fresh contexts. Shaping applies only to JS on the local server.",
+    "shaped": {
+      "latencyMs": 40,
+      "downloadBytesPerSecond": 1250000
+    },
+    "cold": "Warmup for the network series. Excluded from the local and shaped medians."
+  },
+  "deferredScripts": {
+    "control": [
+      {"file":"simulationRuntime-DxeKjmzt.js","bytes":1761231,"gzipBytes":624001},
+      {"file":"validateCloudConfig-zvJbzWD_.js","bytes":1028667,"gzipBytes":250277},
+      {"file":"sceneCloudShadowShader-D44Y8UHv.js","bytes":342684,"gzipBytes":103572},
+      {"file":"jupiterCloudProfile-eQwKDId8.js","bytes":1560,"gzipBytes":836}
+    ],
+    "updated": [
+      {"file":"simulationRuntime-pTnHKC-F.js","bytes":1761638,"gzipBytes":624175},
+      {"file":"validateCloudConfig-ixCBHx9a.js","bytes":1028339,"gzipBytes":250318},
+      {"file":"jupiterCloudProfile-eQwKDId8.js","bytes":1560,"gzipBytes":836},
+      {"file":"sceneCloudShadowShader-CUGw0dLS.js","bytes":342684,"gzipBytes":103572}
+    ]
+  },
+  "pairs": [
+    {"pair":1,"build":"control","launch":"first","lastJs":78.4,"webgl2":115.7,"canvas":3982.1,"controls":14218.3,"twoAnimationFrames":14242.7,"textureRequests":366,"textureBytes":186631953},
+    {"pair":1,"build":"control","launch":"repeat","lastJs":17.9,"webgl2":70.5,"canvas":1557.8,"controls":3341.2,"twoAnimationFrames":3364.1,"textureRequests":353,"textureBytes":179816209},
+    {"pair":1,"build":"updated","launch":"first","lastJs":84.1,"webgl2":117,"canvas":2158.7,"controls":7950.5,"twoAnimationFrames":7976,"textureRequests":350,"textureBytes":178243345},
+    {"pair":1,"build":"updated","launch":"repeat","lastJs":19.9,"webgl2":72.8,"canvas":1510.7,"controls":3300.8,"twoAnimationFrames":3322.4,"textureRequests":356,"textureBytes":181389073},
+    {"pair":2,"build":"updated","launch":"first","lastJs":19,"webgl2":66.2,"canvas":2029.2,"controls":7898.5,"twoAnimationFrames":7926.2,"textureRequests":356,"textureBytes":181389073},
+    {"pair":2,"build":"updated","launch":"repeat","lastJs":17.3,"webgl2":67.3,"canvas":1474.4,"controls":3230.8,"twoAnimationFrames":3258.5,"textureRequests":350,"textureBytes":178243345},
+    {"pair":2,"build":"control","launch":"first","lastJs":18.6,"webgl2":67,"canvas":4005.5,"controls":14383.7,"twoAnimationFrames":14417.4,"textureRequests":361,"textureBytes":184010513},
+    {"pair":2,"build":"control","launch":"repeat","lastJs":18.6,"webgl2":71.8,"canvas":1627.6,"controls":3355.3,"twoAnimationFrames":3379.2,"textureRequests":362,"textureBytes":184534801},
+    {"pair":3,"build":"control","launch":"first","lastJs":17.4,"webgl2":70,"canvas":3840.9,"controls":14155,"twoAnimationFrames":14180.1,"textureRequests":373,"textureBytes":190301969},
+    {"pair":3,"build":"control","launch":"repeat","lastJs":17.3,"webgl2":72.1,"canvas":1581.5,"controls":3271.7,"twoAnimationFrames":3303.1,"textureRequests":354,"textureBytes":180340497},
+    {"pair":3,"build":"updated","launch":"first","lastJs":17.6,"webgl2":70.5,"canvas":2132,"controls":7673.4,"twoAnimationFrames":7699,"textureRequests":356,"textureBytes":181389073},
+    {"pair":3,"build":"updated","launch":"repeat","lastJs":16.9,"webgl2":67.5,"canvas":1472.3,"controls":3246,"twoAnimationFrames":3276.9,"textureRequests":364,"textureBytes":185583377},
+    {"pair":4,"build":"updated","launch":"first","lastJs":17.3,"webgl2":68.6,"canvas":2114.3,"controls":7712.8,"twoAnimationFrames":7737.6,"textureRequests":354,"textureBytes":180340497},
+    {"pair":4,"build":"updated","launch":"repeat","lastJs":17.8,"webgl2":67.6,"canvas":1548.2,"controls":3227.1,"twoAnimationFrames":3249.2,"textureRequests":359,"textureBytes":182961937},
+    {"pair":4,"build":"control","launch":"first","lastJs":19.3,"webgl2":76.3,"canvas":3806.3,"controls":13928.5,"twoAnimationFrames":13951.9,"textureRequests":358,"textureBytes":182437649},
+    {"pair":4,"build":"control","launch":"repeat","lastJs":17.9,"webgl2":74.7,"canvas":1644.8,"controls":3368.9,"twoAnimationFrames":3400.3,"textureRequests":363,"textureBytes":185059089}
+  ],
+  "profile": [
+    {"build":"control","process":1,"launch":"first","controls":14935.7,"links":42,"logs":42,"logTime":11764,"reads":4,"readTime":554.1},
+    {"build":"control","process":1,"launch":"repeat","controls":3358.5,"links":42,"logs":42,"logTime":217.5,"reads":4,"readTime":570.5},
+    {"build":"control","process":2,"launch":"first","controls":14678.9,"links":42,"logs":42,"logTime":11561.5,"reads":4,"readTime":503.4},
+    {"build":"control","process":2,"launch":"repeat","controls":3359.6,"links":42,"logs":42,"logTime":229.5,"reads":4,"readTime":550.8},
+    {"build":"control","process":3,"launch":"first","controls":14372.2,"links":42,"logs":42,"logTime":11341.3,"reads":4,"readTime":533.7},
+    {"build":"control","process":3,"launch":"repeat","controls":3365.2,"links":42,"logs":42,"logTime":238.3,"reads":4,"readTime":576.3},
+    {"build":"updated","process":1,"launch":"first","controls":7965.7,"links":42,"logs":42,"logTime":4818.2,"reads":4,"readTime":513.2},
+    {"build":"updated","process":1,"launch":"repeat","controls":3301.4,"links":42,"logs":42,"logTime":145.4,"reads":4,"readTime":559.8},
+    {"build":"updated","process":2,"launch":"first","controls":8050.6,"links":42,"logs":42,"logTime":4984.5,"reads":4,"readTime":549},
+    {"build":"updated","process":2,"launch":"repeat","controls":3287.9,"links":42,"logs":42,"logTime":128.4,"reads":4,"readTime":581.9},
+    {"build":"updated","process":3,"launch":"first","controls":7973.5,"links":42,"logs":42,"logTime":4899.6,"reads":4,"readTime":532},
+    {"build":"updated","process":3,"launch":"repeat","controls":3312.4,"links":42,"logs":42,"logTime":152.4,"reads":4,"readTime":558.2}
+  ],
+  "network": [
+    {"mode":"cold","lastJs":81.6,"webgl2":116.3,"canvas":2214.9,"controls":8092.2,"twoAnimationFrames":8118.2,"textureRequests":352,"textureBytes":179291921},
+    {"mode":"local","lastJs":19.2,"webgl2":72.5,"canvas":1540.1,"controls":3198.6,"twoAnimationFrames":3228,"textureRequests":356,"textureBytes":181389073},
+    {"mode":"shaped","lastJs":874.7,"webgl2":906.4,"canvas":2363.5,"controls":4044,"twoAnimationFrames":4069,"textureRequests":355,"textureBytes":180864785},
+    {"mode":"local","lastJs":19.1,"webgl2":68.6,"canvas":1525.5,"controls":3290.2,"twoAnimationFrames":3315,"textureRequests":358,"textureBytes":182437649},
+    {"mode":"shaped","lastJs":873.6,"webgl2":905.7,"canvas":2376.8,"controls":4041.7,"twoAnimationFrames":4071.1,"textureRequests":360,"textureBytes":183486225},
+    {"mode":"local","lastJs":19.4,"webgl2":68.5,"canvas":1506.7,"controls":3184.8,"twoAnimationFrames":3209,"textureRequests":354,"textureBytes":180340497},
+    {"mode":"shaped","lastJs":863.6,"webgl2":896.1,"canvas":2342.4,"controls":4028.4,"twoAnimationFrames":4055.2,"textureRequests":356,"textureBytes":181389073},
+    {"mode":"local","lastJs":17.4,"webgl2":68,"canvas":1525.7,"controls":3207.1,"twoAnimationFrames":3233.6,"textureRequests":354,"textureBytes":180340497},
+    {"mode":"shaped","lastJs":858.9,"webgl2":894,"canvas":2316.4,"controls":3985.4,"twoAnimationFrames":4009.5,"textureRequests":360,"textureBytes":183486225},
+    {"mode":"local","lastJs":18.3,"webgl2":75.5,"canvas":1608.3,"controls":3303.5,"twoAnimationFrames":3328.2,"textureRequests":362,"textureBytes":184534801},
+    {"mode":"shaped","lastJs":869.5,"webgl2":905.2,"canvas":2396.6,"controls":4092.3,"twoAnimationFrames":4122.3,"textureRequests":362,"textureBytes":184534801}
+  ]
+}

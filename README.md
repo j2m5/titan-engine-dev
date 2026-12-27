@@ -40,7 +40,9 @@ npm run build
 npm run preview
 ```
 
-`npm test` runs typecheck and starts Vitest in watch mode; add `-- --run` to run once in CI or a terminal. The optional `npm run test:perf` checks performance budgets and is timing sensitive, so run it separately from correctness checks.
+`npm run typecheck` uses `tsc -b` to check two projects. [tsconfig.app.json](tsconfig.app.json) checks the browser code and database without Node or Vitest globals. [tsconfig.tools.json](tsconfig.tools.json) covers tests, scripts, Vite and Playwright configuration.
+
+`npm test` runs typecheck and starts Vitest in watch mode. Add `-- --run` for a single run. Vitest pins the sky to Gaia and uses a local test storage configuration independently of your development `.env`. The optional `npm run test:perf` checks performance budgets and is timing sensitive, so run it separately from correctness checks.
 
 ### Rebuilding the Google Sans webfont
 
@@ -81,6 +83,8 @@ Do not replace `public/images`; it contains tracked application images. Texture,
 ```sh
 npm run cloud:manifest -- --check
 ```
+
+With `VITE_FS_DRIVER=local`, the production build copies the linked archive into `dist/images/textures` for local preview. With `VITE_FS_DRIVER=s3`, the [Vite plugin](vite/cloudPublicAssetsPlugin.ts) skips that directory even when the link points to a disconnected drive. Both builds include the scenario images and license notices. Files imported directly by application modules, including the optional generated cloud coverage maps, still follow Vite's normal asset pipeline.
 
 `npm run fetch:gaia-sky` downloads only the Gaia sky files into `public/images/textures/sky/gaia`; it does not fetch planetary resources. The Gaia sky map is by Eric Bruneton and is built from ESA Gaia DR2 and Tycho-2 catalogues; it is used with the author's permission for non-commercial purposes. For S3 mode, configure a readable endpoint and bucket with CORS that permits requests from the app.
 
@@ -182,7 +186,9 @@ The report records the actual browser-side storage configuration and successful 
 
 This starts a separate local server on port 8093 and uses the browser's native GPU at 1280×720, DPR 1. It warms Solar system, Sagittarius A* and Alkaid once, then repeats six rounds with a ten-second camera orbit per scenario (18 measured scenario runs). This is an opt-in development-build measurement; it is not part of deployment CI. Missing assets or browser errors fail it instead of recording placeholder scenes as successful measurements.
 
-The command writes `benchmark-results/scenario-soak.json` even if measurement setup or a run fails. The report includes environment, startup times, frame interval p50/p95/p99/max, active and post-teardown resource counts, JS heap after explicit GC, request counts, warnings and failed requests. Warmup rows are separate from per-scenario summaries. The run asserts reuse of one renderer, context and canvas, and rejects software-rendering fallback. Counts are not VRAM bytes; persistent Gaia/renderer caches remain between scenarios. Compare warmed rows for the same scenario and hardware before concluding there is a leak or performance regression. No universal FPS threshold is imposed.
+The command writes `benchmark-results/scenario-soak.json` even if measurement setup or a run fails. The report includes environment, startup times, frame interval p50/p95/p99/max, active and post-teardown resource counts, JS heap after explicit GC, request counts, warnings and failed requests. Warmup rows are separate from per-scenario summaries. The run requires a native GPU and reuse of one renderer, context and canvas. On return to the menu, it checks that terrain and water groups have unregistered and the ring dust console has released the scene.
+
+The resource counters measure objects. Persistent Gaia and renderer caches can remain between scenarios. Compare warmed rows for the same scenario and hardware before concluding there is a leak or performance regression. No universal FPS threshold is imposed.
 
 For isolated nebula GPU timings, run `npm run benchmark:nebula` (set `TITAN_BROWSER_CHANNEL=chrome` to use installed Chrome). This uses native WebGL2 elapsed queries around the production depth-volume pass at 1920×1080, DPR 1. It compares full/half/quarter resolution, temporal accumulation, primary steps and self-shadow steps on W26, Alkaid and both Crab layers, in close and inside views. It requires the native timer extension and rejects software rendering. It does not need downloaded texture assets.
 
@@ -203,9 +209,9 @@ The first screen loads independently of the simulation runtime. Its production b
 
 ## Data editor
 
-The data editor is available in development mode only. Saves made there go through the Vite development server and update files in `storage/database`; the production preview and GitHub Pages build have no save API. Review and back up edited database files before committing them.
+The data editor is available in development mode only. Saves go through the Vite development server and update files in `storage/database`. The production build excludes the editor client, and the production preview and GitHub Pages deployment have no save API. Review and back up edited database files before committing them.
 
-See the [project audit](docs/project-audit-2026-10-15.md) for findings and remediation status.
+The [December audit](docs/project-audit-2026-12-27.md) covers scene teardown, GPU checks, the editor, TypeScript and the production build. The [October audit](docs/project-audit-2026-10-15.md) records the earlier validation and save-path changes.
 
 ## Data sources
 
