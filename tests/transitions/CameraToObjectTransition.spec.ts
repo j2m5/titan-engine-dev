@@ -106,10 +106,7 @@ function rig(): Rig {
       controls as unknown as AstroControls
     )
   const run = async (name: string): Promise<void> => {
-    const instance = command()
-
-    instance.model = objects.get(name)!.model!
-    await instance.handle()
+    command().handle({ model: objects.get(name)!.model! })
   }
 
   return { run, camera: camera as Rig['camera'], notifications, renderCamera, records, controls, scene, objects }

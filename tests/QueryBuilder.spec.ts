@@ -158,6 +158,34 @@ describe('QueryBuilder — баг #2: limit(0) возвращает пустую
   })
 })
 
+describe('Memoquent — размер группы и границы страниц', () => {
+  it.each([0, -1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])(
+    'отклоняет недопустимый размер %s даже на пустой выборке',
+    size => {
+      // Пустая выборка делает регрессию шага 0 безопасной для самого теста.
+      const empty = User.query().where({ id: 999 })
+      expect(() => empty.get().chunk(size)).toThrow(RangeError)
+      expect(() => empty.paginate(1, size)).toThrow(RangeError)
+    }
+  )
+
+  it('chunk сохраняет порядок и методы коллекции моделей в неполной последней группе', () => {
+    const users = User.query().orderBy('id').get()
+    expect(users.chunk(2).map(group => group.pluck('id'))).toEqual([[1, 2], [3, 4], [5]])
+    expect(users.count()).toBe(5)
+  })
+
+  it.each([NaN, Infinity, 1.5])('отклоняет некорректный номер страницы %s', page => {
+    expect(() => User.query().paginate(page, 2)).toThrow(RangeError)
+  })
+
+  it('сохраняет переход на ближайшую страницу для целых номеров вне диапазона', () => {
+    const query = User.query().orderBy('id')
+    expect(query.paginate(0, 2).data.pluck('id')).toEqual([1, 2])
+    expect(query.paginate(99, 2).data.pluck('id')).toEqual([5])
+  })
+})
+
 describe('QueryBuilder — paginate согласован с фильтрами', () => {
   it('total и lastPage считаются по отфильтрованному набору', () => {
     const result = User.query().whereIn('role', ['editor', 'viewer']).paginate(1, 2)
@@ -253,6 +281,13 @@ describe('QueryBuilder — глобальные скоупы', () => {
 
     expect(User.query().withoutGlobalScope('not_deleted').count()).toBe(5)
     expect(User.query().withoutGlobalScope('not_deleted').get().pluck('id')).toContain(3)
+  })
+
+  it('снимает скоуп после чтения, сохраняя собственные фильтры, порядок и границы запроса', () => {
+    User.addGlobalScope('not_deleted', new NotDeletedScope())
+    const query = User.query().where({ role: 'editor' }).orderByDesc('id').limit(1)
+    expect(query.pluck('id')).toEqual([2])
+    expect(query.withoutGlobalScope('not_deleted').pluck('id')).toEqual([3])
   })
 
   it('скоуп комбинируется с пользовательскими фильтрами через AND', () => {

@@ -51,10 +51,9 @@ export async function checkMovingTargetFlight(): Promise<unknown> {
   const flight = new CameraToObjectTransition(observer, controller, {
     dispatch: notification => { notifications.push(notification.message); complete?.() }
   }, { close: () => {} }, renderCamera, controls as unknown as AstroControls)
-  flight.model = model
   const timers: ReturnType<typeof setTimeout>[] = []
   try {
-    await flight.handle()
+    flight.handle({ model })
     const followStoppedAtStart = controller.followTarget === null
     timers.push(setTimeout(() => { target.position.set(3000, 2000, -10000) }, 700))
     timers.push(setTimeout(() => { target.position.set(5000, -3000, -11000) }, 3500))
@@ -80,13 +79,12 @@ export async function checkMovingTargetFlight(): Promise<unknown> {
     node.position.set(10000, 0, 0)
     scene.add(node)
     observer.refreshObservableObjects()
-    flight.model = comet
     clearTimeout(timeout)
     const arrived = new Promise<void>((resolve, reject) => {
       complete = resolve
       timeout = setTimeout(() => reject(new Error('Comet flight did not complete')), 12000)
     })
-    await flight.handle()
+    flight.handle({ model: comet })
     if (controller.followTarget) throw new Error('Follow started before arrival')
     timers.push(setTimeout(() => { node.position.set(12000, 30, -40) }, 4400))
     await arrived

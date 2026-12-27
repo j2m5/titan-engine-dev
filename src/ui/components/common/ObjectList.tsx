@@ -1,4 +1,4 @@
-import { JSX, KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from 'react'
+import { JSX, KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { observer } from 'mobx-react-lite'
 import type { Object3D } from 'three'
 import { useInjection } from '@/ui/hooks/useInjection'
@@ -47,9 +47,6 @@ function isSearchHotkey(event: KeyboardEvent): boolean {
 }
 
 const ObjectList = observer(() => {
-  const filter = (actor: Actor): boolean =>
-    OBSERVED_TYPES.includes(actor.category!.attributes.alias!)
-
   const sceneManager = useInjection(Tokens.SceneManager)
   const scene = useInjection(Tokens.Scene)
 
@@ -70,18 +67,22 @@ const ObjectList = observer(() => {
     return (): void => document.removeEventListener('keydown', onKeyDown)
   }, [])
 
-  const actors: Actor[] = Actor.query()
-    .where({ parentId: engineStore.scenario?.rootId })
-    .get()
-    .expand()
-    .filter(filter)
-    .sortBy('id')
-    .toArray()
+  // Каталог стабилен в пределах сценария. Узлы сцены, напротив, могут заменяться во время полёта.
+  const scenario = engineStore.scenario
+  const objects = useMemo(() => {
+    if (!scenario) return []
+    return Actor.query()
+      .where({ parentId: scenario.rootId })
+      .get()
+      .expand()
+      .sortBy('id')
+      .map(actor => ({ actor, alias: actor.category?.getAttribute('alias') ?? '' }))
+      .filter(({ alias }) => OBSERVED_TYPES.includes(alias))
+      .toArray()
+  }, [scenario])
+  const visible = filterByName(objects, query, ({ actor }) => actor.getAttribute('name', ''))
 
-  const visible: Actor[] = filterByName(actors, query, (actor: Actor): string => actor.getAttribute('name', ''))
-
-  const icon = (actor: Actor): JSX.Element => {
-    const alias = actor.category!.attributes.alias
+  const icon = (alias: string): JSX.Element => {
     if (alias === 'comet') return <MeteorIcon size={24} />
     return alias === 'planet' ? <PlanetIcon size={24} /> : <SunIcon size={24} />
   }
@@ -99,7 +100,7 @@ const ObjectList = observer(() => {
    */
   const handleSearchKey = (event: ReactKeyboardEvent<HTMLInputElement>): void => {
     if (event.key === 'Enter') {
-      const first: Actor | undefined = visible[0]
+      const first = visible[0]?.actor
 
       if (!first) return
 
@@ -131,11 +132,10 @@ const ObjectList = observer(() => {
     if (target) cameraStore.toggleFollow(target)
   }
 
-  const isFollowing = (actor: Actor): boolean => {
-    const target = findObjectByActorId(scene, actor.getAttribute('id'))
-
-    return target !== undefined && cameraStore.currentTarget === target
-  }
+  // Проверяем только текущую цель. При замене узла тот же id может перейти новому объекту.
+  const target = cameraStore.currentTarget
+  const targetId = target?.model?.getAttribute('id')
+  const followedId = target && findObjectByActorId(scene, targetId) === target ? targetId : null
 
   return (
     <TitanList
@@ -152,8 +152,8 @@ const ObjectList = observer(() => {
       }
     >
       {visible.length === 0 && <TitanListItem>No matches</TitanListItem>}
-      {visible.map((actor: Actor) => (
-        <TitanListItem key={actor.attributes.id} icon={icon(actor)} onClick={() => handleSelect(actor)}>
+      {visible.map(({ actor, alias }) => (
+        <TitanListItem key={actor.attributes.id} icon={icon(alias)} onClick={() => handleSelect(actor)}>
           <TitanFlex align="center" justify="between" width="100%">
             <div>{actor.attributes.name!}</div>
             <div style={{ justifySelf: 'start' }}>
@@ -170,12 +170,12 @@ const ObjectList = observer(() => {
                 <InfoIcon size={20} weight={bodyInfoStore.isOpen(actor) ? 'fill' : 'regular'} />
               </TitanIconButton>
               <TitanIconButton
-                title={isFollowing(actor) ? 'Stop following' : 'Follow'}
+                title={followedId === actor.attributes.id ? 'Stop following' : 'Follow'}
                 height="auto"
                 width="auto"
                 onClick={() => handleFollow(actor)}
               >
-                <CrosshairIcon size={20} weight={isFollowing(actor) ? 'fill' : 'regular'} />
+                <CrosshairIcon size={20} weight={followedId === actor.attributes.id ? 'fill' : 'regular'} />
               </TitanIconButton>
               <TitanIconButton
                 title="Fly to"
@@ -183,7 +183,7 @@ const ObjectList = observer(() => {
                 width="auto"
                 onClick={event => {
                   // Комета получает сопровождение автоматически, прицел закрывает струи.
-                  if (actor.category?.attributes.alias === 'comet') event.stopPropagation()
+                  if (alias === 'comet') event.stopPropagation()
                   void handleMove(actor)
                 }}
               >

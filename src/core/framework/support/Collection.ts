@@ -148,6 +148,9 @@ class Collection<T, TShape = T> implements Iterable<T> {
   }
 
   public chunk(size: number): this[] {
+    if (!Number.isSafeInteger(size) || size <= 0) {
+      throw new RangeError('Collection.chunk: size must be a positive safe integer')
+    }
     const chunks: this[] = []
 
     for (let i = 0; i < this.items.length; i += size) {

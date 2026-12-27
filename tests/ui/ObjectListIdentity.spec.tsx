@@ -14,7 +14,7 @@ let container: HTMLDivElement
 let root: Root
 let fixture: ReturnType<typeof createObjectListFixture>
 let controller: CameraController
-let originalActors: unknown
+let originalActors: unknown[]
 let first: Group
 let second: Group
 
@@ -24,7 +24,7 @@ function nodeFor(actor: Actor): Group {
 
 beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
-  originalActors = database.get('actors')
+  originalActors = database.get('actors')!
   const earth = Actor.find(7)!
   const actors = [7001, 7002].map((id) => new Actor({ ...earth.attributes, id, parentId: 7000, name: 'Twin' }))
 

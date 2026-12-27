@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { ScenarioContext } from '@/core/scenario/ScenarioContext'
-import { ScenarioConfig } from '@/config/scenarios'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { ScenarioContext, scenarioContext } from '@/core/scenario/ScenarioContext'
+import { ScenarioConfig, Scenarios } from '@/config/scenarios'
+import { Actor } from '@/core/models/Actor'
 
 const makeScenario = (rootId: number): ScenarioConfig => ({ rootId }) as ScenarioConfig
 
@@ -57,21 +58,25 @@ describe('ScenarioContext', () => {
   })
 })
 
-import { scenarioContext } from '@/core/scenario/ScenarioContext'
-import { Actor } from '@/core/models/Actor'
-
 describe('Actor + ScenarioScope (без UI)', () => {
   beforeEach(() => scenarioContext.set(null))
+  afterEach(() => scenarioContext.set(null))
 
   it('без активного сценария скоуп не ограничивает выборку', () => {
     scenarioContext.set(null)
     expect(Actor.query().get().count()).toBe(Actor.query().withoutGlobalScopes().get().count())
   })
 
-  it('с активным сценарием выборка сужается до его поддерева', () => {
-    scenarioContext.set(makeScenario(/* реальный rootId из БД */ 1))
-    const scoped = Actor.query().get().count()
-    const all = Actor.query().withoutGlobalScopes().get().count()
-    expect(scoped).toBeLessThanOrEqual(all)
+  it('повторное чтение запроса учитывает смену и сброс сценария', () => {
+    const [first, second] = Scenarios
+    const roots = [first.rootId, second.rootId]
+    const query = Actor.query().whereIn('id', roots).orderBy('id')
+
+    scenarioContext.set(first)
+    expect(query.pluck('id')).toEqual([first.rootId])
+    scenarioContext.set(second)
+    expect(query.pluck('id')).toEqual([second.rootId])
+    scenarioContext.set(null)
+    expect(query.pluck('id')).toEqual([...roots].sort((a, b) => a - b))
   })
 })

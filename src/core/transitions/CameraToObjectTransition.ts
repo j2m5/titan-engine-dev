@@ -11,7 +11,6 @@ import { NotificationSink } from '@/core/ports/NotificationSink'
 import { MenuController } from '@/core/ports/MenuController'
 import { AstroControls } from '@/core/libs/AstroControls'
 
-/** Форма аргументов execute(); не связана с типами Command — экспорт только чтобы не считаться мёртвым кодом. */
 export interface CameraToObjectTransitionArgs {
   model: Actor
 }
@@ -66,9 +65,7 @@ export function liveFlightTarget(observer: SceneObserver, actorId: number): Obje
   })
 }
 
-class CameraToObjectTransition extends Command {
-  declare public model: Actor
-
+class CameraToObjectTransition extends Command<void, CameraToObjectTransitionArgs> {
   private static active: ActiveFlight | null = null
 
   /**
@@ -99,14 +96,14 @@ class CameraToObjectTransition extends Command {
     super()
   }
 
-  public handle(): Promise<void> | void {
-    const actorId: number = this.model.getAttribute('id')!
-    const name: string = this.model.attributes.name!
+  public handle({ model }: CameraToObjectTransitionArgs): void {
+    const actorId: number = model.getAttribute('id')!
+    const name: string = model.attributes.name!
     const initial = liveFlightTarget(this.sceneObserver, actorId)
     if (!initial) return
     let target: Object3D = initial
     const targetPosition = target.getWorldPosition(new Vector3())
-    const category = this.model.category?.getAttribute('alias')
+    const category = model.category?.getAttribute('alias')
     const isComet = category === 'comet'
     // Сопровождение из списка привязано к орбитальному узлу.
     const anchor = (): Object3D => target.parent?.model?.getAttribute('id') === actorId ? target.parent : target
@@ -115,8 +112,8 @@ class CameraToObjectTransition extends Command {
       this.camera.setFollowTarget(anchor(), Math.min(this.camera.speed, COMET_ARRIVAL.speedKmS))
     }
     const offset: number = category === 'blackHole'
-      ? new BlackHoleParameters(this.model).simulationRadiusUnits * 1.3
-      : toThreeJSUnits(this.model.physicalObject!.getAttribute('radius')!) * (isComet ? COMET_ARRIVAL.radii : 3)
+      ? new BlackHoleParameters(model).simulationRadiusUnits * 1.3
+      : toThreeJSUnits(model.physicalObject!.getAttribute('radius')!) * (isComet ? COMET_ARRIVAL.radii : 3)
     const cameraPosition: Vector3 = this.renderCamera.getWorldPosition(new Vector3())
     const forward: Vector3 = this.renderCamera.getWorldDirection(new Vector3())
     const toTarget: Vector3 = targetPosition.clone().sub(cameraPosition)
@@ -172,7 +169,7 @@ class CameraToObjectTransition extends Command {
       arrivalOffset.setLength(offset)
       travelStarted = true
     }
-    const normal = isComet ? new KeplerianModel(this.model).getNormalVector() : null
+    const normal = isComet ? new KeplerianModel(model).getNormalVector() : null
     const arc = new Quaternion()
     const heading = new Vector3()
     const placeCamera = (progress: number): void => {

@@ -2,7 +2,7 @@ import { act } from 'react'
 import { runInAction } from 'mobx'
 import { createRoot, type Root } from 'react-dom/client'
 import type { ScenarioConfig } from '@/config/scenarios'
-import type { Actor } from '@/core/models/Actor'
+import { Actor } from '@/core/models/Actor'
 import { createObjectListFixture } from './objectListFixture'
 
 import ObjectList from '@/ui/components/common/ObjectList'
@@ -83,6 +83,29 @@ describe('ObjectList: поиск по объектам', () => {
     expect(all).toBeGreaterThan(1)
     expect(rowCount()).toBe(1)
     expect(container.textContent).toContain('Mars')
+  })
+
+  it('поиск без текущей цели фильтрует готовый список без новых обходов базы и сцены', () => {
+    const source = vi.spyOn(Actor.prototype, 'source')
+    const readModel = vi.fn(() => undefined)
+    Object.defineProperty(fixture.scene, 'model', { get: readModel, configurable: true })
+
+    type('m')
+    type('ma')
+    type('mar')
+    type('mars')
+
+    expect(container.textContent).toContain('Mars')
+    expect({ database: source.mock.calls.length, scene: readModel.mock.calls.length }).toEqual({ database: 0, scene: 0 })
+  })
+
+  it('обновляет список при смене сценария в открытом окне', () => {
+    expect(container.textContent).toContain('Mars')
+    act(() => runInAction(() => {
+      engineStore.scenario = { rootId: 42 } as ScenarioConfig
+    }))
+    expect(container.textContent).toContain('Sgr A*')
+    expect(container.textContent).not.toContain('Mars')
   })
 
   it('нет совпадений — строка «No matches»', () => {

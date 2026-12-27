@@ -1,4 +1,6 @@
-import { Container, Newable } from '@/core/framework/container/Container'
+import type { Container, Newable } from '@/core/framework/container/Container'
+
+type NoArgs = Record<string, never>
 
 /**
  * Базовый класс команды.
@@ -6,31 +8,28 @@ import { Container, Newable } from '@/core/framework/container/Container'
  * на контейнер, и это осознанный компромисс: статический Command.execute()
  * по определению не может получить зависимости через конструктор.
  */
-abstract class Command<TResult = void> {
+abstract class Command<TResult = void, TArgs extends object = NoArgs> {
   private static container: Container | null = null
 
   protected constructor() {}
 
-  public abstract handle(): Promise<TResult> | TResult
+  public abstract handle(args: TArgs): Promise<TResult> | TResult
 
   /** Вызывается один раз при бутстрапе приложения */
   public static bindContainer(container: Container): void {
     Command.container = container
   }
 
-  public static async execute<TArgs extends object = object, TResult = void>(
-    this: Newable<Command<TResult>>,
-    args: TArgs
+  /** Форму входных данных задаёт обработчик команды. Зависимости остаются у контейнера. */
+  public static async execute<TArgs extends object = NoArgs, TResult = void>(
+    this: Newable<Command<TResult, TArgs>>,
+    args: NoInfer<TArgs>
   ): Promise<TResult> {
     if (!Command.container) {
       throw new Error('Command container is not set. Call Command.bindContainer() during bootstrap.')
     }
 
-    const instance: Command<TResult> = Command.container.get(this)
-
-    Object.assign(instance, args)
-
-    return instance.handle()
+    return Command.container.get(this).handle(args)
   }
 }
 

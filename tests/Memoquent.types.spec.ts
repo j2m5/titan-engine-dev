@@ -69,6 +69,10 @@ class ThingWithRelations extends Model<IThing> {
     return this.hasMany(Part, { foreignKey: 'thingId' })
   }
 
+  public get firstPart(): Part | null {
+    return this.hasOne(Part, { foreignKey: 'thingId' })
+  }
+
   public get typoParts(): ModelCollection<Part> {
     // @ts-expect-error — 'thingID' отсутствует в IPart
     return this.hasMany(Part, { foreignKey: 'thingID' })
@@ -130,6 +134,26 @@ describe('QueryBuilder — типизация связей и полей', () =>
     expect(Thing.query().whereHas('parts').get().pluck('id')).toEqual([2])
     expect(Thing.query().whereDoesntHave('parts').get().pluck('id')).toEqual([1])
     expect(Thing.query().count()).toBe(2)
+  })
+
+  it('фильтр whereHas знает поля модели из коллекции', () => {
+    const query = Thing.query().whereHas('parts', parts => {
+      expectTypeOf(parts).toEqualTypeOf<ModelCollection<Part>>()
+      // @ts-expect-error — поле родительской модели отсутствует в IPart
+      parts.pluck('weight')
+      return parts.where('name', 'nut')
+    })
+    expect(query.pluck('id')).toEqual([2])
+  })
+
+  it('фильтр whereDoesntHave получает коллекцию и для связи с одной моделью или null', () => {
+    const query = ThingWithRelations.query().whereDoesntHave('firstPart', parts => {
+      expectTypeOf(parts).toEqualTypeOf<ModelCollection<Part>>()
+      // @ts-expect-error — поле thingId числовое
+      parts.where('thingId', '2')
+      return parts.where('name', 'bolt')
+    })
+    expect(query.pluck('id')).toEqual([1])
   })
 
   it('whereIn проверяет тип значений по полю', () => {

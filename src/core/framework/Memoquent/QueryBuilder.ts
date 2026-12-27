@@ -17,11 +17,8 @@ export type RelationKeys<TM> = {
   [K in keyof TM]: TM[K] extends ModelCollection<Model<object>> | Model<object> | null ? K : never
 }[keyof TM]
 
-type WhereHas<TModel> = {
-  relation: RelationKeys<TModel>
-  callback?: (collection: ModelCollection<Model<object>>) => ModelCollection<Model<object>>
-  negate?: boolean
-}
+type RelatedModel<T> = T extends ModelCollection<infer Related> ? Related : Extract<T, Model<object>>
+type RelationFilter<T> = (related: ModelCollection<RelatedModel<T>>) => ModelCollection<RelatedModel<T>>
 
 type WhereIn<TData, K extends keyof TData = keyof TData> = {
   field: K
@@ -42,7 +39,7 @@ type WhereBetween<TData, K extends keyof TData = keyof TData> = {
 
 class QueryBuilder<TData extends object, TModel extends Model<TData>> {
   private _conditions?: Partial<TData>
-  private _whereHas: WhereHas<TModel>[] = []
+  private _whereHas: Array<(model: TModel) => boolean> = []
   private _whereIn: WhereIn<TData>[] = []
   private _whereNull: WhereNull<TData>[] = []
   private _whereBetween: WhereBetween<TData>[] = []
@@ -55,23 +52,29 @@ class QueryBuilder<TData extends object, TModel extends Model<TData>> {
 
   public constructor(private modelClass: ModelConstructor<TData, TModel>) {}
 
-  private applyGlobalScopes(): void {
-    if (this.scopesApplied) return
-    this.scopesApplied = true
-
+  /** Скоупы зависят от текущего сценария. Применяем их только к копии на время чтения. */
+  private applyGlobalScopes(): QueryBuilder<TData, TModel> {
     const scopes = this.modelClass.getGlobalScopes()
+    if (this.scopesApplied || !scopes.size) return this
+
+    const scoped = new QueryBuilder(this.modelClass)
+    scoped.scopesApplied = true
+    scoped._conditions = this._conditions
+    scoped._whereHas = this._whereHas.slice()
+    scoped._whereIn = this._whereIn.slice()
+    scoped._whereNull = this._whereNull.slice()
+    scoped._whereBetween = this._whereBetween.slice()
+    scoped._limit = this._limit
+    scoped._offset = this._offset
+    scoped._orderBy = this._orderBy
 
     scopes.forEach((scope: Scope<object, Model<object>>, name: string): void => {
       if (!this.removedScopes.has(name)) {
-        // Карта скоупов типизована по нижней границе (статика не видит параметры
-        // типа класса), поэтому сужение до конкретного билдера локально.
-        // Переход через unknown обязателен: RelationKeys<Model<object>> = never,
-        // поэтому QueryBuilder<TData, TModel> и QueryBuilder<object, Model<object>>
-        // не сравнимы напрямую (приватное поле _whereHas делает параметр TModel
-        // инвариантным). Скоуп получает ровно тот билдер, к которому применяется.
-        ;(scope as unknown as Scope<TData, TModel>).apply(this)
+        // Типы стираются в статической карте модели при регистрации скоупа.
+        ;(scope as unknown as Scope<TData, TModel>).apply(scoped)
       }
     })
+    return scoped
   }
 
   public withoutGlobalScope(scope: string): this {
@@ -96,20 +99,31 @@ class QueryBuilder<TData extends object, TModel extends Model<TData>> {
     return this
   }
 
-  public whereHas(
-    relation: RelationKeys<TModel>,
-    callback?: (collection: ModelCollection<Model<object>>) => ModelCollection<Model<object>>
+  public whereHas<K extends RelationKeys<TModel>>(
+    relation: K,
+    callback?: RelationFilter<TModel[K]>
   ): this {
-    this._whereHas.push({ relation, callback })
-
-    return this
+    return this.filterRelation(relation, callback, false)
   }
 
-  public whereDoesntHave(
-    relation: RelationKeys<TModel>,
-    callback?: (collection: ModelCollection<Model<object>>) => ModelCollection<Model<object>>
+  public whereDoesntHave<K extends RelationKeys<TModel>>(
+    relation: K,
+    callback?: RelationFilter<TModel[K]>
   ): this {
-    this._whereHas.push({ relation, callback, negate: true })
+    return this.filterRelation(relation, callback, true)
+  }
+
+  private filterRelation<K extends RelationKeys<TModel>>(
+    relation: K,
+    callback: RelationFilter<TModel[K]> | undefined,
+    negate: boolean
+  ): this {
+    // Замыкание сохраняет связь между выбранным геттером и типом его модели.
+    this._whereHas.push(model => {
+      const related = this.normalizeRelation(model[relation])
+      const exists = (callback ? callback(related) : related).isNotEmpty()
+      return negate ? !exists : exists
+    })
 
     return this
   }
@@ -181,8 +195,10 @@ class QueryBuilder<TData extends object, TModel extends Model<TData>> {
   }
 
   public get(): ModelCollection<TModel> {
-    this.applyGlobalScopes()
+    return this.applyGlobalScopes().getResults()
+  }
 
+  private getResults(): ModelCollection<TModel> {
     const instance: TModel = new this.modelClass()
     const rows: TData[] = instance.source()
     const conditions = this._conditions
@@ -198,15 +214,7 @@ class QueryBuilder<TData extends object, TModel extends Model<TData>> {
     let collection: ModelCollection<TModel> = new ModelCollection(matched.map((row: TData) => new this.modelClass(row)))
 
     if (this._whereHas.length > 0) {
-      collection = collection.filter((model: TModel) => {
-        return this._whereHas.every(({ relation, callback, negate }) => {
-          const related: ModelCollection<Model<object>> = this.normalizeRelation(model[relation])
-
-          const exists: boolean = callback ? callback(related).isNotEmpty() : related.isNotEmpty()
-
-          return negate ? !exists : exists
-        })
-      })
+      collection = collection.filter(model => this._whereHas.every(matches => matches(model)))
     }
 
     if (this._whereIn.length > 0) {
@@ -272,6 +280,12 @@ class QueryBuilder<TData extends object, TModel extends Model<TData>> {
     currentPage: number
     lastPage: number
   } {
+    if (!Number.isSafeInteger(page)) {
+      throw new RangeError('QueryBuilder.paginate: page must be a safe integer')
+    }
+    if (!Number.isSafeInteger(perPage) || perPage <= 0) {
+      throw new RangeError('QueryBuilder.paginate: perPage must be a positive safe integer')
+    }
     // Счётчик и страница читают один снимок, сохраняя условия и границы запроса.
     const collection = this.get()
     const total = collection.count()
@@ -327,6 +341,7 @@ class QueryBuilder<TData extends object, TModel extends Model<TData>> {
     return model.getAttribute(field) ?? null
   }
 
+  private normalizeRelation<T>(value: T): ModelCollection<RelatedModel<T>>
   private normalizeRelation(value: unknown): ModelCollection<Model<object>> {
     if (value instanceof ModelCollection) {
       return value as ModelCollection<Model<object>>
