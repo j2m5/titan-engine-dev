@@ -1,16 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
 import {
-  IActor,
-  IActorResource,
-  ICategory,
-  IOrbit,
-  IPhysicalObject,
-  IPlacement,
-  IRenderingObject,
-  IResource,
-  IRotationObject
-} from '@/core/models/types'
-import {
   DatabaseSnapshot,
   ScenarioRefs,
   validateDatabase,
@@ -35,25 +24,24 @@ function hasInvalidInput(inputs: JsonInputs, draft: DatabaseSnapshot): boolean {
   })
 }
 
-/** любая запись таблицы имеет числовой id */
-interface WithId {
-  id: number
-}
+const highestId = (rows: readonly { id: number }[]): number =>
+  rows.reduce((max, row) => Math.max(max, row.id), 0)
 
-function snapshotFromDatabase(database: Map<string, unknown[]>): DatabaseSnapshot {
-  // глубокая копия, чтобы правка черновика не мутировала живой database
-  const clone = <T>(rows: unknown[]): T[] => rows.map((r) => structuredClone(r)) as T[]
+function snapshotFromDatabase(database: ReadonlyMap<string, unknown[]>): DatabaseSnapshot {
+  // Реестр стирает тип строки. Привязываем его к имени таблицы на входе в редактор.
+  const clone = <T extends TableName>(table: T): DatabaseSnapshot[T] =>
+    structuredClone(database.get(table) ?? []) as DatabaseSnapshot[T]
 
   return {
-    categories: clone<ICategory>(database.get('categories') ?? []),
-    actors: clone<IActor>(database.get('actors') ?? []),
-    orbits: clone<IOrbit>(database.get('orbits') ?? []),
-    rotationObjects: clone<IRotationObject>(database.get('rotationObjects') ?? []),
-    physicalObjects: clone<IPhysicalObject>(database.get('physicalObjects') ?? []),
-    renderingObjects: clone<IRenderingObject>(database.get('renderingObjects') ?? []),
-    placements: clone<IPlacement>(database.get('placements') ?? []),
-    resources: clone<IResource>(database.get('resources') ?? []),
-    actorResource: clone<IActorResource>(database.get('actorResource') ?? [])
+    categories: clone('categories'),
+    actors: clone('actors'),
+    orbits: clone('orbits'),
+    rotationObjects: clone('rotationObjects'),
+    physicalObjects: clone('physicalObjects'),
+    renderingObjects: clone('renderingObjects'),
+    placements: clone('placements'),
+    resources: clone('resources'),
+    actorResource: clone('actorResource')
   }
 }
 
@@ -76,7 +64,7 @@ export interface UseEditorDraft {
   save(): Promise<void>
 }
 
-export function useEditorDraft(database: Map<string, unknown[]>, scenarios: ScenarioRefs[]): UseEditorDraft {
+export function useEditorDraft(database: ReadonlyMap<string, unknown[]>, scenarios: ScenarioRefs[]): UseEditorDraft {
   const [draft, setDraft] = useState<DatabaseSnapshot>(() => snapshotFromDatabase(database))
   const draftRef = useRef(draft)
   const [jsonInputs, setJsonInputs] = useState<JsonInputs>({})
@@ -111,38 +99,39 @@ export function useEditorDraft(database: Map<string, unknown[]>, scenarios: Scen
     setSaveStatus('')
   }, [])
 
-  /**
-   * Монотонные счётчики per-table
-   */
-  const counters = useRef<Record<string, number>>(
-    Object.fromEntries(
-      (Object.keys(draft) as TableName[]).map((table) => {
-        const rows = draft[table] as WithId[]
-        const max = rows.reduce((m, r) => Math.max(m, r.id), 0)
-        return [table, max]
-      })
-    )
-  )
+  // Счётчик помнит уже занятые и выданные id даже после удаления строк.
+  // Начальную базу обходим один раз, а не при каждом вводе в форму.
+  const countersRef = useRef<Partial<Record<TableName, number>> | null>(null)
+  if (!countersRef.current) {
+    countersRef.current = {}
+    for (const table of Object.keys(draft) as TableName[]) {
+      countersRef.current[table] = highestId(draft[table])
+    }
+  }
+  const counters = countersRef.current
 
   const nextId = useCallback((table: TableName): number => {
-    counters.current[table] += 1
-    return counters.current[table]
-  }, [])
+    const id = (counters[table] ?? 0) + 1
+    counters[table] = id
+    return id
+  }, [counters])
 
   const setTable = useCallback(<T extends TableName>(table: T, rows: DatabaseSnapshot[T]): void => {
+    counters[table] = Math.max(counters[table] ?? 0, highestId(rows))
     updateDraft({ ...draftRef.current, [table]: rows })
     updateInputs(Object.fromEntries(Object.entries(jsonInputsRef.current).filter(([, input]) => input.table !== table)))
-  }, [updateDraft, updateInputs])
+  }, [counters, updateDraft, updateInputs])
 
   const upsert = useCallback(<T extends TableName>(table: T, row: DatabaseSnapshot[T][number]): void => {
-    const rows = draftRef.current[table] as WithId[]
-    const idx = rows.findIndex((r) => r.id === (row as WithId).id)
+    counters[table] = Math.max(counters[table] ?? 0, row.id)
+    const rows = draftRef.current[table]
+    const idx = rows.findIndex((r) => r.id === row.id)
     const next = idx === -1 ? [...rows, row] : rows.map((r, i) => (i === idx ? row : r))
     updateDraft({ ...draftRef.current, [table]: next })
-  }, [updateDraft])
+  }, [counters, updateDraft])
 
   const remove = useCallback((table: TableName, id: number): void => {
-    const rows = draftRef.current[table] as WithId[]
+    const rows = draftRef.current[table]
     updateDraft({ ...draftRef.current, [table]: rows.filter((r) => r.id !== id) })
     updateInputs(Object.fromEntries(Object.entries(jsonInputsRef.current).filter(([, input]) => input.table !== table || input.id !== id)))
   }, [updateDraft, updateInputs])

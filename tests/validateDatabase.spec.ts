@@ -8,7 +8,7 @@ it('validates explicit clouds against actor resource links and reports actor and
   const db = baseSnapshot()
   db.actors.push(planet(11, 10))
   const clouds = validCloudConfig()
-  db.renderingObjects.push({ id: 91, actorId: 11, data: { clouds } } as never)
+  db.renderingObjects.push({ id: 91, actorId: 11, data: { clouds } })
   db.resources.push({ id: 32, resourceType: 'diffuse', lifecycle: 'resident', path: 'cloud.png' })
   db.actorResource.push({ id: 1, actorId: 10, resourceId: 32 })
   expect(validateDatabase(db).errors).toEqual(
@@ -18,6 +18,42 @@ it('validates explicit clouds against actor resource links and reports actor and
   )
   db.actorResource.push({ id: 2, actorId: 11, resourceId: 32 })
   expect(validateDatabase(db).errors.filter((issue) => issue.message.includes('clouds.'))).toEqual([])
+})
+
+it('не связывает облака с ресурсом по двум некорректным actorId = NaN', () => {
+  const db = baseSnapshot()
+  db.resources.push({ id: 32, resourceType: 'diffuse', lifecycle: 'resident', path: 'cloud.png' })
+  db.actorResource.push({ id: 1, actorId: NaN, resourceId: 32 })
+  db.renderingObjects.push({ id: 91, actorId: NaN, data: { clouds: validCloudConfig() } })
+  const messages = validateDatabase(db).errors.map(issue => issue.message)
+  expect(messages).toContainEqual(expect.stringContaining('clouds.layers[0].pattern.map'))
+})
+
+it('проверяет облака всех акторов без повторного обхода связей для каждой строки', () => {
+  const readsFor = (count: number) => {
+    const db = baseSnapshot()
+    let reads = 0
+    db.resources.push({ id: 32, resourceType: 'diffuse', lifecycle: 'resident', path: 'cloud.png' })
+    db.actorResource.push({
+      id: 1, resourceId: 32,
+      get actorId() {
+        reads++
+        return 11
+      }
+    })
+    for (let id = 11; id < 11 + count; id++) {
+      db.actors.push(planet(id, 10))
+      db.renderingObjects.push({ id: 100 + id, actorId: id, data: { clouds: validCloudConfig() } })
+    }
+    const problems = validateDatabase(db).errors.filter(issue => issue.message.includes('clouds.'))
+    const missing = new Set(problems.map(issue => issue.entity))
+    expect(missing.has(11)).toBe(false)
+    expect(missing.size).toBe(count - 1)
+    return reads
+  }
+  const single = readsFor(1)
+  expect(single).toBeGreaterThan(0)
+  expect(readsFor(32)).toBe(single)
 })
 
 /**
@@ -366,7 +402,19 @@ describe('validateDatabase — структура результата', () => {
 })
 
 describe('validateDatabase — уникальность ID', () => {
-  it('ловит дубль id в актоарх', () => {
+  it('сообщает об одном дубликате actorResource один раз, сохраняя проверку обеих ссылок', () => {
+    const db = baseSnapshot()
+    db.resources.push({ id: 32, resourceType: 'diffuse', lifecycle: 'resident', path: 'a.png' })
+    db.actorResource.push({ id: 5, actorId: 10, resourceId: 32 }, { id: 5, actorId: 99, resourceId: 88 })
+    const messages = validateDatabase(db).errors.filter(e => e.collection === 'actorResource').map(e => e.message)
+    expect(messages).toEqual([
+      'Duplicate id 5 in "actorResource"',
+      expect.stringContaining('actorId=99'),
+      expect.stringContaining('resourceId=88')
+    ])
+  })
+
+  it('ловит дубль id в акторах', () => {
     const db = baseSnapshot()
     db.actors.push({ id: 10, categoryId: 1, parentId: null, name: 'Dup', description: '', color: '#fff' })
 
@@ -531,7 +579,7 @@ describe('validateDatabase — физика', () => {
     const { Actor } = await import('@/core/models/Actor')
     const { KeplerianModel } = await import('@/core/libs/KeplerianModel')
     const tables = ['actors', 'physicalObjects', 'orbits'] as const
-    const saved = tables.map(table => database.get(table))
+    const saved = tables.map(table => database.get(table)!)
     try {
       for (const table of tables) database.set(table, db[table])
       const state = new KeplerianModel(Actor.find(11)!).getStateByEpoch(2451546)
@@ -557,7 +605,7 @@ describe('validateDatabase — физика', () => {
     const { Actor } = await import('@/core/models/Actor')
     const { DynamicNode } = await import('@/core/renderables/utils/DynamicNode')
     const { PerspectiveCamera } = await import('three')
-    const original = database.get('physicalObjects')
+    const original = database.get('physicalObjects')!
     const position = (): number[] => {
       const node = new DynamicNode(Actor.find(57)!)
       node.updateObject({ epoch: 2451545, delta: 0, elapsed: 0, camera: new PerspectiveCamera() })

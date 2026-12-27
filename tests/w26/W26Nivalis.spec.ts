@@ -1,6 +1,7 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { Actors, PhysicalObjects, Orbits, RenderingObjects } from '@storage/database'
 import { Actor } from '@/core/models/Actor'
+import { RenderingObject } from '@/core/models/RenderingObject'
 import { AllowedCategories } from '@/core/models/types'
 import { sunAngularRadius } from '@/core/renderables/Atmosphere/AtmosphereConfig'
 import { resolveLightTint } from '@/core/helpers/lightSource'
@@ -86,13 +87,21 @@ describe('W26 — подписка на цвет света (lightTint)', () => 
     }
   )
 
-  it.runIf(lightTint === 0)('подписка 0 (откат): гейт закрыт для тел системы, цвет строго белый', () => {
-    for (const idOf of tintedBodies) {
-      const actorId = idOf()
-      const tint = resolveLightTint(Actor.find(actorId)!)
+  it('при отключённом lightTint тела системы W26 получают белый свет', () => {
+    const rows = RenderingObjects.map(row =>
+      row.actorId === star.id ? { ...row, data: { ...row.data, lightTint: 0 } } : row
+    )
+    const source = vi.spyOn(RenderingObject.prototype, 'source').mockReturnValue(rows)
+    try {
+      for (const idOf of tintedBodies) {
+        const actorId = idOf()
+        const tint = resolveLightTint(Actor.find(actorId)!)
 
-      expect(tint.active, `actor ${actorId}`).toBe(false)
-      expect([tint.color.r, tint.color.g, tint.color.b], `actor ${actorId}`).toEqual([1, 1, 1])
+        expect(tint.active, `actor ${actorId}`).toBe(false)
+        expect([tint.color.r, tint.color.g, tint.color.b], `actor ${actorId}`).toEqual([1, 1, 1])
+      }
+    } finally {
+      source.mockRestore()
     }
   })
 

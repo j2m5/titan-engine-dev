@@ -1,6 +1,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { TablePanel } from '@/ui/editor/TablePanel'
+import DataEditorModal from '@/ui/editor/DataEditorModal'
 import { useEditorDraft, type UseEditorDraft } from '@/ui/editor/useEditorDraft'
 import type { TableSpec } from '@/ui/editor/forms/fieldSpec'
 import TitanListItem from '@titanui/components/TitanListItem'
@@ -47,6 +48,41 @@ function selectOption(select: HTMLSelectElement, value: string): void {
     select.dispatchEvent(new Event('change', { bubbles: true }))
   })
 }
+
+it('не переносит выбор на запись с тем же id из другой таблицы', () => {
+  act(() => root.render(<DataEditorModal visible onClose={() => {}} />))
+  const first = () => container.querySelector<HTMLButtonElement>('.titan-editor-row')!
+  const tab = (title: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('.titan-tab'))
+    .find(button => button.textContent?.startsWith(title))!
+
+  act(() => first().click())
+  expect(first().getAttribute('aria-pressed')).toBe('true')
+  act(() => tab('Orbits').click())
+  expect(first().textContent).toContain('#1 ')
+  expect(container.querySelector('.titan-editor-row[aria-pressed=true]')).toBeNull()
+  expect(container.querySelector('.titan-editor-form input')).toBeNull()
+  const second = () => container.querySelectorAll<HTMLButtonElement>('.titan-editor-row')[1]
+  act(() => second().click())
+  expect(second().getAttribute('aria-pressed')).toBe('true')
+  act(() => tab('Actors').click())
+  expect(first().getAttribute('aria-pressed')).toBe('true')
+  act(() => tab('Orbits').click())
+  expect(second().getAttribute('aria-pressed')).toBe('true')
+})
+
+it('резервирует id после замены таблицы и ручной вставки, включая правки до рендера', () => {
+  const original = editor.draft.categories[0]
+  act(() => {
+    editor.setTable('categories', [{ ...original, id: 3 }])
+    expect(editor.nextId('categories')).toBe(4)
+    editor.upsert('categories', { ...original, id: 5 })
+    expect(editor.nextId('categories')).toBe(6)
+    editor.remove('categories', 5)
+    editor.setTable('categories', [])
+    expect(editor.nextId('categories')).toBe(7)
+    expect(editor.nextId('actors')).toBe(8)
+  })
+})
 
 it.each([null, undefined])('shows an empty required FK instead of the only actor for %s, then updates the draft', (actorId) => {
   act(() => editor.upsert('categories', { ...editor.draft.categories[0], actorId } as never))

@@ -24,7 +24,7 @@ export const orbitsSpec: TableSpec = {
     { key: 'epoch', label: 'Epoch (JD)', kind: 'number', step: 0.5 },
     { key: 'period', label: 'Period (days, 0=auto)', kind: 'number', step: 0.0001, min: 0 }
   ],
-  listLabel: (row, ctx) => `#${row.id} → ${ctx.actorName(row.actorId as number)}`,
+  listLabel: (row, ctx) => `#${row.id} → ${ctx.actorName(row.actorId)}`,
   defaults: () => ({
     actorId: null,
     semiMajorAxis: 1,
@@ -61,7 +61,7 @@ export const physicalObjectsSpec: TableSpec = {
     { key: 'rotationPeriod', label: 'Rotation period', kind: 'number', step: 0.0001 },
     { key: 'temperature', label: 'Temperature', kind: 'number', step: 1 }
   ],
-  listLabel: (row, ctx) => `#${row.id} → ${ctx.actorName(row.actorId as number)}`,
+  listLabel: (row, ctx) => `#${row.id} → ${ctx.actorName(row.actorId)}`,
   defaults: () => ({
     actorId: null,
     parentId: null,
@@ -94,7 +94,7 @@ export const rotationObjectsSpec: TableSpec = {
       ]
     }
   ],
-  listLabel: (row, ctx) => `#${row.id} → ${ctx.actorName(row.actorId as number)}`,
+  listLabel: (row, ctx) => `#${row.id} → ${ctx.actorName(row.actorId)}`,
   defaults: () => ({
     actorId: null,
     meridianAngle: 0,
@@ -125,7 +125,7 @@ export const placementsSpec: TableSpec = {
       ]
     }
   ],
-  listLabel: (row, ctx) => `#${row.id} → ${ctx.actorName(row.actorId as number)}`,
+  listLabel: (row, ctx) => `#${row.id} → ${ctx.actorName(row.actorId)}`,
   defaults: () => ({ actorId: null, x: 0, y: 0, z: 0 })
 }
 

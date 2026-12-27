@@ -54,8 +54,8 @@ export const actorResourceSpec: TableSpec = {
   ],
   // 'Earth → …/earth/earth.jpg'
   listLabel: (row, ctx) => {
-    const actorName = ctx.actorName(row.actorId as number)
-    const path = ctx.resourcePath ? ctx.resourcePath(row.resourceId as number) : `#${row.resourceId}`
+    const actorName = ctx.actorName(row.actorId)
+    const path = ctx.resourcePath ? ctx.resourcePath(row.resourceId) : `#${row.resourceId}`
     return `${actorName} → ${path}`
   },
   defaults: () => ({ actorId: null, resourceId: null })

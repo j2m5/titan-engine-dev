@@ -754,20 +754,11 @@ function checkOrbitGravity(db: DatabaseSnapshot, issues: ValidationIssue[]): voi
     if (!Number.isFinite(meanMotion)) bad('requires finite mean motion from period, masses and semiMajorAxis')
   }
 }
-
-function buildIdSet<T extends { id: number }>(rows: T[]): Set<number> {
-  const set = new Set<number>()
-  for (const row of rows) set.add(row.id)
-  return set
-}
-
-/**
- * Проверяет уникальность первичных ключей внутри коллекции.
- */
-function checkUniqueIds<T extends { id: number }>(rows: T[], collection: string, issues: ValidationIssue[]): void {
+/** Собранные первичные ключи пригодятся и для проверки внешних ссылок. */
+function checkUniqueIds(db: DatabaseSnapshot, collection: keyof DatabaseSnapshot, issues: ValidationIssue[]): Set<number> {
   const seen = new Set<number>()
 
-  for (const row of rows) {
+  for (const row of db[collection]) {
     if (seen.has(row.id)) {
       issues.push({
         level: 'error',
@@ -778,6 +769,7 @@ function checkUniqueIds<T extends { id: number }>(rows: T[], collection: string,
     }
     seen.add(row.id)
   }
+  return seen
 }
 
 /**
@@ -815,8 +807,8 @@ function checkForeignKey(
 /**
  * Проверяет кардинальность hasOne: не больше одной записи на одного актора.
  */
-function checkHasOneCardinality<T extends { id: number; actorId: number }>(
-  rows: T[],
+function checkHasOneCardinality(
+  rows: readonly { id: number; actorId: number }[],
   collection: string,
   issues: ValidationIssue[]
 ): void {
@@ -885,13 +877,7 @@ function checkActorTree(actors: IActor[], issues: ValidationIssue[]): Map<number
   return roots
 }
 
-export function validateDatabase(db: DatabaseSnapshot, scenarios: ScenarioRefs[] = []): ValidationResult {
-  const issues: ValidationIssue[] = []
-
-  const categoryIds = buildIdSet(db.categories)
-  const actorIds = buildIdSet(db.actors)
-  const resourceIds = buildIdSet(db.resources)
-
+function checkCategories(db: DatabaseSnapshot, issues: ValidationIssue[]): Map<number, string> {
   // ID/alias — контракт встроенных типов; новые или переназначенные ID движок не поддерживает.
   const categoryAliasById = new Map<number, string>()
   for (const category of db.categories) {
@@ -916,19 +902,23 @@ export function validateDatabase(db: DatabaseSnapshot, scenarios: ScenarioRefs[]
     const alias = categoryAliasById.get(actor.categoryId)
     if (alias !== undefined) aliasByActor.set(actor.id, alias)
   }
+  return aliasByActor
+}
 
-  // --- 1. Уникальность ID во всех коллекциях ---
-  checkUniqueIds(db.categories, 'categories', issues)
-  checkUniqueIds(db.actors, 'actors', issues)
-  checkUniqueIds(db.orbits, 'orbits', issues)
-  checkUniqueIds(db.rotationObjects, 'rotationObjects', issues)
-  checkUniqueIds(db.physicalObjects, 'physicalObjects', issues)
-  checkUniqueIds(db.renderingObjects, 'renderingObjects', issues)
-  checkUniqueIds(db.placements, 'placements', issues)
-  checkUniqueIds(db.resources, 'resources', issues)
-  checkUniqueIds(db.actorResource, 'actorResource', issues)
+const ACTOR_COMPONENTS = ['orbits', 'rotationObjects', 'physicalObjects', 'renderingObjects', 'placements'] as const
 
-  // --- 2. Внешние ключи акторов ---
+function checkRelations(db: DatabaseSnapshot, issues: ValidationIssue[]) {
+  const aliasByActor = checkCategories(db, issues)
+  const categoryIds = checkUniqueIds(db, 'categories', issues)
+  const actorIds = checkUniqueIds(db, 'actors', issues)
+  checkUniqueIds(db, 'orbits', issues)
+  checkUniqueIds(db, 'rotationObjects', issues)
+  const physicalIds = checkUniqueIds(db, 'physicalObjects', issues)
+  checkUniqueIds(db, 'renderingObjects', issues)
+  checkUniqueIds(db, 'placements', issues)
+  const resourceIds = checkUniqueIds(db, 'resources', issues)
+  checkUniqueIds(db, 'actorResource', issues)
+
   for (const actor of db.actors) {
     // Проверяем и runtime-вход: старый JSON может содержать alias вместо FK.
     if (typeof actor.categoryId === 'number') {
@@ -954,21 +944,10 @@ export function validateDatabase(db: DatabaseSnapshot, scenarios: ScenarioRefs[]
       issues
     )
   }
-
-  // --- 3. Дерево акторов: циклы и самоссылки ---
   const rootByActor = checkActorTree(db.actors, issues)
 
-  // --- 4. FK дочерних коллекций -> actors ---
-  const childCollections: Array<{ name: string; rows: Array<{ id: number; actorId: number }> }> = [
-    { name: 'orbits', rows: db.orbits },
-    { name: 'rotationObjects', rows: db.rotationObjects },
-    { name: 'physicalObjects', rows: db.physicalObjects },
-    { name: 'renderingObjects', rows: db.renderingObjects },
-    { name: 'placements', rows: db.placements }
-  ]
-
-  for (const { name, rows } of childCollections) {
-    for (const row of rows) {
+  for (const name of ACTOR_COMPONENTS) {
+    for (const row of db[name]) {
       checkForeignKey(
         row.actorId,
         actorIds,
@@ -979,7 +958,6 @@ export function validateDatabase(db: DatabaseSnapshot, scenarios: ScenarioRefs[]
   }
 
   // physicalObjects.parentId ссылается на другой physicalObject (по данным SgrA/Solar)
-  const physicalIds = buildIdSet(db.physicalObjects)
   for (const phys of db.physicalObjects) {
     checkForeignKey(
       phys.parentId,
@@ -989,31 +967,26 @@ export function validateDatabase(db: DatabaseSnapshot, scenarios: ScenarioRefs[]
     )
   }
 
-  // --- 5. pivot actor_resource: уникальность id + оба FK валидны ---
-  checkUniqueIds(db.actorResource, 'actorResource', issues)
-  for (const link of db.actorResource) {
-    checkForeignKey(
-      link.actorId,
-      actorIds,
-      { collection: 'actorResource', entity: link.id, field: 'actorId', nullable: false },
-      issues
-    )
-    checkForeignKey(
-      link.resourceId,
-      resourceIds,
-      { collection: 'actorResource', entity: link.id, field: 'resourceId', nullable: false },
-      issues
-    )
+  // Индекс нужен для проверки карт облаков. Ссылка на отсутствующий ресурс не даёт доступа к карте.
+  const resourcesByActor = new Map<number, Set<number>>()
+  for (const { id, actorId, resourceId } of db.actorResource) {
+    checkForeignKey(actorId, actorIds, { collection: 'actorResource', entity: id, field: 'actorId', nullable: false }, issues)
+    checkForeignKey(resourceId, resourceIds, { collection: 'actorResource', entity: id, field: 'resourceId', nullable: false }, issues)
+    // Map считает два NaN одним ключом. В черновике это две отсутствующие ссылки.
+    if (Number.isNaN(actorId) || !resourceIds.has(resourceId)) continue
+    let ids = resourcesByActor.get(actorId)
+    if (!ids) {
+      ids = new Set<number>()
+      resourcesByActor.set(actorId, ids)
+    }
+    ids.add(resourceId)
   }
 
-  // --- 6. Кардинальность hasOne: orbit / rotation / physical / rendering ---
-  checkHasOneCardinality(db.orbits, 'orbits', issues)
-  checkHasOneCardinality(db.rotationObjects, 'rotationObjects', issues)
-  checkHasOneCardinality(db.physicalObjects, 'physicalObjects', issues)
-  checkHasOneCardinality(db.renderingObjects, 'renderingObjects', issues)
-  checkHasOneCardinality(db.placements, 'placements', issues)
+  for (const name of ACTOR_COMPONENTS) checkHasOneCardinality(db[name], name, issues)
+  return { aliasByActor, rootByActor, actorIds, resourceIds, resourcesByActor }
+}
 
-  // --- 6a. Обязательные числа: null/NaN/Infinity — ошибка (см. REQUIRED_NUMBERS) ---
+function checkPropertyValues(db: DatabaseSnapshot, aliasByActor: Map<number, string>, issues: ValidationIssue[]): void {
   checkRequiredNumbers(db, issues)
   checkOrbitDomain(db, aliasByActor, issues)
   checkOrbitGravity(db, issues)
@@ -1037,7 +1010,7 @@ export function validateDatabase(db: DatabaseSnapshot, scenarios: ScenarioRefs[]
     }
   }
 
-  // --- 6b. Физически невозможные значения (warning) ---
+  // Для комет некорректная масса или радиус блокируют сохранение.
   for (const phys of db.physicalObjects) {
     const isComet = aliasByActor.get(phys.actorId) === 'comet'
     if (phys.mass <= 0) {
@@ -1086,7 +1059,14 @@ export function validateDatabase(db: DatabaseSnapshot, scenarios: ScenarioRefs[]
       })
     }
   }
+}
 
+function checkRenderingData(
+  db: DatabaseSnapshot,
+  aliasByActor: Map<number, string>,
+  resourcesByActor: ReadonlyMap<number, ReadonlySet<number>>,
+  issues: ValidationIssue[]
+): void {
   // Reject invalid input before specialized validators inspect object properties.
   const renderingObjects = db.renderingObjects.filter((row) => {
     if (row.data !== null && typeof row.data === 'object' && !Array.isArray(row.data)) return true
@@ -1097,20 +1077,13 @@ export function validateDatabase(db: DatabaseSnapshot, scenarios: ScenarioRefs[]
     return false
   })
 
-  // --- 6c. Форма данных атмосфер (битая структура роняет LUT-генератор в рантайме) ---
   // Категория задаёт схему даже без обязательных полей. Сохраняем и старую
   // диагностику atmosphere-подобных данных, записанных в другую категорию.
   const atmospheres = renderingObjects.filter((row) =>
     aliasByActor.get(row.actorId) === 'atmosphere' || 'solarIrradiance' in row.data)
   checkAtmosphereShapes(atmospheres, issues)
-
-  // --- 6d. Якорь атмосферы: bottomRadius == радиус родительской планеты ---
   checkAtmosphereAnchoring(atmospheres, db.actors, db.physicalObjects, issues)
-
-  // --- 6g. Протяжённость атмосферы: оболочка против шкалы высот ---
   checkAtmosphereExtent(atmospheres, issues)
-
-  // --- 6f. Форма конфига туманностей ---
   checkNebulaShapes(renderingObjects, aliasByActor, issues)
 
   for (const { id, actorId, data } of renderingObjects) {
@@ -1134,19 +1107,15 @@ export function validateDatabase(db: DatabaseSnapshot, scenarios: ScenarioRefs[]
     }
   }
 
-  // --- 6h. Форма конфига пояса астероидов ---
   checkAsteroidBeltShapes(renderingObjects, aliasByActor, issues)
   checkRingMoonlets(renderingObjects, aliasByActor, issues)
 
   checkRenderingNumbers(renderingObjects, issues)
   checkLiquidSurfaces(renderingObjects, db.physicalObjects, issues)
+  const noResources = new Set<number>()
   for (const row of renderingObjects) {
-    const ids = new Set(
-      db.actorResource
-        .filter((link) => link.actorId === row.actorId && resourceIds.has(link.resourceId))
-        .map((link) => link.resourceId)
-    )
-    const result = resolveCloudConfig(row.data?.clouds, ids)
+    if (row.data.clouds === undefined) continue
+    const result = resolveCloudConfig(row.data.clouds, resourcesByActor.get(row.actorId) ?? noResources)
     if (result.state !== 'invalid') continue
     for (const issue of result.issues) {
       issues.push({
@@ -1157,12 +1126,9 @@ export function validateDatabase(db: DatabaseSnapshot, scenarios: ScenarioRefs[]
       })
     }
   }
+}
 
-
-  // --- 6e. Режимы позиционирования: несочетаемые строки placements/orbits ---
-  checkPositioning(db, aliasByActor, issues)
-
-  // --- 7. Обязательные данные и предупреждения о полноте контента ---
+function checkActorComponents(db: DatabaseSnapshot, aliasByActor: Map<number, string>, issues: ValidationIssue[]): void {
   const actorsWithPhysical = new Set(db.physicalObjects.map((p) => p.actorId))
   const actorsWithRendering = new Set(db.renderingObjects.map((r) => r.actorId))
   const actorsWithOrbit = new Set(db.orbits.map((o) => o.actorId))
@@ -1208,8 +1174,14 @@ export function validateDatabase(db: DatabaseSnapshot, scenarios: ScenarioRefs[]
       })
     }
   }
+}
 
-  // --- 8. Ссылки сценариев (живут в config, но указывают на БД) ---
+function checkScenarioReferences(
+  actors: IActor[],
+  scenarios: ScenarioRefs[],
+  { actorIds, resourceIds, rootByActor, aliasByActor }: ReturnType<typeof checkRelations>,
+  issues: ValidationIssue[]
+): void {
   for (const sc of scenarios) {
     checkForeignKey(
       sc.rootId,
@@ -1217,7 +1189,7 @@ export function validateDatabase(db: DatabaseSnapshot, scenarios: ScenarioRefs[]
       { collection: 'scenarios', entity: sc.id, field: 'rootId', nullable: false },
       issues
     )
-    const root = db.actors.find(actor => actor.id === sc.rootId)
+    const root = actors.find(actor => actor.id === sc.rootId)
     // The scene visitor only attaches a database root directly to the scene.
     if (root && root.parentId !== null && root.parentId !== undefined) {
       issues.push({
@@ -1255,6 +1227,17 @@ export function validateDatabase(db: DatabaseSnapshot, scenarios: ScenarioRefs[]
       )
     }
   }
+}
+
+export function validateDatabase(db: DatabaseSnapshot, scenarios: ScenarioRefs[] = []): ValidationResult {
+  const issues: ValidationIssue[] = []
+  const relations = checkRelations(db, issues)
+  const { aliasByActor, resourcesByActor } = relations
+  checkPropertyValues(db, aliasByActor, issues)
+  checkRenderingData(db, aliasByActor, resourcesByActor, issues)
+  checkPositioning(db, aliasByActor, issues)
+  checkActorComponents(db, aliasByActor, issues)
+  checkScenarioReferences(db.actors, scenarios, relations, issues)
 
   const errors = issues.filter((i) => i.level === 'error')
   const warnings = issues.filter((i) => i.level === 'warning')

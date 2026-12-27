@@ -7,10 +7,10 @@ import { Actor } from '@/core/models/Actor'
 
 describe('KeplerianModel — чтение живых данных при расчёте', () => {
   const tables = ['actors', 'orbits', 'physicalObjects']
-  let saved: Map<string, unknown>
+  let saved: Map<string, unknown[]>
 
   beforeEach(() => {
-    saved = new Map(tables.map((table) => [table, database.get(table)]))
+    saved = new Map(tables.map((table) => [table, database.get(table)!]))
     database.set('actors', [{ id: 1, name: 'Parent' }])
     database.set('orbits', [{ id: 11, actorId: 2, semiMajorAxis: 1, eccentricity: 0 }])
     database.set('physicalObjects', [

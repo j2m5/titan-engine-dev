@@ -1,6 +1,19 @@
 import { DatabaseSnapshot } from '@/core/framework/validation/validateDatabase'
 import { DataTemplate } from '@/ui/editor/forms/dataTemplates'
 
+export type TableRow = DatabaseSnapshot[keyof DatabaseSnapshot][number]
+
+/** Только поля, которые используются для подписи строк и внешних ключей. */
+export interface ListRow {
+  id: number
+  name?: string
+  alias?: string
+  actorId?: number | null
+  resourceId?: number | null
+  path?: string
+  resourceType?: string
+}
+
 export type FieldKind = 'number' | 'text' | 'color' | 'textarea' | 'select-fk' | 'select-enum' | 'json'
 
 export interface FieldSpecBase {
@@ -77,13 +90,13 @@ export interface TableSpec {
    * Для именованных (actors/categories) — по своему полю.
    * Для безымянных — '#id → actor name' через резолвер actorId.
    */
-  listLabel: (row: Record<string, unknown>, ctx: ListLabelContext) => string
+  listLabel: (row: ListRow, ctx: ListLabelContext) => string
   /** значения по умолчанию для новой записи (без id — его проставит nextId) */
   defaults: () => Record<string, unknown>
 }
 
 export interface ListLabelContext {
   /** резолв actorId -> имя актора (для безымянных таблиц) */
-  actorName: (actorId: number | null) => string
-  resourcePath: (resourceId: number | null) => string
+  actorName: (actorId: number | null | undefined) => string
+  resourcePath: (resourceId: number | null | undefined) => string
 }

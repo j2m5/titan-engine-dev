@@ -64,6 +64,6 @@ export const renderingObjectsSpec: TableSpec = {
     { key: 'actorId', label: 'Actor', kind: 'select-fk', references: 'actors', full: true },
     { key: 'data', label: 'Data (JSON)', kind: 'json', rows: 14, cloneFrom: true, templates: renderingDataTemplates }
   ],
-  listLabel: (row, ctx) => `#${row.id} → ${ctx.actorName(row.actorId as number)}`,
+  listLabel: (row, ctx) => `#${row.id} → ${ctx.actorName(row.actorId)}`,
   defaults: () => ({ actorId: null, data: { emission: 1, bumpScale: 0 } })
 }

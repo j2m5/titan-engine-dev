@@ -6,7 +6,7 @@ import TitanButton from '@titanui/components/TitanButton'
 import TitanFlex from '@titanui/components/TitanFlex'
 import { TitanSelectOption } from '@titanui/types'
 import { DatabaseSnapshot } from '@/core/framework/validation/validateDatabase'
-import { FieldSpec, TableSpec } from '@/ui/editor/forms/fieldSpec'
+import type { FieldSpec, ListRow, TableRow, TableSpec } from '@/ui/editor/forms/fieldSpec'
 import JsonField, { JsonInputState } from '@/ui/editor/forms/JsonField'
 import { shortenResourcePath } from '@/ui/editor/forms/shortenResourcePath'
 import NebulaDataField from '@/ui/editor/forms/nebula/NebulaDataField'
@@ -14,10 +14,10 @@ import NebulaDataField from '@/ui/editor/forms/nebula/NebulaDataField'
 export interface GenericFormProps {
   spec: TableSpec
   /** редактируемая запись (или null — пустая форма) */
-  row: Record<string, unknown> | null
+  row: TableRow | null
   /** весь черновик — для построения FK-селектов */
   draft: DatabaseSnapshot
-  onChange(row: Record<string, unknown>): void
+  onChange(row: TableRow): void
   onDelete(): void
   getJsonInput?(field: string): JsonInputState | undefined
   onJsonInputChange?(field: string, state: JsonInputState): void
@@ -40,8 +40,7 @@ const GenericForm: FC<GenericFormProps> = ({ spec, row, draft, onChange, onDelet
     optionLabel: 'actorName' | 'resourcePath' | 'name' | undefined,
     excludeId?: number
   ): TitanSelectOption[] => {
-    // @ts-expect-error draft[refTable] access lacks type narrowing
-    const rows = draft[refTable] as Array<Record<string, unknown>>
+    const rows: readonly ListRow[] = draft[refTable]
     return rows
       .filter((r) => (excludeId === undefined ? true : r.id !== excludeId))
       .map((r) => {
@@ -53,7 +52,7 @@ const GenericForm: FC<GenericFormProps> = ({ spec, row, draft, onChange, onDelet
           suffix = r.name ? ` ${r.name}` : ''
         } else {
           // 'actorName' или undefined — прежнее поведение
-          const actorId = r.actorId as number | null | undefined
+          const actorId = r.actorId
           const actor = actorId != null ? draft.actors.find((a) => a.id === actorId) : null
           suffix = actor ? ` → ${actor.name}` : r.name ? ` ${r.name}` : ''
         }
@@ -63,7 +62,7 @@ const GenericForm: FC<GenericFormProps> = ({ spec, row, draft, onChange, onDelet
   }
 
   const renderField = (field: FieldSpec) => {
-    const value = row[field.key]
+    const value: unknown = Reflect.get(row, field.key)
     const fullStyle = field.full ? { gridColumn: '1 / -1' as const } : {}
 
     switch (field.kind) {
@@ -123,7 +122,7 @@ const GenericForm: FC<GenericFormProps> = ({ spec, row, draft, onChange, onDelet
         )
 
       case 'select-fk': {
-        const excludeId = field.excludeSelf ? (row.id as number) : undefined
+        const excludeId = field.excludeSelf ? row.id : undefined
         return (
           <TitanSelect
             key={field.key}
@@ -162,18 +161,15 @@ const GenericForm: FC<GenericFormProps> = ({ spec, row, draft, onChange, onDelet
       }
 
       case 'json': {
-        // @ts-expect-error draft[spec.table] access lacks type narrowing
-        const rowsOfTable = draft[spec.table] as Array<Record<string, unknown>>
-        const cloneOptions = rowsOfTable
+        const cloneOptions = field.cloneFrom ? draft[spec.table]
           .filter((r) => r.id !== row.id)
           .map((r) => {
-            const actorId = r.actorId as number | null | undefined
-            const actor = actorId != null ? draft.actors.find((a) => a.id === actorId) : null
+            const actor = 'actorId' in r ? draft.actors.find((a) => a.id === r.actorId) : null
             const suffix = actor ? ` → ${actor.name}` : ''
-            return { value: String(r.id), label: `#${r.id}${suffix}`, data: r[field.key] }
-          })
+            return { value: String(r.id), label: `#${r.id}${suffix}`, data: Reflect.get(r, field.key) }
+          }) : undefined
 
-        const actor = draft.actors.find((entry) => entry.id === row.actorId)
+        const actor = 'actorId' in row ? draft.actors.find((entry) => entry.id === row.actorId) : undefined
         const isNebula = spec.table === 'renderingObjects' && field.key === 'data' &&
           draft.categories.find((entry) => entry.id === actor?.categoryId)?.alias === 'nebula'
         const DataField = isNebula ? NebulaDataField : JsonField
@@ -185,7 +181,7 @@ const GenericForm: FC<GenericFormProps> = ({ spec, row, draft, onChange, onDelet
             rows={field.rows}
             inputState={getJsonInput?.(field.key)}
             onInputChange={onJsonInputChange ? (state) => onJsonInputChange(field.key, state) : undefined}
-            cloneOptions={field.cloneFrom ? cloneOptions : undefined}
+            cloneOptions={cloneOptions}
             templates={field.templates}
             onChange={(v) => {
               if (!isNebula && spec.table === 'renderingObjects' && field.key === 'data') {

@@ -3,16 +3,19 @@ import TitanSimpleList from '@titanui/components/TitanSimpleList'
 import TitanButton from '@titanui/components/TitanButton'
 import TitanFlex from '@titanui/components/TitanFlex'
 import GenericForm from '@/ui/editor/forms/GenericForm'
-import { TableSpec, ListLabelContext } from '@/ui/editor/forms/fieldSpec'
+import type { TableSpec, TableRow, ListLabelContext } from '@/ui/editor/forms/fieldSpec'
 import { UseEditorDraft } from '@/ui/editor/useEditorDraft'
 import { shortenResourcePath } from '@/ui/editor/forms/shortenResourcePath'
 
 export function TablePanel({ spec, editor }: { spec: TableSpec; editor: UseEditorDraft }) {
   const { draft, upsert, remove, nextId } = editor
-  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [selection, setSelection] = useState<Partial<Record<TableSpec['table'], number | null>>>({})
+  const selectedId = selection[spec.table] ?? null
+  const setSelectedId = (id: number | null): void => {
+    setSelection(previous => ({ ...previous, [spec.table]: id }))
+  }
 
-  // @ts-expect-error draft[spec.table] access lacks type narrowing
-  const rows = draft[spec.table] as Array<Record<string, unknown>>
+  const rows = draft[spec.table]
 
   const ctx: ListLabelContext = {
     actorName: (actorId) => {
@@ -32,8 +35,9 @@ export function TablePanel({ spec, editor }: { spec: TableSpec; editor: UseEdito
   const handleCreate = (): void => {
     if (spec.canCreate === false) return
     const id = nextId(spec.table)
-    const fresh = { id, ...spec.defaults() }
-    upsert(spec.table, fresh as never)
+    // У новой строки могут быть ещё не заполнены обязательные FK.
+    // Перед записью черновик целиком проходит validateDatabase.
+    upsert(spec.table, { ...spec.defaults(), id } as TableRow)
     setSelectedId(id)
   }
 
@@ -53,12 +57,12 @@ export function TablePanel({ spec, editor }: { spec: TableSpec; editor: UseEdito
         <TitanSimpleList style={{ maxHeight: '420px' }}>
           {rows.map((r) => (
             <button
-              key={r.id as number}
+              key={r.id}
               type="button"
               className="titan-list-item titan-editor-row"
               aria-pressed={r.id === selectedId}
               style={r.id === selectedId ? { background: 'rgba(255,255,255,0.12)' } : {}}
-              onClick={() => setSelectedId(r.id as number)}
+              onClick={() => setSelectedId(r.id)}
             >
               {spec.listLabel(r, ctx)}
             </button>
@@ -68,6 +72,7 @@ export function TablePanel({ spec, editor }: { spec: TableSpec; editor: UseEdito
 
       <div className="titan-editor-form">
         <GenericForm
+          key={spec.table}
           spec={spec}
           row={selected}
           draft={draft}
@@ -75,7 +80,7 @@ export function TablePanel({ spec, editor }: { spec: TableSpec; editor: UseEdito
           onJsonInputChange={(field, state) => {
             if (selectedId !== null) editor.setJsonInput(spec.table, selectedId, field, state)
           }}
-          onChange={(updated) => upsert(spec.table, updated as never)}
+          onChange={(updated) => upsert(spec.table, updated)}
           onDelete={handleDelete}
         />
       </div>

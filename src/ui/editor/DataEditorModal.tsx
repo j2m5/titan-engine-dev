@@ -10,7 +10,7 @@ import { useEditorDraft } from '@/ui/editor/useEditorDraft'
 import { editorSpecs, specByTable } from '@/ui/editor/forms/editorSpecs'
 import { database } from '@/config/database'
 import { Scenarios } from '@/config/scenarios'
-import { ScenarioRefs, DatabaseSnapshot } from '@/core/framework/validation/validateDatabase'
+import type { ScenarioRefs } from '@/core/framework/validation/validateDatabase'
 
 const DataEditorModal: FC<Closable & { visible: boolean }> = ({ visible, onClose }) => {
   const scenarioRefs: ScenarioRefs[] = useMemo(
@@ -25,20 +25,16 @@ const DataEditorModal: FC<Closable & { visible: boolean }> = ({ visible, onClose
     []
   )
 
-  // @ts-expect-error useEditorDraft type mismatch
   const editor = useEditorDraft(database, scenarioRefs)
   const { draft, validation, saving, saveStatus, save, hasFieldErrors } = editor
 
   const [activeTable, setActiveTable] = useState<string>('actors')
 
-  // табы строятся из реестра спеков + два «coming next» в конце
-  const tabs: TitanTab[] = [
-    ...editorSpecs.map((s) => ({
-      key: s.table as string,
-      label: s.title,
-      badge: (draft[s.table as keyof DatabaseSnapshot] as unknown[]).length
-    }))
-  ]
+  const tabs: TitanTab[] = editorSpecs.map(({ table, title }) => ({
+    key: table,
+    label: title,
+    badge: draft[table].length
+  }))
 
   const tableIssues = validation.issues.filter((i) => i.collection === activeTable)
   const activeSpec = specByTable[activeTable]

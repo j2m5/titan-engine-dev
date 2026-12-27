@@ -9,16 +9,20 @@ import {
   RotationObjects,
   ActorResource
 } from '@storage/database'
+import type { DatabaseSnapshot } from '@/core/framework/validation/validateDatabase'
 
-const database: Map<string, unknown> = new Map()
-database.set('categories', Categories)
-database.set('actors', Actors)
-database.set('physicalObjects', PhysicalObjects)
-database.set('renderingObjects', RenderingObjects)
-database.set('orbits', Orbits)
-database.set('rotationObjects', RotationObjects)
-database.set('placements', Placements)
-database.set('resources', Resources)
-database.set('actorResource', ActorResource)
+const tables = {
+  categories: Categories,
+  actors: Actors,
+  physicalObjects: PhysicalObjects,
+  renderingObjects: RenderingObjects,
+  orbits: Orbits,
+  rotationObjects: RotationObjects,
+  placements: Placements,
+  resources: Resources,
+  actorResource: ActorResource
+} satisfies DatabaseSnapshot
+
+const database = new Map<string, unknown[]>(Object.entries(tables))
 
 export { database }
