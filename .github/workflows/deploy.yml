@@ -18,7 +18,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # На подготовку уходит до 10 минут, ещё 25–30 минут занимает Playwright на SwiftShader.
+    timeout-minutes: 45
     env:
       VITE_APP_NAME: Titan Engine
       VITE_FS_DRIVER: s3
