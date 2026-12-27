@@ -137,6 +137,9 @@ test('repeated real scenarios, moving camera and teardown measurements', async (
         expect(menu.createdWebGLContexts, 'Scenario switches reuse the single WebGL context').toBe(1)
         expect(menu.ringDustDebug, 'The ring dust console must release the previous scene').toBe(false)
         expect(menu.terrainGroups, 'All terrain and water groups must unregister on teardown').toBe(0)
+        expect(menu.impostors, 'The menu must release asteroid atlases, pending jobs and their GPU budget').toMatchObject({
+          libraries: 0, readySlots: 0, queuedJobs: 0, allocatedBytes: 0, reservedBytes: 0
+        })
       }
     }
     outcome = 'completed'
@@ -161,6 +164,8 @@ test('repeated real scenarios, moving camera and teardown measurements', async (
         const same = measured.filter(row => row.scenario.id === id)
         return {
           id, name: same[0]?.scenario.name ?? null, samples: same.length,
+          impostorReadySlots: trend(same.map(row => row.active.impostors.readySlots)),
+          impostorFallbackReasons: [...new Set(same.flatMap(row => row.active.impostors.fallbackReasons))],
           menuGeometries: trend(same.map(row => row.menu.geometries)),
           menuTextures: trend(same.map(row => row.menu.textures)),
           menuPrograms: trend(same.map(row => row.menu.programs)),

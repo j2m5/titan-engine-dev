@@ -37,6 +37,7 @@ export function snapshot() {
   const gl = renderer.getContext()
   const debug = gl.getExtension('WEBGL_debug_renderer_info')
   return {
+    impostors: container.get(Tokens.AsteroidImpostorLibrary).stats(),
     geometries: renderer.info.memory.geometries,
     textures: renderer.info.memory.textures,
     programs: renderer.info.programs?.length ?? 0,
