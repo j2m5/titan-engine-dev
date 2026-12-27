@@ -16,6 +16,26 @@ function contextEvent(canvas: HTMLCanvasElement, name: string, trigger: () => vo
   })
 }
 
+// Inside the volume with identical sky depths, every pixel uses the low image.
+// At exactly 2:1, the nearest texel along each axis has weight 3/4, the next 1/4.
+// This fixture uses multiples of 1/16 and constant alpha, so the result is exact in Float32.
+function checkBilinearHalfScale(pixels: Float32Array, low: Float32Array, width: number, height: number, background: Color) {
+  const clear = [background.r * .75, background.g * .75, background.b * .75, .75]
+  const adjacent = (p: number, size: number) => Math.max(0, Math.min(size / 2 - 1, Math.floor(p / 2) + (p % 2 ? 1 : -1)))
+  const offset = (x: number, y: number) => (y * (width / 2) + x) * 4
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const x0 = Math.floor(x / 2), x1 = adjacent(x, width)
+    const y0 = Math.floor(y / 2), y1 = adjacent(y, height)
+    for (let c = 0; c < 4; c++) {
+      const color = (9 * low[offset(x0, y0) + c] + 3 * low[offset(x1, y0) + c] +
+        3 * low[offset(x0, y1) + c] + low[offset(x1, y1) + c]) / 16
+      const expected = color + clear[c] * (1 - low[3])
+      const actual = pixels[(y * width + x) * 4 + c]
+      if (actual !== expected) throw new Error(`Half-scale pixel (${x},${y}) channel ${c}: expected ${expected}, got ${actual}`)
+    }
+  }
+}
+
 /** Compare the production stencil + composition path with the original combined
  * shader, using identical low HDR/depth inputs and a nonzero scene background. */
 export async function checkNebulaStencilReconstruction() {
@@ -125,7 +145,10 @@ export async function checkNebulaStencilReconstruction() {
             depth.needsUpdate = true
             volume.material.uniforms.uOpacityScale.value = .4
             volume.material.uniforms.uLodBlend.value = .5
-            compare(`${width}/${baked}/${pose}/${pattern}`)
+            const pixels = compare(`${width}/${baked}/${pose}/${pattern}`)
+            if (width === 32 && !baked && pose === 'inside' && pattern === 'all-matched') {
+              checkBilinearHalfScale(pixels, colors, width, height, background)
+            }
           }
         }
       }

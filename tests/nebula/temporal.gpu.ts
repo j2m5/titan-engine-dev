@@ -41,20 +41,7 @@ export function checkNebulaTemporal(baked = true): Record<string, number> {
   volume.updateMatrixWorld()
   if (baked) { baker.bake(params); volume.material.setBakedDensityTexture(baker.texture) }
   const scaled = new DepthVolumeResolutionRenderer(), fresh = new DepthVolumeResolutionRenderer()
-  let capture: Float32Array | null = null, resolved: Float32Array | null = null
-  const draw = renderer.render.bind(renderer)
-  renderer.render = (object, view) => {
-    draw(object, view)
-    const output = renderer.getRenderTarget()
-    // Capture/history both carry color and representative-position attachments.
-    // The separate full-float stencil scratch is not a temporal resolve image.
-    if (output && output !== target && output.textures.length === 2) {
-      if (object === volume) capture = read(renderer, output)
-      else resolved = read(renderer, output)
-    }
-  }
   const render = (helper = scaled, blend = 0.85, steps = 8, volumes = [volume]) => {
-    capture = resolved = null
     params.quality.temporalBlend = blend
     volume.material.uniforms.uMaxSteps.value = steps
     camera.updateMatrixWorld()
@@ -64,14 +51,32 @@ export function checkNebulaTemporal(baked = true): Record<string, number> {
     drawDepthVolumes(renderer, target, camera, volumes, depth, size, helper)
     return read(renderer, target)
   }
+  // Reading an intermediate MRT forces a GPU synchronization. Trace only the
+  // four frames that compare capture and resolve, leaving layered draws intact.
+  const inspectFrame = (): { image: Float32Array; capture: Float32Array; resolved: Float32Array } => {
+    let capture: Float32Array | undefined, resolved: Float32Array | undefined
+    const draw = renderer.render
+    renderer.render = (object, view) => {
+      draw.call(renderer, object, view)
+      const output = renderer.getRenderTarget()
+      // The separate stencil scratch has no representative-position attachment.
+      if (output?.textures.length !== 2) return
+      if (object === volume) capture = read(renderer, output)
+      else resolved = read(renderer, output)
+    }
+    try {
+      const image = render()
+      if (!capture || !resolved) throw new Error('Temporal resolve not drawn')
+      return { image, capture, resolved }
+    } finally { renderer.render = draw }
+  }
   try {
     const reference = render(fresh, 0, 128)
     const first = render()
-    const second = render()
-    if (!capture || !resolved) throw new Error('Temporal resolve not drawn')
-    const historyContribution = error(resolved, capture)
+    const second = inspectFrame()
+    const historyContribution = error(second.resolved, second.capture)
     if (historyContribution < 0.0001) throw new Error(`No temporal contribution: ${historyContribution}`)
-    let converged = second
+    let converged = second.image
     for (let i = 2; i < 16; i++) converged = render()
     const initialError = error(first, reference), convergedError = error(converged, reference)
     if (convergedError >= initialError * 0.85) throw new Error(`Temporal filtering did not improve: ${JSON.stringify({ initialError, convergedError, historyContribution })}`)
@@ -100,8 +105,8 @@ export function checkNebulaTemporal(baked = true): Record<string, number> {
     if (occluded.some(value => value !== 0)) throw new Error('History leaked through foreground depth')
     depths.fill(1)
     depth.needsUpdate = true
-    render()
-    if (!capture || !resolved || error(resolved, capture) !== 0) throw new Error('Reveal reused occluded history')
+    const reveal = inspectFrame()
+    if (error(reveal.resolved, reveal.capture) !== 0) throw new Error('Reveal reused occluded history')
 
     // Partially occluded rays contain visible fog in front of the surface. They
     // must keep the fixed phase, while the surrounding sky may use history.
@@ -133,15 +138,20 @@ export function checkNebulaTemporal(baked = true): Record<string, number> {
     const layered = new DepthVolumeResolutionRenderer(), separateA = new DepthVolumeResolutionRenderer(), separateB = new DepthVolumeResolutionRenderer()
     try {
       let accumulated = new Float32Array(size.x * size.y * 4)
-      result.overlapError = 0
+      const overlapByFrame: number[] = []
       for (let i = 0; i < 6; i++) {
         const a = render(separateA), b = render(separateB, 0.85, 8, [emission])
         const composite = render(layered, 0.85, 8, [volume, emission])
         const expected = Float32Array.from(a, (value, channel) => value + b[channel])
-        result.overlapError = Math.max(result.overlapError, error(composite, expected))
+        overlapByFrame.push(error(composite, expected))
         accumulated = b
       }
-      if (result.overlapError > 0.003) throw new Error('Volume histories mixed or emission composited incorrectly')
+      result.overlapError = Math.max(...overlapByFrame)
+      if (result.overlapError > 0.003) {
+        const frame = overlapByFrame.indexOf(result.overlapError) + 1
+        throw Object.assign(new Error(`Volume histories mixed or emission composited incorrectly on frame ${frame}: ${result.overlapError}`),
+          { results: { ...result, overlapByFrame } })
+      }
       if (accumulated.some((value, i) => i % 4 === 3 && value !== 0) || Math.max(...accumulated) < 1) throw new Error('Alpha-zero temporal emission lost')
     } finally {
       layered.dispose(); separateA.dispose(); separateB.dispose()
@@ -170,11 +180,10 @@ export function checkNebulaTemporal(baked = true): Record<string, number> {
         volume.material.setUniformsFromParams(mergeNebulaParams({ morphology: 'shock', shape: 'shell' }, params))
         camera.position.set(0, 0, 1.1)
         volume.material.setBakedDensityTexture(walls)
-        for (let i = 0; i < 17; i++) render()
-        const rawBefore = capture!, resolvedBefore = resolved!
-        render()
-        const rawChange = error(rawBefore, capture!)
-        result.wallFlicker = error(resolvedBefore, resolved!) / rawChange
+        for (let i = 0; i < 16; i++) render()
+        const before = inspectFrame(), after = inspectFrame()
+        const rawChange = error(before.capture, after.capture)
+        result.wallFlicker = error(before.resolved, after.resolved) / rawChange
         if (!(rawChange > 0.05 && result.wallFlicker < 0.35)) {
           throw new Error(`Static walls did not settle: ${JSON.stringify({ rawChange, ratio: result.wallFlicker })}`)
         }
@@ -186,7 +195,6 @@ export function checkNebulaTemporal(baked = true): Record<string, number> {
     }
     return result
   } finally {
-    renderer.render = draw
     renderer.setRenderTarget(null)
     scaled.dispose(); fresh.dispose(); baker.dispose(); depth.dispose(); target.dispose()
     volume.geometry.dispose(); volume.material.dispose(); volume.dispose()

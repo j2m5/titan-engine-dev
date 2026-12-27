@@ -58,7 +58,9 @@ export const nebulaUpsamplingChunk = `
   bool nebulaLowResolution(out vec4 result) {
     if (uLowResolutionEnabled < 0.5 || uSceneDepthEnabled < 0.5) return false;
     vec2 uv = gl_FragCoord.xy / uResolution;
-    vec2 pixel = uv * uLowResolutionSize - 0.5;
+    // At 2:1, scale by exactly 0.5. Normalizing first can perturb the
+    // bilinear weights differently in the combined and stencil shaders.
+    vec2 pixel = gl_FragCoord.xy * (uLowResolutionSize / uResolution) - 0.5;
     ivec2 base = ivec2(floor(pixel));
     vec2 f = fract(pixel);
     vec4 weights = vec4((1.0-f.x)*(1.0-f.y), f.x*(1.0-f.y), (1.0-f.x)*f.y, f.x*f.y);
