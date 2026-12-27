@@ -1,0 +1,113 @@
+{
+  "date": "2026-12-27",
+  "scenario": "Solar system",
+  "report": "../project-audit-2026-12-27.md",
+  "environment": {
+    "platform": "Windows x64",
+    "browser": "Headless Chromium 156",
+    "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5070 Ti (0x00002C05) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "viewport": [1280,720],
+    "deviceScaleFactor": 1,
+    "build": "production",
+    "base": "/titan-engine/",
+    "sky": "gaia",
+    "localGzip": true,
+    "assetDelivery": "Playwright fulfilled S3 texture requests from the local archive."
+  },
+  "control": "53f1d011c2f09805a6bd72e6b3eec892fb0ad795",
+  "timing": {
+    "unit": "ms",
+    "origin": "Click on Run Solar system",
+    "controls": "First DOM observation of the Search objects field",
+    "twoAnimationFrames": "Second requestAnimationFrame after controls appear",
+    "longestTask": "Longest PerformanceLongTaskTiming entry starting between the click and the appearance of controls",
+    "textures": "Intercepted texture requests by the time the result was collected, including streaming requests",
+    "textureBytes": "Total size of the intercepted texture files in bytes"
+  },
+  "series": {
+    "pairs": "Launches in recorded order. Each build starts a fresh process in each pair. The two launches use separate browser contexts. WebGL calls are not instrumented.",
+    "profile": "Separate runs with WebGL call instrumentation and library diagnostics. Arrays contain durations of individual calls. clientWaitSyncTime sums nonblocking checks. allocatedBytes is the GPU budget in use by asteroid impostors.",
+    "rgbaOrder": "Zero-based indices into rgba in the order of CPU reads. All runs returned the same four RGBA values."
+  },
+  "deferredScripts": {
+    "control": [
+      {"file":"jupiterCloudProfile-eQwKDId8.js","bytes":1560,"gzipBytes":836},
+      {"file":"sceneCloudShadowShader-Da3otChq.js","bytes":342671,"gzipBytes":103561},
+      {"file":"simulationRuntime-yp4hM7Br.js","bytes":1760323,"gzipBytes":623330},
+      {"file":"validateCloudConfig-PZMlQrX5.js","bytes":1028339,"gzipBytes":250318}
+    ],
+    "updated": [
+      {"file":"jupiterCloudProfile-eQwKDId8.js","bytes":1560,"gzipBytes":836},
+      {"file":"sceneCloudShadowShader-Da3otChq.js","bytes":342671,"gzipBytes":103561},
+      {"file":"simulationRuntime-DRZ1YKhU.js","bytes":1764295,"gzipBytes":624660},
+      {"file":"validateCloudConfig-PZMlQrX5.js","bytes":1028339,"gzipBytes":250318}
+    ]
+  },
+  "pairs": [
+    {"pair":1,"build":"control","launch":"first","controls":6674.4,"twoAnimationFrames":6692.7,"longestTask":3967,"textures":416,"textureBytes":212846353},
+    {"pair":1,"build":"control","launch":"repeat","controls":3050.6,"twoAnimationFrames":3076.6,"longestTask":1106,"textures":410,"textureBytes":209700625},
+    {"pair":1,"build":"updated","launch":"first","controls":6574.6,"twoAnimationFrames":6592.2,"longestTask":1006,"textures":557,"textureBytes":286770961},
+    {"pair":1,"build":"updated","launch":"repeat","controls":2928.8,"twoAnimationFrames":2947.2,"longestTask":482,"textures":413,"textureBytes":211273489},
+    {"pair":2,"build":"updated","launch":"first","controls":6483.1,"twoAnimationFrames":6506.2,"longestTask":1021,"textures":557,"textureBytes":286770961},
+    {"pair":2,"build":"updated","launch":"repeat","controls":2956.1,"twoAnimationFrames":2975.8,"longestTask":862,"textures":425,"textureBytes":217564945},
+    {"pair":2,"build":"control","launch":"first","controls":6642.2,"twoAnimationFrames":6660.6,"longestTask":4019,"textures":420,"textureBytes":214943505},
+    {"pair":2,"build":"control","launch":"repeat","controls":3111.7,"twoAnimationFrames":3131.6,"longestTask":1127,"textures":414,"textureBytes":211797777},
+    {"pair":3,"build":"control","launch":"first","controls":6853.1,"twoAnimationFrames":6873.2,"longestTask":4259,"textures":417,"textureBytes":213370641},
+    {"pair":3,"build":"control","launch":"repeat","controls":3043.7,"twoAnimationFrames":3063.9,"longestTask":1121,"textures":417,"textureBytes":213370641},
+    {"pair":3,"build":"updated","launch":"first","controls":6757.3,"twoAnimationFrames":6778.7,"longestTask":1290,"textures":557,"textureBytes":286770961},
+    {"pair":3,"build":"updated","launch":"repeat","controls":2941.2,"twoAnimationFrames":2959.2,"longestTask":870,"textures":415,"textureBytes":212322065},
+    {"pair":4,"build":"updated","launch":"first","controls":6476.7,"twoAnimationFrames":6494.2,"longestTask":989,"textures":557,"textureBytes":286770961},
+    {"pair":4,"build":"updated","launch":"repeat","controls":2902.7,"twoAnimationFrames":2920.1,"longestTask":820,"textures":410,"textureBytes":209700625},
+    {"pair":4,"build":"control","launch":"first","controls":6840.3,"twoAnimationFrames":6858.9,"longestTask":4232,"textures":418,"textureBytes":213894929},
+    {"pair":4,"build":"control","launch":"repeat","controls":3044.3,"twoAnimationFrames":3064.7,"longestTask":1090,"textures":413,"textureBytes":211273489},
+    {"pair":5,"build":"control","launch":"first","controls":6638.6,"twoAnimationFrames":6658,"longestTask":4065,"textures":411,"textureBytes":210224913},
+    {"pair":5,"build":"control","launch":"repeat","controls":3092.2,"twoAnimationFrames":3112,"longestTask":1089,"textures":412,"textureBytes":210749201},
+    {"pair":5,"build":"updated","launch":"first","controls":6648.6,"twoAnimationFrames":6666.3,"longestTask":1024,"textures":557,"textureBytes":286770961},
+    {"pair":5,"build":"updated","launch":"repeat","controls":2900.3,"twoAnimationFrames":2918.3,"longestTask":831,"textures":419,"textureBytes":214419217},
+    {"pair":6,"build":"updated","launch":"first","controls":6596.5,"twoAnimationFrames":6614.5,"longestTask":996,"textures":557,"textureBytes":286770961},
+    {"pair":6,"build":"updated","launch":"repeat","controls":2955.4,"twoAnimationFrames":2991.4,"longestTask":909,"textures":421,"textureBytes":215467793},
+    {"pair":6,"build":"control","launch":"first","controls":6863.9,"twoAnimationFrames":6884.1,"longestTask":4255,"textures":413,"textureBytes":211273489},
+    {"pair":6,"build":"control","launch":"repeat","controls":3058.3,"twoAnimationFrames":3077.1,"longestTask":1089,"textures":424,"textureBytes":217040657}
+  ],
+  "rgba": [
+    [0.40234375,0.341796875,0.275390625,1],
+    [0.9254902005195618,0.6274510025978088,0,1],
+    [0.25390625,0.2197265625,0.177734375,1],
+    [0.7490196228027344,0.5333333611488342,0.007843137718737125,1]
+  ],
+  "profile": [
+    {"build":"control","process":1,"launch":"first","readPixels":[420.5,0.4,84,0.4],"getBufferSubData":[],"clientWaitSyncCalls":0,"clientWaitSyncTime":0,"libraries":2,"readySlots":28,"fallbackReasons":[],"allocatedBytes":95134660,"rgbaOrder":[0,1,2,3]},
+    {"build":"control","process":1,"launch":"repeat","readPixels":[452.5,0.5,121.5,0.5],"getBufferSubData":[],"clientWaitSyncCalls":0,"clientWaitSyncTime":0,"libraries":2,"readySlots":28,"fallbackReasons":[],"allocatedBytes":95134660,"rgbaOrder":[0,1,2,3]},
+    {"build":"control","process":2,"launch":"first","readPixels":[398,0.7,118.6,0.4],"getBufferSubData":[],"clientWaitSyncCalls":0,"clientWaitSyncTime":0,"libraries":2,"readySlots":28,"fallbackReasons":[],"allocatedBytes":95134660,"rgbaOrder":[0,1,2,3]},
+    {"build":"control","process":2,"launch":"repeat","readPixels":[451,0.5,121.6,0.5],"getBufferSubData":[],"clientWaitSyncCalls":0,"clientWaitSyncTime":0,"libraries":2,"readySlots":28,"fallbackReasons":[],"allocatedBytes":95134660,"rgbaOrder":[0,1,2,3]},
+    {"build":"updated","process":1,"launch":"first","readPixels":[0,0,0,0],"getBufferSubData":[1,0.1,5.9,0.2],"clientWaitSyncCalls":208,"clientWaitSyncTime":0.7,"libraries":2,"readySlots":28,"fallbackReasons":[],"allocatedBytes":95134696,"rgbaOrder":[0,1,2,3]},
+    {"build":"updated","process":1,"launch":"repeat","readPixels":[0,0,0,0],"getBufferSubData":[1.7,0.1,1,0.1],"clientWaitSyncCalls":14,"clientWaitSyncTime":0,"libraries":2,"readySlots":28,"fallbackReasons":[],"allocatedBytes":95134696,"rgbaOrder":[0,1,2,3]},
+    {"build":"updated","process":2,"launch":"first","readPixels":[0,0,0,0.1],"getBufferSubData":[0.5,0.2,2.6,0.2],"clientWaitSyncCalls":12,"clientWaitSyncTime":0,"libraries":2,"readySlots":28,"fallbackReasons":[],"allocatedBytes":95134696,"rgbaOrder":[0,1,2,3]},
+    {"build":"updated","process":2,"launch":"repeat","readPixels":[0,0,0,0],"getBufferSubData":[0.1,0,0.1,0.1],"clientWaitSyncCalls":4,"clientWaitSyncTime":0,"libraries":2,"readySlots":28,"fallbackReasons":[],"allocatedBytes":95134696,"rgbaOrder":[0,1,2,3]}
+  ],
+  "warmupComparison": {
+    "description": "Additional paired comparison in the same environment before the nebula coordinate adjustment. Both builds use async surface readback. The readbackOnly build retains the previous shader warmup. The updated build starts linking during readback and checks completion before drawing.",
+    "runtime": [
+      {"build":"readbackOnly","file":"simulationRuntime-MOe-D5sz.js","gzipBytes":624327},
+      {"build":"updated","file":"simulationRuntime-DmVf90ZH.js","gzipBytes":624589}
+    ],
+    "pairs": [
+      {"pair":1,"build":"readbackOnly","launch":"first","controls":7634.2,"longestTask":3187},
+      {"pair":1,"build":"readbackOnly","launch":"repeat","controls":3115.6,"longestTask":675},
+      {"pair":1,"build":"updated","launch":"first","controls":7814.4,"longestTask":1306},
+      {"pair":1,"build":"updated","launch":"repeat","controls":3200.6,"longestTask":979},
+      {"pair":2,"build":"updated","launch":"first","controls":7490.4,"longestTask":1158},
+      {"pair":2,"build":"updated","launch":"repeat","controls":2990.5,"longestTask":870},
+      {"pair":2,"build":"readbackOnly","launch":"first","controls":7461.1,"longestTask":3086},
+      {"pair":2,"build":"readbackOnly","launch":"repeat","controls":2980.5,"longestTask":604},
+      {"pair":3,"build":"readbackOnly","launch":"first","controls":7041.3,"longestTask":2686},
+      {"pair":3,"build":"readbackOnly","launch":"repeat","controls":2965.4,"longestTask":552},
+      {"pair":3,"build":"updated","launch":"first","controls":7241.5,"longestTask":1143},
+      {"pair":3,"build":"updated","launch":"repeat","controls":3108.1,"longestTask":913},
+      {"pair":4,"build":"updated","launch":"first","controls":7244,"longestTask":1165},
+      {"pair":4,"build":"updated","launch":"repeat","controls":3074.2,"longestTask":896},
+      {"pair":4,"build":"readbackOnly","launch":"first","controls":7430.5,"longestTask":2879},
+      {"pair":4,"build":"readbackOnly","launch":"repeat","controls":2966.1,"longestTask":583}
+    ]
+  }
+}
