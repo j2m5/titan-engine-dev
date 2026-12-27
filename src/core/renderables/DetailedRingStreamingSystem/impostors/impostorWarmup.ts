@@ -45,6 +45,8 @@ export function createImpostorWarmup(renderer: WebGLRenderer, variant: ImpostorM
           renderer.setScissorTest(false)
           renderer.setClearColor(0, 0)
           renderer.autoClear = true
+          // Запускаем обе программы до первой синхронной проверки линковки в render.
+          if (renderer.extensions?.has('KHR_parallel_shader_compile')) renderer.compile(scene, camera)
           for (const mesh of meshes) {
             if (renderer.getContext().isContextLost()) throw new Error('Контекст WebGL потерян')
             for (const other of meshes) other.visible = other === mesh

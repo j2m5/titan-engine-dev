@@ -371,6 +371,8 @@ class AtmosphereLUTGenerator {
   private readonly indirectIrradianceMat: RawShaderMaterial
   private readonly multipleScatteringMat: RawShaderMaterial
   private readonly multipleScatteringAccumMat: RawShaderMaterial
+  private readonly firstOrderMaterials: RawShaderMaterial[]
+  private readonly allMaterials: RawShaderMaterial[]
 
   private readonly scatteringOrders: number
   /** Тип всех таргетов, выходных и временных: см. lutTextureType */
@@ -426,21 +428,24 @@ class AtmosphereLUTGenerator {
       { OUTPUT_ACCUMULATE: '1' }
     )
     setAdditiveBlending(this.multipleScatteringAccumMat, true)
-    const suffix = AtmosphereLUTGenerator.programEpoch
-      ? `atmosphere-retry-${AtmosphereLUTGenerator.programEpoch}`
-      : undefined
-    for (const material of [
+    this.firstOrderMaterials = [
       this.transmittanceMat,
       this.directIrradianceMat,
       this.singleScatteringRayleighMat,
       this.singleScatteringMieMat,
-      this.singleScatteringCombinedMat,
+      this.singleScatteringCombinedMat
+    ]
+    this.allMaterials = [
+      ...this.firstOrderMaterials,
       this.scatteringDensityMat,
       this.indirectIrradianceMat,
       this.multipleScatteringMat,
       this.multipleScatteringAccumMat
-    ])
-      appendProgramCacheKey(material, suffix)
+    ]
+    const suffix = AtmosphereLUTGenerator.programEpoch
+      ? `atmosphere-retry-${AtmosphereLUTGenerator.programEpoch}`
+      : undefined
+    for (const material of this.allMaterials) appendProgramCacheKey(material, suffix)
   }
 
   // ── Public API ──────────────────────────────────────────────────
@@ -468,9 +473,6 @@ class AtmosphereLUTGenerator {
     renderer.autoClear = false
     renderer.setScissorTest(false)
 
-    // Set atmosphere parameters on all materials
-    this.setAtmosphereOnAllMaterials(config)
-
     // Temp render targets
     const deltaIrradianceRT = createRT(IRRADIANCE_W, IRRADIANCE_H, this.lutType)
     const deltaRayleighRT = create3DRT(SCATTERING_W, SCATTERING_H, SCATTERING_D, this.lutType)
@@ -482,6 +484,16 @@ class AtmosphereLUTGenerator {
     this.compilation = compilation
 
     try {
+      const materials = scatteringOrders >= 2 ? this.allMaterials : this.firstOrderMaterials
+      for (const material of materials) this.setAtmosphereUniforms(material, config)
+      // Link independent programs together. Each pass still binds its own material
+      // and checks the shader log on first use, in the original scattering order.
+      if (renderer.extensions.has('KHR_parallel_shader_compile')) {
+        this.mesh.material = materials
+        renderer.compile(this.scene, this.camera)
+        compilation.check()
+      }
+
       // ═══════════════════════════════════════════════════════════
       // Step 1: Transmittance
       // ═══════════════════════════════════════════════════════════
@@ -623,15 +635,7 @@ class AtmosphereLUTGenerator {
     this.scatteringRT.dispose()
     this.irradianceRT.dispose()
 
-    this.transmittanceMat.dispose()
-    this.directIrradianceMat.dispose()
-    this.singleScatteringRayleighMat.dispose()
-    this.singleScatteringMieMat.dispose()
-    this.singleScatteringCombinedMat.dispose()
-    this.scatteringDensityMat.dispose()
-    this.indirectIrradianceMat.dispose()
-    this.multipleScatteringMat.dispose()
-    this.multipleScatteringAccumMat.dispose()
+    for (const material of this.allMaterials) material.dispose()
 
     this.mesh.geometry.dispose()
   }
@@ -656,23 +660,6 @@ class AtmosphereLUTGenerator {
   }
 
   // ── Atmosphere uniforms ───────────────────────────────────────
-
-  private setAtmosphereOnAllMaterials(config: AtmosphereConfig): void {
-    const allMaterials = [
-      this.transmittanceMat,
-      this.directIrradianceMat,
-      this.singleScatteringRayleighMat,
-      this.singleScatteringMieMat,
-      this.singleScatteringCombinedMat,
-      this.scatteringDensityMat,
-      this.indirectIrradianceMat,
-      this.multipleScatteringMat,
-      this.multipleScatteringAccumMat
-    ]
-    for (const mat of allMaterials) {
-      this.setAtmosphereUniforms(mat, config)
-    }
-  }
 
   private setAtmosphereUniforms(material: RawShaderMaterial, config: AtmosphereConfig): void {
     const u = material.uniforms

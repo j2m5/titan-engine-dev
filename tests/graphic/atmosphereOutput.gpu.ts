@@ -37,10 +37,16 @@ export function checkAtmosphereOutput(): unknown {
   try {
     for (const samples of [8, 4]) {
       const pp = new Postprocessing(renderer, scene, camera, atmospheres, new DepthVolumeRegistry(), lenses)
+      const previous = renderer.getRenderTarget()
       pp.initialize()
+      if (renderer.getRenderTarget() !== previous) throw new Error('Atmosphere warmup changed the render target')
       const composer = pp.composer!
       composer.multisampling = samples
       const atmosphere = composer.passes[7] as EffectPass
+      const program = () => (renderer.properties.get(atmosphere.fullscreenMaterial) as { currentProgram?: unknown }).currentProgram
+      const submitted = program()
+      if (renderer.extensions.has('KHR_parallel_shader_compile') && !submitted)
+        throw new Error('Atmosphere program missing before the first frame')
       const effect = (atmosphere as unknown as { effects: AtmosphereEffect[] }).effects[0]
       const copy = new DepthCopyPass({ depthPacking: BasicDepthPacking })
       copy.initialize(renderer, false, HalfFloatType)
@@ -80,6 +86,7 @@ export function checkAtmosphereOutput(): unknown {
             return { hdr, rgba, depth, resolves, actualSamples }
           }
           const before = draw(false), candidate = draw(true), after = draw(false)
+          if (submitted && submitted !== program()) throw new Error('Atmosphere warmup missed the draw program')
           for (const value of [candidate, after]) for (const key of ['hdr', 'rgba', 'depth'] as const) {
             if (before[key].length !== value[key].length || before[key].some((v, i) => v !== value[key][i])) {
               throw new Error(`Atmosphere ${key} differs: samples=${samples}, width=${width}, active=${activeAtmosphere}, lens=${activeLens}`)
@@ -103,7 +110,10 @@ export function checkAtmosphereOutput(): unknown {
       }
     }
     generator.dispose()
-    if (renderer.info.memory.textures !== 0 || renderer.info.programs!.length !== 1) throw new Error('Atmosphere output resource leak')
+    if (renderer.info.memory.textures !== 0 || renderer.info.programs!.length !== 1)
+      throw new Error('Atmosphere output resource leak ' + JSON.stringify({
+        ...renderer.info.memory, programs: renderer.info.programs?.map(p => [p.name, p.usedTimes])
+      }))
     return { results }
   } finally {
     gl.blitFramebuffer = originalBlit

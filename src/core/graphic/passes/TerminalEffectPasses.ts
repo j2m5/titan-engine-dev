@@ -1,5 +1,6 @@
 import { Effect, EffectPass } from 'postprocessing'
 import type { Camera, WebGLRenderer, WebGLRenderTarget } from 'three'
+import { compileOffscreen } from '../compileOffscreen'
 
 /** Adjacent composer passes in the returned order; only final HDR color needs no MSAA. */
 export function createTerminalEffectPasses(
@@ -18,7 +19,7 @@ export function createAtmosphereEffectPasses(
   hdrEffects: readonly Effect[],
   ldrEffects: readonly Effect[],
   canRedirectAtmosphere: () => boolean = () => true
-): readonly [EffectPass, EffectPass, EffectPass] {
+): readonly [ColorOutputPass, EffectPass, EffectPass] {
   const passes = createColorPasses(camera, [[atmosphere], hdrEffects, ldrEffects],
     index => index !== 0 || canRedirectAtmosphere())
   return [passes[0], passes[1], passes[2]]
@@ -58,6 +59,10 @@ class ColorOutputPass extends EffectPass {
     ...effects: Effect[]
   ) {
     super(camera, ...effects)
+  }
+
+  public precompile(renderer: WebGLRenderer): void {
+    if (renderer.extensions?.has('KHR_parallel_shader_compile')) compileOffscreen(renderer, this.scene, this.camera)
   }
 
   public override render(

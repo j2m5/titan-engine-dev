@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { Mesh, MeshBasicMaterial, Object3D, PerspectiveCamera, Scene, Vector2, type WebGLRenderer } from 'three'
+import { Mesh, MeshBasicMaterial, Object3D, PerspectiveCamera, Scene, Vector2, type WebGLRenderer, type WebGLRenderTarget } from 'three'
 import { Postprocessing } from '@/core/graphic/Postprocessing'
 import { DynamicNode } from '@/core/renderables/utils/DynamicNode'
 import type { Actor } from '@/core/models/Actor'
@@ -42,12 +42,62 @@ function setup() {
   return { pp, object, holeBody }
 }
 
+// Keep the actual composer lifecycle and passes, skipping only WebGL initialization.
+function mockPassInitialization() {
+  return vi.spyOn(EffectComposer.prototype, 'addPass').mockImplementation(function (this: EffectComposer, pass: Pass) {
+    this.passes.push(pass)
+  })
+}
+
 describe('Postprocessing exception cleanup', () => {
-  it.each([false, true])('releases populated sorter on dispose and initializes again (composer throws=%s)', (throws) => {
-    // Keep the actual composer lifecycle and passes; skip only WebGL initialization.
-    const addPass = vi.spyOn(EffectComposer.prototype, 'addPass').mockImplementation(function (this: EffectComposer, pass: Pass) {
+  it('disposes passes even if initialization stopped before the composer took ownership', () => {
+    const { pp } = setup()
+    const addPass = mockPassInitialization()
+    const disposed = vi.fn()
+    addPass.mockImplementationOnce(function (this: EffectComposer, pass: Pass) {
       this.passes.push(pass)
+    }).mockImplementationOnce(pass => {
+      vi.spyOn(pass, 'dispose').mockImplementation(disposed)
+      throw new Error('pass failed')
     })
+    try {
+      expect(() => pp.initialize()).toThrow('pass failed')
+      expect(disposed).toHaveBeenCalledOnce()
+      expect(pp.composer).toBeNull()
+      pp.initialize()
+      expect(pp.composer?.passes).toHaveLength(10)
+    } finally {
+      addPass.mockRestore()
+      pp.dispose()
+    }
+  })
+
+  it('releases the temporary target and can retry when atmosphere submission throws', () => {
+    const compile = vi.fn().mockImplementationOnce(() => { throw new Error('warmup failed') })
+    const disposed = vi.fn()
+    const setRenderTarget = vi.fn((target: WebGLRenderTarget | null) => target?.addEventListener('dispose', disposed))
+    const renderer = Object.assign(rendererFixture(), {
+      extensions: { has: (name: string) => name === 'KHR_parallel_shader_compile' },
+      getRenderTarget: () => null, setRenderTarget, compile
+    })
+    const pp = new Postprocessing(renderer, new Scene(), new PerspectiveCamera(), new AtmosphereRegistry(), new DepthVolumeRegistry())
+    const addPass = mockPassInitialization()
+    try {
+      expect(() => pp.initialize()).toThrow('warmup failed')
+      expect(setRenderTarget).toHaveBeenLastCalledWith(null)
+      expect(disposed).toHaveBeenCalledOnce()
+      expect(pp.composer).toBeNull()
+      pp.initialize()
+      expect(compile).toHaveBeenCalledTimes(2)
+      expect(pp.composer).not.toBeNull()
+    } finally {
+      addPass.mockRestore()
+      pp.dispose()
+    }
+  })
+
+  it.each([false, true])('releases populated sorter on dispose and initializes again (composer throws=%s)', (throws) => {
+    const addPass = mockPassInitialization()
     const { pp, object, holeBody } = setup()
     const ownedSorter = () => (pp as unknown as { lensFront: LensFrontSorter | null }).lensFront
     try {

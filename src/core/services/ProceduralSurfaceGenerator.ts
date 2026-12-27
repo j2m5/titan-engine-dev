@@ -15,6 +15,7 @@ import {
   type WebGLRenderer
 } from 'three'
 import { Actor } from '@/core/models/Actor'
+import { compileOffscreen } from '@/core/graphic/compileOffscreen'
 import { readRenderingData, requireRenderingData } from '@/core/helpers/renderingData'
 import { resourceStorage } from '@/core/services/ResourceStorage'
 import {
@@ -88,18 +89,7 @@ class ProceduralSurfaceGenerator {
       if (!readRenderingData<IPlanetRenderingObject>(actor)?.proceduralSurface) continue
       if (!this.renderer.extensions.has('KHR_parallel_shader_compile')) return
       this.ensurePass()
-      // Three keys the program by output colour space. Compiling against
-      // the screen would miss the cache on the first offscreen draw.
-      const target = new WebGLRenderTarget(1, 1, { depthBuffer: false })
-      target.texture.colorSpace = SRGBColorSpace
-      const previous = this.renderer.getRenderTarget()
-      try {
-        this.renderer.setRenderTarget(target)
-        this.renderer.compile(this.scene, this.camera)
-      } finally {
-        this.renderer.setRenderTarget(previous)
-        target.dispose()
-      }
+      compileOffscreen(this.renderer, this.scene, this.camera)
       return
     }
   }

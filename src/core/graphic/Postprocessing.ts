@@ -250,6 +250,10 @@ class Postprocessing {
    * уже затуманенный кадр.
    */
   public buildPasses(): readonly Pass[] {
+    return this.buildPipeline().passes
+  }
+
+  private buildPipeline() {
     const atmosphereDebugView = readAtmosphereDebugView()
     const atmosphere = new AtmosphereEffect(this.camera, this.atmosphereRegistry, { debugView: atmosphereDebugView })
     const [atmospherePass, hdrPass, ldrPass] = createAtmosphereEffectPasses(
@@ -273,7 +277,8 @@ class Postprocessing {
     this.lensFront = endpoint.lensFront
     this.prefix = endpoint.passes
     this.atmosphere = endpoint.atmosphere
-    return [...endpoint.passes, ...(this.cloudRuntime ? [this.blend] : []), hdrPass, ldrPass]
+    const passes = [...endpoint.passes, ...(this.cloudRuntime ? [this.blend] : []), hdrPass, ldrPass]
+    return { passes, atmospherePass }
   }
 
   public initialize(): void {
@@ -292,7 +297,21 @@ class Postprocessing {
       multisampling: 8
     })
 
-    for (const pass of this.buildPasses()) this.composer.addPass(pass)
+    const { passes, atmospherePass } = this.buildPipeline()
+    try {
+      for (const pass of passes) this.composer.addPass(pass)
+      // Только после addPass известны режим глубины и выход в HDR-буфер.
+      // Компиляция идёт одновременно с подготовкой астероидов до первого кадра.
+      atmospherePass.precompile(this.renderer)
+    } catch (error) {
+      // addPass может прерваться до передачи владения проходом композитору.
+      try {
+        for (const pass of passes) if (!this.composer.passes.includes(pass)) pass.dispose()
+      } finally {
+        this.releaseComposers()
+      }
+      throw error
+    }
     if (this.cloudRuntime)
       this.composition = new SceneCloudComposition(this.renderer, this.scene, this.camera, this.cloudRuntime, () => {
         const endpoint = createSceneEndpointPasses({

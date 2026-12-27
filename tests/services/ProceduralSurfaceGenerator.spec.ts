@@ -81,6 +81,23 @@ describe('ProceduralSurfaceGenerator', () => {
     expect(dispose).toHaveBeenCalledTimes(1)
   })
 
+  it('при прогреве не привязывает повторно чужой буфер, оставшийся после dispose', () => {
+    const previous = new WebGLRenderTarget()
+    previous.dispose()
+    const renderer = {
+      ...makeRenderer(), getRenderTarget: () => previous, compile: vi.fn(),
+      extensions: { has: () => true }
+    }
+    const generator = new ProceduralSurfaceGenerator(renderer as never)
+    try {
+      generator.prepare([stubActor(93, 1740, { proceduralSurface: VALID_PARAMS })])
+      expect(renderer.compile).toHaveBeenCalledOnce()
+      expect(renderer.setRenderTarget).not.toHaveBeenCalled()
+    } finally {
+      generator.dispose()
+    }
+  })
+
   it('ensureDiffuse рендерит один раз, регистрирует текстуру под ключом, повторный вызов — no-op', () => {
     const renderer = makeRenderer()
     const generator = new ProceduralSurfaceGenerator(renderer as never)
