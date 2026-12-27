@@ -1,7 +1,8 @@
-import { BoxGeometry, DataArrayTexture, type WebGLRenderer } from 'three'
+import { BoxGeometry, DataArrayTexture, DataTexture, Texture, Vector3, type WebGLRenderer } from 'three'
 import { asteroidImpostor } from '@/config/asteroidImpostor'
 import { AsteroidImpostorLibrary } from '@/core/renderables/DetailedRingStreamingSystem/impostors/AsteroidImpostorLibrary'
 import { AsteroidImpostorBinding } from '@/core/renderables/DetailedRingStreamingSystem/impostors/AsteroidImpostorBinding'
+import { SurfaceAveragePass } from '@/core/renderables/DetailedRingStreamingSystem/impostors/SurfaceAveragePass'
 import { InstancePool } from '@/core/renderables/DetailedRingStreamingSystem/InstancePool'
 import type { ShapeModelStorage } from '@/core/renderables/DetailedRingStreamingSystem/archetypes/ShapeModelStorage'
 import type { ShapeModelData } from '@/core/renderables/DetailedRingStreamingSystem/archetypes/ShapeModelFormat'
@@ -126,6 +127,100 @@ describe('Восстановление импосторов', () => {
     for (let i = 0; i < 3; i++) { s.library.acquire(source, 0); await s.library.prepareInitial(); s.library.clear() }
     expect(s.listeners.mock.calls.filter(c => c[0] === 'webglcontextlost')).toHaveLength(1)
     expect(s.listeners.mock.calls.filter(c => c[0] === 'webglcontextrestored')).toHaveLength(1)
+  })
+
+  it('отмена одной аренды сохраняет общий запрос соседней и запрещает новые чтения от старой', async () => {
+    const s = setup(), old = s.library.acquire(source, 0), current = s.library.acquire(source, 0)
+    const texture = new DataTexture(new Uint8Array([255, 0, 0, 255]), 1, 1)
+    const stale = old.prepareSurfaceAverages(texture, texture)
+    const active = current.prepareSurfaceAverages(texture, texture)
+    old.release()
+    await expect(stale).rejects.toThrow('отменена')
+    expect((await active).diffuse.x).toBe(1)
+    await expect(old.prepareSurfaceAverages(texture, texture)).rejects.toThrow('отменена')
+    s.library.clear()
+    await expect(current.prepareSurfaceAverages(texture, texture)).rejects.toThrow('отменена')
+  })
+
+  it('отменяет ожидание у освобождённого кольца до ответа GPU, соседнее получает тот же запрос', async () => {
+    const s = setup(), old = s.library.acquire(source, 0), current = s.library.acquire(source, 0)
+    const texture = new Texture({ width: 4, height: 4 })
+    let finish!: (color: Vector3) => void
+    const gpu = new Promise<Vector3>(resolve => { finish = resolve })
+    const read = vi.spyOn(SurfaceAveragePass.prototype, 'read').mockReturnValue(gpu)
+    try {
+      const result = vi.fn()
+      const stale = old.prepareSurfaceAverages(texture, texture).then(result, result)
+      const active = current.prepareSurfaceAverages(texture, texture)
+      const warmup = vi.fn(async () => {})
+      s.library.registerWarmup('during read', warmup, () => {})
+      const initial = s.library.prepareInitial()
+      old.release()
+      await tick()
+      expect(result).toHaveBeenCalledWith(expect.objectContaining({ message: 'Подготовка поверхности отменена' }))
+      expect(read).toHaveBeenCalledTimes(1)
+      expect(warmup).toHaveBeenCalledTimes(1)
+      expect(s.baker.begin).not.toHaveBeenCalled()
+      finish(new Vector3(1, 0, 0))
+      await stale
+      expect((await active).diffuse.x).toBe(1)
+      await initial
+      expect(current.current().state).toBe('ready')
+      expect(s.library.stats().fallbackReasons).toEqual([])
+    } finally {
+      read.mockRestore()
+      s.library.clear()
+    }
+  })
+
+  it('release во время lost отменяет только свою подготовку, даже если WebGL не восстановился', async () => {
+    const s = setup(), old = s.library.acquire(source, 0), current = s.library.acquire(source, 0)
+    const texture = new DataTexture(new Uint8Array([0, 0, 255, 255]), 1, 1)
+    s.lose()
+    const result = vi.fn()
+    const stale = old.prepareSurfaceAverages(texture, texture).then(result, result)
+    const active = current.prepareSurfaceAverages(texture, texture)
+    old.release()
+    await tick()
+    expect(result).toHaveBeenCalledWith(expect.objectContaining({ message: 'Подготовка поверхности отменена' }))
+    s.restore()
+    await stale
+    expect((await active).diffuse.z).toBe(1)
+    await s.library.prepareInitial()
+    s.library.clear()
+  })
+
+  it('clear отменяет результат, который ещё не успели передать потребителю', async () => {
+    const s = setup(), lease = s.library.acquire(source, 0)
+    const texture = new DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1)
+    const pending = lease.prepareSurfaceAverages(texture, texture)
+    s.library.clear()
+    await expect(pending).rejects.toThrow('отменена')
+    expect(s.library.stats()).toMatchObject({ allocatedBytes: 0, reservedBytes: 0 })
+  })
+
+  it('повторяет запрос, если lost и restore произошли до завершения чтения', async () => {
+    const s = setup(), lease = s.library.acquire(source, 0)
+    const pixel = new Uint8Array([0, 0, 0, 255]), texture = new DataTexture(pixel, 1, 1)
+    const pending = lease.prepareSurfaceAverages(texture, texture)
+    s.lose()
+    pixel[0] = 255
+    texture.needsUpdate = true
+    s.restore()
+    expect((await pending).diffuse.x).toBe(1)
+    await s.library.prepareInitial()
+    expect(lease.current().state).toBe('ready')
+    s.library.clear()
+  })
+
+  it('показывает ошибку карт в диагностике даже при готовом атласе', async () => {
+    const s = setup(), lease = s.library.acquire(source, 0)
+    const missing = new DataTexture(null, 0, 0)
+    await expect(lease.prepareSurfaceAverages(missing, missing)).rejects.toThrow('Карта поверхности')
+    await s.library.prepareInitial()
+    expect(lease.current().state).toBe('ready')
+    expect(s.library.stats().fallbackReasons).toEqual([expect.stringContaining('Карта поверхности')])
+    s.library.clear()
   })
 
   it('clear во время async warmup не коммитит освобождённый резерв', async () => {

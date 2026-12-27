@@ -1,13 +1,41 @@
 import { BoxGeometry, Color, Float32BufferAttribute, InstancedBufferAttribute, InstancedMesh, Matrix4, PerspectiveCamera,
-  PlaneGeometry, Scene, Vector4, WebGLRenderTarget, type WebGLRenderer } from 'three'
+  PlaneGeometry, Scene, WebGLRenderTarget, type Material, type WebGLRenderer } from 'three'
 import { InstancedAsteroidMaterial } from '@/core/materials/InstancedAsteroidMaterial'
 import { BillboardAsteroidMaterial } from '../BillboardAsteroidMaterial'
 import { checkedImpostorGpu } from './impostorGpuCheck'
+import { saveRenderTarget } from './impostorRenderState'
 import { forgetImpostorContext, rememberImpostorContext } from './impostorContext'
 
 export interface ImpostorMaterialVariant { ice: boolean; cascade: boolean; lightTint: boolean }
 /** VBO двух малых мешей и target 4x4, с запасом на выравнивание. */
 export const IMPOSTOR_WARMUP_BYTES = 4096
+
+interface Link {
+  program?: WebGLProgram
+  isReady?(): boolean
+}
+
+// Three r182 опрашивает currentProgram в compileAsync. Его таймер нельзя отменить,
+// а после dispose или потери контекста у материала больше нет этой программы.
+async function waitForLink(renderer: WebGLRenderer, materials: Set<Material>, signal: AbortSignal): Promise<void> {
+  const properties = renderer.properties
+  const links = Array.from(materials, material => (properties.get(material) as { currentProgram?: Link }).currentProgram)
+  const gl = renderer.getContext()
+  // Если драйвер не сообщает о готовности, возвращаемся к штатной проверке при отрисовке.
+  const deadline = performance.now() + 30_000
+  while (!signal.aborted && renderer.properties === properties && !gl.isContextLost() && performance.now() < deadline &&
+    links.some(link => link?.program && link.isReady?.() === false)) {
+    await new Promise<void>(resolve => {
+      const wake = () => {
+        clearTimeout(timer)
+        signal.removeEventListener('abort', wake)
+        resolve()
+      }
+      const timer = setTimeout(wake, 10)
+      signal.addEventListener('abort', wake)
+    })
+  }
+}
 
 export function createImpostorWarmup(renderer: WebGLRenderer, variant: ImpostorMaterialVariant): { run(): Promise<void>; dispose(): void; invalidateGpu(): void } {
   const near = new InstancedAsteroidMaterial(undefined, undefined, variant.ice)
@@ -32,41 +60,75 @@ export function createImpostorWarmup(renderer: WebGLRenderer, variant: ImpostorM
   rememberImpostorContext(...meshes, box, plane, near, far, target, target.texture)
   camera.position.z = 4
   camera.updateMatrixWorld(true)
+  const lost = new AbortController()
+  const properties = renderer.properties
   let disposed = false
+  let linking: Promise<void> | undefined
+  let cancelRun: (() => void) | undefined
+  const releaseMaterials = () => {
+    if (renderer.properties !== properties || renderer.getContext().isContextLost()) forgetImpostorContext(near, far)
+    near.dispose()
+    far.dispose()
+  }
   return {
-    invalidateGpu: () => forgetImpostorContext(...meshes, box, plane, near, far, target, target.texture),
+    invalidateGpu: () => {
+      lost.abort()
+      forgetImpostorContext(...meshes, box, plane, near, far, target, target.texture)
+    },
     run: async () => {
-      const saved = { target: renderer.getRenderTarget(), face: renderer.getActiveCubeFace(), mip: renderer.getActiveMipmapLevel(),
-        color: renderer.getClearColor(new Color()), alpha: renderer.getClearAlpha(), autoClear: renderer.autoClear,
-        viewport: renderer.getViewport(new Vector4()), scissor: renderer.getScissor(new Vector4()), scissorTest: renderer.getScissorTest() }
+      if (disposed || lost.signal.aborted) return
+      const gl = renderer.getContext()
+      if (gl.isContextLost()) throw new Error('Контекст WebGL потерян')
+      if (renderer.extensions?.has('KHR_parallel_shader_compile')) {
+        const restore = saveRenderTarget(renderer, gl)
+        let materials: Set<Material>
+        try {
+          renderer.setRenderTarget(target)
+          materials = renderer.compile(scene, camera)
+        } finally {
+          if (!gl.isContextLost()) restore()
+        }
+        linking = waitForLink(renderer, materials, lost.signal)
+        try {
+          await Promise.race([linking, new Promise<void>(resolve => { cancelRun = resolve })])
+        } finally {
+          linking = undefined
+          cancelRun = undefined
+        }
+        if (disposed || lost.signal.aborted || renderer.properties !== properties || gl.isContextLost()) return
+      }
+      // Пока программы собирались, активная цель и цвет очистки могли измениться.
+      const restore = saveRenderTarget(renderer, gl)
+      const color = renderer.getClearColor(new Color()), alpha = renderer.getClearAlpha(), autoClear = renderer.autoClear
       try {
         checkedImpostorGpu(renderer, () => {
           renderer.setRenderTarget(target)
-          renderer.setScissorTest(false)
           renderer.setClearColor(0, 0)
           renderer.autoClear = true
-          // Запускаем обе программы до первой синхронной проверки линковки в render.
-          if (renderer.extensions?.has('KHR_parallel_shader_compile')) renderer.compile(scene, camera)
           for (const mesh of meshes) {
-            if (renderer.getContext().isContextLost()) throw new Error('Контекст WebGL потерян')
+            if (gl.isContextLost()) throw new Error('Контекст WebGL потерян')
             for (const other of meshes) other.visible = other === mesh
             renderer.render(scene, camera)
           }
         })
       } finally {
-        if (!renderer.getContext().isContextLost()) {
-          renderer.setViewport(saved.viewport); renderer.setScissor(saved.scissor); renderer.setScissorTest(saved.scissorTest)
-          renderer.setRenderTarget(saved.target, saved.face, saved.mip)
-          renderer.setClearColor(saved.color, saved.alpha)
+        if (!gl.isContextLost()) {
+          restore()
+          renderer.setClearColor(color, alpha)
         }
-        renderer.autoClear = saved.autoClear
+        renderer.autoClear = autoClear
       }
     },
     dispose: () => {
       if (disposed) return
       disposed = true
+      // Завершаем подготовку сцены сразу. ANGLE ещё может опрашивать программы,
+      // поэтому только материалы остаются живы до окончания линковки.
+      cancelRun?.()
+      if (linking) void linking.then(releaseMaterials, releaseMaterials)
+      else releaseMaterials()
       for (const mesh of meshes) mesh.dispose()
-      near.dispose(); far.dispose(); box.dispose(); plane.dispose(); target.dispose()
+      box.dispose(); plane.dispose(); target.dispose()
     }
   }
 }

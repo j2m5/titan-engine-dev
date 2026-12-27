@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Color, Material, Mesh, Scene, WebGLRenderTarget, type WebGLRenderer } from 'three'
 import { Actor } from '@/core/models/Actor'
 import { readRenderingData } from '@/core/helpers/renderingData'
@@ -13,18 +13,23 @@ function fixture(parallel: boolean) {
   const previous = new WebGLRenderTarget()
   let target: WebGLRenderTarget | null = previous
   const debug = { checkShaderErrors: false, onShaderError: null }
+  const linkReady = vi.fn((_material: Material) => true)
   const compile = vi.fn((scene: Scene) => {
     expect(drawn.size).toBe(0)
     scene.traverse(mesh => {
       if (!(mesh instanceof Mesh)) return
       for (const material of [mesh.material].flat()) submitted.add(material)
     })
+    return submitted
   })
   const renderer = {
     debug,
     autoClear: true,
     extensions: { has: (name: string) => parallel && name === 'KHR_parallel_shader_compile' },
-    getContext: () => ({ NO_ERROR: 0, getError: () => 0, isContextLost: () => false }),
+    properties: { get: (material: Material) => ({ currentProgram: { program: {}, isReady: () => linkReady(material) } }) },
+    getContext: () => ({ NO_ERROR: 0, getError: () => 0, isContextLost: () => false,
+      getParameter: () => target?.scissor.toArray(), isEnabled: () => target?.scissorTest }),
+    getCurrentViewport: () => target?.viewport,
     getRenderTarget: () => target,
     getActiveCubeFace: () => 2,
     getActiveMipmapLevel: () => 1,
@@ -48,7 +53,7 @@ function fixture(parallel: boolean) {
     expect(renderer.setRenderTarget).toHaveBeenLastCalledWith(previous, 2, 1)
     expect(debug).toEqual({ checkShaderErrors: false, onShaderError: null })
   }
-  return { renderer, previous, compile, check }
+  return { renderer, previous, compile, check, linkReady, drawn, submitted }
 }
 
 const atmosphere = readRenderingData<AtmosphereConfig>(Actor.find(47)!)!
@@ -76,6 +81,88 @@ describe.each([true, false])('startup shader submission, parallel linking suppor
       warmup.dispose()
       previous.dispose()
     }
+  })
+})
+
+describe('impostor program linking', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('leaves the caller free to render while either program is linking', async () => {
+    const { renderer, previous, linkReady, drawn, submitted } = fixture(true)
+    const next = new WebGLRenderTarget()
+    const warmup = createImpostorWarmup(renderer, { ice: false, cascade: true, lightTint: false })
+    linkReady.mockImplementation(material => material === [...submitted][0])
+    try {
+      const pending = warmup.run()
+      expect(submitted.size).toBe(2)
+      expect(renderer.getRenderTarget()).toBe(previous)
+      expect(drawn.size).toBe(0)
+      renderer.setRenderTarget(next)
+      renderer.autoClear = false
+      await vi.advanceTimersByTimeAsync(25)
+      expect(drawn.size).toBe(0)
+      linkReady.mockReturnValue(true)
+      await vi.runAllTimersAsync()
+      await pending
+      expect(drawn).toEqual(submitted)
+      expect(renderer.getRenderTarget()).toBe(next)
+      expect(renderer.autoClear).toBe(false)
+    } finally { warmup.dispose(); previous.dispose(); next.dispose() }
+  })
+
+  it.each([false, true])('cancels the draws immediately and releases programs safely, context replaced = %s', async replaced => {
+    const { renderer, previous, linkReady, drawn, submitted } = fixture(true)
+    const warmup = createImpostorWarmup(renderer, { ice: false, cascade: true, lightTint: false })
+    linkReady.mockReturnValue(false)
+    try {
+      const pending = warmup.run()
+      const releases = [...submitted].map(material => vi.spyOn(material, 'dispose'))
+      expect(releases).toHaveLength(2)
+      warmup.dispose()
+      warmup.dispose()
+      await pending
+      for (const release of releases) expect(release).not.toHaveBeenCalled()
+      expect(renderer.getRenderTarget()).toBe(previous)
+      linkReady.mockClear().mockReturnValue(true)
+      if (replaced) Object.defineProperty(renderer, 'properties', { value: {} })
+      await vi.runAllTimersAsync()
+      if (replaced) expect(linkReady).not.toHaveBeenCalled()
+      else expect(linkReady).toHaveBeenCalledTimes(2)
+      for (const release of releases) expect(release).toHaveBeenCalledOnce()
+      expect(drawn.size).toBe(0)
+    } finally { warmup.dispose(); previous.dispose() }
+  })
+
+  it('immediately stops polling on context loss', async () => {
+    const { renderer, previous, linkReady, drawn } = fixture(true)
+    const warmup = createImpostorWarmup(renderer, { ice: false, cascade: true, lightTint: false })
+    linkReady.mockReturnValue(false)
+    try {
+      const pending = warmup.run()
+      expect(vi.getTimerCount()).toBe(1)
+      warmup.invalidateGpu()
+      expect(vi.getTimerCount()).toBe(0)
+      linkReady.mockClear()
+      await pending
+      expect(linkReady).not.toHaveBeenCalled()
+      expect(drawn.size).toBe(0)
+      expect(renderer.getRenderTarget()).toBe(previous)
+    } finally { warmup.dispose(); previous.dispose() }
+  })
+
+  it('falls back to the checked draws when the driver never reports completion', async () => {
+    const { renderer, previous, linkReady, check } = fixture(true)
+    const warmup = createImpostorWarmup(renderer, { ice: true, cascade: false, lightTint: true })
+    linkReady.mockReturnValue(false)
+    try {
+      const pending = warmup.run()
+      expect(vi.getTimerCount()).toBe(1)
+      await vi.advanceTimersByTimeAsync(31_000)
+      expect(vi.getTimerCount()).toBe(0)
+      await pending
+      check(2)
+    } finally { warmup.dispose(); previous.dispose() }
   })
 })
 

@@ -40,6 +40,11 @@ interface LeaseState {
   instanceBytes: number
 }
 
+interface AverageJob {
+  lease: LeaseState
+  resume?: () => void
+}
+
 interface LibraryEntry {
   key: string
   source: ImpostorSourceDescriptor
@@ -80,9 +85,7 @@ export class AsteroidImpostorLibrary {
   private readonly queue = new ImpostorQueue<PageJob>()
   private readonly scratchOwner = {}
   private readonly temporaryOwner = {}
-  private readonly averageOwner = {}
-  private readonly averageJobs = new Set<Promise<AsteroidSurfaceAverageValues>>()
-  private readonly recoveryWaiters = new Set<{ resume: () => void; reject: (error: Error) => void }>()
+  private readonly averageJobs = new Map<Promise<AsteroidSurfaceAverageValues>, AverageJob>()
   private readonly warmups = new Map<string, { run: () => Promise<void>; release: () => void; invalidate?: () => void; done: boolean; entries: Set<LibraryEntry>; all: boolean }>()
   private readonly diagnostics = new Set<string>()
   private readonly legacyUpdates = new Set<LibraryEntry>()
@@ -115,11 +118,7 @@ export class AsteroidImpostorLibrary {
     this.settingsError = settingsError
     this.budget = new ImpostorBudget(Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : 0)
     this.physical = new ImpostorPhysicalSources(this.budget, action => this.releaseGpu(action))
-    this.averages = new AsteroidSurfaceAverages(renderer, bytes => {
-      if (!this.budget.reserve(this.averageOwner, bytes)) return false
-      this.budget.commit(this.averageOwner)
-      return true
-    }, () => this.budget.release(this.averageOwner), action => this.releaseGpu(action))
+    this.averages = new AsteroidSurfaceAverages(renderer, this.budget, action => this.releaseGpu(action))
     this.now = hooks.now ?? (() => performance.now())
     this.yieldToUi = hooks.yieldToUi ?? yieldToUi
     renderer.domElement?.addEventListener?.('webglcontextlost', this.onContextLost)
@@ -184,7 +183,7 @@ export class AsteroidImpostorLibrary {
         return state.snapshot = this.legacy(current.initial, reason)
       },
       acquireGeometry: (revision, radius) => valid() && (!this.isLost() || revision.version === 0) ? this.physical.acquire(key, source, revision, radius) : null,
-      prepareSurfaceAverages: (diffuse, arm) => this.prepareAverages(diffuse, arm),
+      prepareSurfaceAverages: (diffuse, arm) => this.prepareAverages(state, diffuse, arm),
       subscribe: consumer => {
         if (valid()) state.consumers.add(consumer)
         return () => { state.consumers.delete(consumer) }
@@ -192,6 +191,7 @@ export class AsteroidImpostorLibrary {
       release: () => {
         if (state.released) return
         state.released = true
+        this.resumeAverages(state)
         state.consumers.clear()
         this.budget.release(state)
         current.leases.delete(state)
@@ -211,20 +211,38 @@ export class AsteroidImpostorLibrary {
     return this.scratchReserved
   }
 
-  private prepareAverages(diffuse: Texture, arm: Texture): Promise<AsteroidSurfaceAverageValues> {
-    const generation = this.sceneGeneration
-    const pending = (async (): Promise<AsteroidSurfaceAverageValues> => {
-      while (generation === this.sceneGeneration) {
-        if (this.isLost()) await new Promise<void>((resume, reject) => this.recoveryWaiters.add({ resume, reject }))
-        if (generation !== this.sceneGeneration) break
-        try { return await this.averages.prepare(diffuse, arm) }
-        catch (error) { if (!this.isLost()) throw error }
-      }
-      throw new Error('Подготовка поверхности отменена')
-    })()
-    this.averageJobs.add(pending)
-    void pending.then(() => this.averageJobs.delete(pending), () => this.averageJobs.delete(pending))
+  private resumeAverages(lease?: LeaseState): void {
+    for (const job of this.averageJobs.values()) {
+      if (!lease || job.lease === lease) job.resume?.()
+    }
+  }
+
+  private prepareAverages(lease: LeaseState, diffuse: Texture, arm: Texture): Promise<AsteroidSurfaceAverageValues> {
+    const job: AverageJob = { lease }
+    const pending = this.readAverages(job, diffuse, arm)
+    this.averageJobs.set(pending, job)
+    const done = () => this.averageJobs.delete(pending)
+    void pending.then(done, done)
     return pending
+  }
+
+  private async readAverages(job: AverageJob, diffuse: Texture, arm: Texture): Promise<AsteroidSurfaceAverageValues> {
+    while (!job.lease.released) {
+      // release завершает ожидание одного кольца. Общий запрос остаётся в кэше для остальных.
+      const resumed = new Promise<void>(resolve => { job.resume = resolve })
+      if (this.isLost()) { await resumed; continue }
+      const gpu = this.gpuGeneration
+      const current = () => !job.lease.released && gpu === this.gpuGeneration && !this.isLost()
+      try {
+        const values = await Promise.race([this.averages.prepare(diffuse, arm), resumed])
+        if (values && current()) return values
+      } catch (error) {
+        if (!current()) continue
+        this.diagnostics.add(messageOf(error))
+        throw error
+      }
+    }
+    throw new Error('Подготовка поверхности отменена')
   }
 
   private enqueue(entry: LibraryEntry, revision: ImpostorRevision): void {
@@ -302,7 +320,10 @@ export class AsteroidImpostorLibrary {
     this.progress?.setAsset('Подготовка астероидов')
     this.progress?.setTotal(total)
     this.progress?.setProgress(0)
-    await Promise.allSettled([...this.averageJobs])
+    // Программы не используют средние цвета. Ждём карты только перед запеканием атласа.
+    const averages = Promise.allSettled(this.averageJobs.keys())
+    // Дать prepareInitial опубликовать promise до вызова внешних обработчиков прогрева.
+    await Promise.resolve()
     if (!valid()) return
     this.flushLegacyUpdates()
     for (const warmup of [...this.warmups.values()]) {
@@ -322,6 +343,7 @@ export class AsteroidImpostorLibrary {
       if (!valid()) return
       await this.yieldToUi()
     }
+    await averages
     while (valid() && (this.active || this.queue.has(boundary))) {
       this.pump(this.settings.loadViewsPerChunk, boundary)
       this.progress?.setProgress(Math.max(0, total - this.queue.size - Number(this.active !== null)))
@@ -474,8 +496,6 @@ export class AsteroidImpostorLibrary {
 
   clear(): void {
     this.sceneGeneration++
-    for (const waiter of this.recoveryWaiters) waiter.reject(new Error('Подготовка поверхности отменена'))
-    this.recoveryWaiters.clear()
     this.preparation = null
     if (this.isLost()) this.onContextLost()
     this.cancelActive()
@@ -495,6 +515,7 @@ export class AsteroidImpostorLibrary {
     this.budget.release(this.scratchOwner)
     this.scratchReserved = false
     this.averages.clear()
+    this.resumeAverages()
     this.averageJobs.clear()
     for (const warmup of this.warmups.values()) { this.releaseGpu(warmup.release); this.budget.release(warmup) }
     this.warmups.clear()
@@ -514,6 +535,7 @@ export class AsteroidImpostorLibrary {
     if (this.lost) return
     this.lost = true
     this.gpuGeneration++
+    this.averages.clear()
     this.preparation = null
     this.active = null
     this.queue.clear()
@@ -552,8 +574,7 @@ export class AsteroidImpostorLibrary {
     if (!this.lost || this.renderer.getContext().isContextLost()) return
     this.lost = false
     for (const release of this.deferredCleanup.splice(0)) release()
-    for (const waiter of this.recoveryWaiters) waiter.resume()
-    this.recoveryWaiters.clear()
+    this.resumeAverages()
     if (!this.entries.size) return
     this.physical.restoreBudget()
     for (const entry of this.entries.values()) {
