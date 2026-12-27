@@ -67,6 +67,36 @@ describe('Непрерывность покрытия при быстрых см
     return { pool, info, update, coverage }
   }
 
+  it('продолжает проявлять новый сектор при смене LOD, развороте и переходе на третий уровень', () => {
+    const { pool, info, update, coverage } = scene()
+    // Полное проявление занимает 250 мс независимо от числа смен LOD.
+    update(50, 0.1)
+    expect(coverage()).toBeCloseTo(0.4)
+    update(20, 0.025)
+    expect(coverage()).toBeCloseTo(0.5)
+    expect(pool.billboardMesh.geometry.getAttribute('instanceFade').getX(0)).toBeCloseTo(-0.3)
+    update(50, 0.025)
+    expect(coverage()).toBeCloseTo(0.6)
+    update(0, 0.025)
+    expect(coverage()).toBeCloseTo(0.7)
+    update(0, 0.075)
+    expect(coverage()).toBeCloseTo(1)
+    update(0, 1)
+    expect(pool.getActiveCount().total).toBe(info.instanceCount)
+  })
+
+  it('теряет покрытие с обычной скоростью при выходе из кадра посреди перехода', () => {
+    const { pool, update, coverage } = scene()
+    update(50, 1)
+    update(20, 0.05)
+    update(150, 0.025)
+    expect(coverage()).toBeCloseTo(0.9)
+    update(20, 0.025)
+    expect(coverage()).toBeCloseTo(1)
+    update(150, 0.25)
+    expect(pool.getActiveCount().total).toBe(0)
+  })
+
   it.each([[0, 20, 50], [50, 20, 0]])('сохраняет силуэт на пути %s → %s → %s до окончания перехода', (a, b, c) => {
     const { update, coverage } = scene()
     update(a, 1)

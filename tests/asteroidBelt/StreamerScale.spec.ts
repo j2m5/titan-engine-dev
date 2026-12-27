@@ -3,6 +3,15 @@ import { assertLodInvariant } from '@/core/renderables/DetailedRingStreamingSyst
 import { SectorGrid } from '@/core/renderables/DetailedRingStreamingSystem/SectorGrid'
 
 describe('assertLodInvariant', () => {
+  it.each([0, -1, NaN, Infinity])('отклоняет размер ячейки %s до деления ширины кольца', cellSize => {
+    expect(() => assertLodInvariant(cellSize, { l0: 100, l1: 1000, l0Near: 5, l0NearExit: 10 })).toThrow(RangeError)
+    expect(() => new SectorGrid({ innerRadius: 100, outerRadius: 200, cellSize, ringId: 7, densityPerUnit: 1 })).toThrow(RangeError)
+  })
+
+  it('отклоняет отсутствие зазора между входом и выходом Near', () => {
+    expect(() => assertLodInvariant(1, { l0: 100, l1: 1000, l0Near: 10, l0NearExit: 10 })).toThrow(/nearEnterDistance/)
+  })
+
   it('пороги колец держат инвариант', () => {
     expect(() =>
       assertLodInvariant(2000, { l0: 6000, l1: 12000, l0Near: 2500, l0NearExit: 3200 })

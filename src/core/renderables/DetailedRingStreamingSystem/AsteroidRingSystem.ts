@@ -38,10 +38,11 @@ import type { CascadeSpec } from './cascadeScale'
 import { FloatingOrigin } from './FloatingOrigin'
 import { assertLodInvariant } from './streamerScale'
 import { RingDustVolume } from './dust/RingDustVolume'
-import { installRingDustDebug, type RockDustUniforms } from './dust/RingDustDebug'
+import { installRingDustDebug } from './dust/RingDustDebug'
 import type { DepthVolumeRegistry } from '@/core/services/DepthVolumeRegistry'
 import {
   ASTEROID_PROFILES,
+  asteroidDetailPaths,
   asteroidProfileNameOf,
   type AsteroidProfileName
 } from '@/core/renderables/DetailedRingStreamingSystem/AsteroidProfiles'
@@ -420,6 +421,7 @@ class AsteroidRingSystem extends Group {
   private readonly config: AsteroidRingConfig
 
   private dustVolume: RingDustVolume | null = null
+  private removeDustDebug?: () => void
 
   /**
    * Плавающее начало и группа-носитель мешей пула: при relativeOrigin меши —
@@ -563,11 +565,23 @@ class AsteroidRingSystem extends Group {
    */
   public static prewarmArchetypes(model: Actor, configOverrides: Partial<AsteroidRingConfig> = {}): void {
     const cfg = AsteroidRingSystem.resolveConfig(model, configOverrides)
-    const asteroidSize = toThreeJSUnits(cfg.asteroidSizeKm)
+    AsteroidRingSystem.__prepareArchetypes(cfg, toThreeJSUnits(cfg.asteroidSizeKm))
+  }
 
-    getArchetypeGeometries(cfg.profile, cfg.archetypeCount, cfg.asteroidShapeDetail, asteroidSize)
-    const near = getArchetypeGeometries(cfg.profile, cfg.archetypeCount, cfg.asteroidShapeNearDetail, asteroidSize)
-    if (near[0]) prewarmCloseupLayout(near[0])
+  private static __prepareArchetypes(cfg: AsteroidRingConfig, asteroidSize: number) {
+    // Библиотека запечённых архетипов-осколков. Сид каждого детерминирован
+    // профилем и индексом → форма стабильна между сессиями и кольцами
+    const l0Geometries = getArchetypeGeometries(cfg.profile, cfg.archetypeCount, cfg.asteroidShapeDetail, asteroidSize)
+    // Та же библиотека (профиль/сид), повышенный detail — ближний тир
+    const nearGeometries = getArchetypeGeometries(
+      cfg.profile,
+      cfg.archetypeCount,
+      cfg.asteroidShapeNearDetail,
+      asteroidSize
+    )
+
+    if (nearGeometries[0]) prewarmCloseupLayout(nearGeometries[0])
+    return { l0Geometries, nearGeometries }
   }
 
   public static describeImpostors(model: Actor, overrides: Partial<AsteroidRingConfig> = {}): { source: ImpostorSourceDescriptor; instanceBytes: number } {
@@ -582,15 +596,22 @@ class AsteroidRingSystem extends Group {
     }
   }
 
+  private static detailMaps(profile: AsteroidProfileName) {
+    const paths = asteroidDetailPaths(ASTEROID_PROFILES[profile])
+    return {
+      diff: resourceStorage.getTexture(paths.diffuse),
+      nor: resourceStorage.getTexture(paths.normal),
+      arm: resourceStorage.getTexture(paths.arm)
+    }
+  }
+
   public static registerImpostors(model: Actor, overrides: Partial<AsteroidRingConfig>, library: AsteroidImpostorLibrary,
     releaseOnDispose: boolean): RingImpostorRegistration {
     const { source, instanceBytes } = this.describeImpostors(model, overrides), cfg = this.resolveConfig(model, overrides)
     const registration: RingImpostorRegistration = { lease: library.acquire(source, instanceBytes), releaseOnDispose }
     if (!registration.lease.allowsAtlas()) return registration
     library.registerMaterialVariant(source, { ice: cfg.iceVariety !== undefined, cascade: cfg.cascades !== undefined, lightTint: resolveLightTint(model).active })
-    const set = ASTEROID_PROFILES[cfg.profile].detailSet
-    const diff = resourceStorage.getTexture(`asteroids/${set}_diff_2k.jpg`), arm = resourceStorage.getTexture(`asteroids/${set}_arm_2k.jpg`)
-    const nor = resourceStorage.getTexture(`asteroids/${set}_nor_gl_2k.jpg`)
+    const { diff, nor, arm } = this.detailMaps(cfg.profile)
     if (diff && arm && nor) {
       registration.pending = registration.lease.prepareSurfaceAverages(diff, arm).then(averages => {
         registration.averages = averages
@@ -658,21 +679,40 @@ class AsteroidRingSystem extends Group {
 
   public __setup(): void {
     const cfg = this.config
+    const specs = cfg.cascades ?? [AsteroidRingSystem.__singleCascadeSpec(cfg)]
+    // Проверяем все каскады до создания пула и запросов моделей. Если конструктор
+    // прервётся, у отложенных запросов не будет владельца для вызова dispose.
+    if (!specs.length) throw new RangeError('AsteroidRingSystem requires at least one cascade')
+    for (const spec of specs) assertLodInvariant(spec.cellSizeKm, spec.lodThresholdsKm)
 
-    // --- Конвертация в Three.js units ---
-    const innerRadius = toThreeJSUnits(cfg.innerRadiusKm)
-    const outerRadius = toThreeJSUnits(cfg.outerRadiusKm)
+    const largest = specs[specs.length - 1]
     const thickness = toThreeJSUnits(cfg.thicknessKm)
     const asteroidSize = toThreeJSUnits(cfg.asteroidSizeKm)
+    this.__setupBoundsAndOrigin(largest)
+    const radial = cfg.densityProfileSource && new RadialDensityProfile(cfg.densityProfileSource, this.ringInnerTU, this.ringOuterTU)
+    const angular = cfg.angularProfileSource && new AngularDensityProfile(cfg.angularProfileSource)
 
-    // Каскад на класс размеров; без cascades — один каскад по сегодняшним
-    // полям конфига, то есть путь колец (см. __singleCascadeSpec)
-    const specs: CascadeSpec[] = cfg.cascades ?? [AsteroidRingSystem.__singleCascadeSpec(cfg)]
-    // Порог L1 billboard — самый крупный каскад (последний, радиус заселения
-    // растёт с классом): билборд-материал один на все каскады
-    const l1MaxDist = toThreeJSUnits(specs[specs.length - 1].lodThresholdsKm.l1)
+    this.__setupPool(asteroidSize)
+    this.__applySurfaceProfile(asteroidSize, largest)
+    this.__setupCascades(specs, thickness)
+    this.__applyDensityProfiles(radial, angular)
+    this.__setupDust(thickness)
+    this.__setupRingLayer(thickness)
 
-    // Радиусы кольца в three-units — для readback профиля (см. updateView)
+    // --- Поворот в экваториальную плоскость планеты ---
+    // 'system' (пояс без родителя): орбитальная плоскость движка уже XZ,
+    // поворот не нужен (см. докблок AsteroidRingConfig.frame)
+    if ((cfg.frame ?? 'equatorial') === 'equatorial') {
+      this.rotateX(degToRad(90))
+    }
+    if (this.impostorRegistration) this.__bindImpostors(this.impostorRegistration, asteroidSize)
+    this.name = 'AsteroidRingSystem'
+  }
+
+  private __setupBoundsAndOrigin(largest: CascadeSpec): void {
+    const cfg = this.config
+    const innerRadius = toThreeJSUnits(cfg.innerRadiusKm)
+    const outerRadius = toThreeJSUnits(cfg.outerRadiusKm)
     this.ringInnerTU = innerRadius
     this.ringOuterTU = outerRadius
 
@@ -687,21 +727,23 @@ class AsteroidRingSystem extends Group {
         : { rocks: toThreeJSUnits(cfg.ringGapBleedKm), dust: toThreeJSUnits(cfg.dustBleedKm) }
 
     // --- Плавающее начало (только пояс) ---
-    // Ячейка начала — ячейка САМОГО КРУПНОГО каскада (specs[последний]):
+    // Ячейка начала — ячейка САМОГО КРУПНОГО каскада (largest):
     // офсеты камня от начала ограничены радиусом заселения этого же каскада
     // (самым большим), поэтому его ячейка одинаково безопасна для float32, что
     // и мелкая, но крупнее на порядки — переезд на порядки реже. Путь колец
     // (единственный каскад, см. __singleCascadeSpec) даёт то же самое
     // cfg.cellSizeKm — число не меняется.
-    const originCellSize = toThreeJSUnits(specs[specs.length - 1].cellSizeKm)
+    const originCellSize = toThreeJSUnits(largest.cellSizeKm)
     this.floatingOrigin = cfg.relativeOrigin ? new FloatingOrigin(originCellSize) : null
     this.originGroup = cfg.relativeOrigin ? new Group() : null
     if (this.originGroup) {
       this.originGroup.name = 'AsteroidOriginGroup'
       this.add(this.originGroup)
     }
+  }
 
-    // --- InstancePool ---
+  private __setupPool(asteroidSize: number): void {
+    const cfg = this.config
     const l0PoolConfig: PoolLayerConfig = { maxInstances: cfg.maxL0Instances }
     const nearPoolConfig: PoolLayerConfig = {
       maxInstances: cfg.maxL0NearInstances,
@@ -709,18 +751,7 @@ class AsteroidRingSystem extends Group {
       profile: cfg.cascades ? cfg.profile : undefined
     }
     const l1PoolConfig: PoolLayerConfig = { maxInstances: cfg.maxL1Instances }
-    // Библиотека запечённых архетипов-осколков. Сид каждого детерминирован
-    // профилем и индексом → форма стабильна между сессиями и кольцами
-    const l0Geometries = getArchetypeGeometries(cfg.profile, cfg.archetypeCount, cfg.asteroidShapeDetail, asteroidSize)
-    // Та же библиотека (профиль/сид), повышенный detail — ближний тир
-    const nearGeometries = getArchetypeGeometries(
-      cfg.profile,
-      cfg.archetypeCount,
-      cfg.asteroidShapeNearDetail,
-      asteroidSize
-    )
-
-    if (nearGeometries[0]) prewarmCloseupLayout(nearGeometries[0])
+    const { l0Geometries, nearGeometries } = AsteroidRingSystem.__prepareArchetypes(cfg, asteroidSize)
 
     this.pool = new InstancePool(
       l0PoolConfig,
@@ -753,7 +784,11 @@ class AsteroidRingSystem extends Group {
     // Реальные модели форм в хвост библиотеки — асинхронно, поверх заглушек
     if (!this.impostorRegistration) this.__requestShapeModels(asteroidSize)
     this.__buildMoonlets(nearGeometries[0], asteroidSize)
+  }
 
+  private __applySurfaceProfile(asteroidSize: number, largest: CascadeSpec): void {
+    const cfg = this.config
+    const l0ShapeMaterial = this.pool.geometryMaterial
     // Макро-облик — профиль, тоже только L0
     const profile = ASTEROID_PROFILES[cfg.profile]
     l0ShapeMaterial.uniforms.uRockColor.value.set(profile.baseColor)
@@ -804,9 +839,14 @@ class AsteroidRingSystem extends Group {
     // PBR-микрослой (фотограмметрические текстуры) — поверх макро-профиля
     this.__applyDetailMaps(asteroidSize)
 
-    // Установить maxDistance для billboard материала
-    this.pool.billboardMaterial.uniforms.uMaxDistance.value = l1MaxDist
+    // Один billboard-материал на все каскады, дальность берём у самого крупного.
+    billboardMaterial.uniforms.uMaxDistance.value = toThreeJSUnits(largest.lodThresholdsKm.l1)
+  }
 
+  private __setupCascades(specs: readonly CascadeSpec[], thickness: number): void {
+    const cfg = this.config
+    const innerRadius = this.ringInnerTU
+    const outerRadius = this.ringOuterTU
     // --- Каскады: сетка + генератор + менеджер на класс размеров, общий пул ---
     // 32 на каскад: при 524 ячейках/каскад прежний бюджет 4 заселял бы поле
     // сотнями кадров; путь колец бюджет не трогает (дефолт SectorManager — 4)
@@ -822,7 +862,6 @@ class AsteroidRingSystem extends Group {
     const grids: SectorGrid[] = []
     const generators: AsteroidGenerator[] = []
     const managers = specs.map((spec, index) => {
-      assertLodInvariant(spec.cellSizeKm, spec.lodThresholdsKm)
 
       const gridConfig: SectorGridConfig = {
         innerRadius,
@@ -888,27 +927,29 @@ class AsteroidRingSystem extends Group {
       ? specs.map(spec => toThreeJSUnits(spec.sizeRangeKm[1]) * 2.5)
       : undefined
     this.cascades = new CascadeSet(managers, offscreenMargins)
+    const l0ShapeMaterial = this.pool.geometryMaterial
     l0ShapeMaterial.uniforms.uLodVolumetric.value = grids[0].volumetric ? 1 : 0
     l0ShapeMaterial.uniforms.uDetailStartFraction.value = appConfig('asteroidImpostor.detailStartFraction')
+  }
 
-    // --- Процедурный профиль плотности пояса (см. densityProfileSource) ---
-    // Готовый массив вместо текстуры: строим сразу, __tryBuildDensityProfile
-    // (путь текстуры) на ready-флаге дальше не сработает. ТОТ ЖЕ объект — во
-    // ВСЕ каскады: щели и сгущения обязаны совпасть между классами размеров.
-    if (cfg.densityProfileSource) {
-      const beltDensityProfile = new RadialDensityProfile(cfg.densityProfileSource, innerRadius, outerRadius)
-      for (const grid of grids) grid.setDensityProfile(beltDensityProfile)
-      for (const gen of generators) gen.setDensityProfile(beltDensityProfile)
+  private __applyDensityProfiles(radial?: RadialDensityProfile, angular?: AngularDensityProfile): void {
+    // Общий профиль для всех каскадов сохраняет щели и сгущения между классами размеров.
+    if (radial) {
+      for (const grid of this.cascadeGrids) grid.setDensityProfile(radial)
+      for (const gen of this.cascadeGenerators) gen.setDensityProfile(radial)
       this.densityProfileReady = true
     }
 
-    // --- Дуги пояса (см. angularProfileSource): один профиль во все каскады.
-    // Генератор без профиля: угол внутри сектора равномерен, сектор много уже дуги
-    if (cfg.angularProfileSource) {
-      const beltAngularProfile = new AngularDensityProfile(cfg.angularProfileSource)
-      for (const grid of grids) grid.setAngularProfile(beltAngularProfile)
+    // Угол внутри сектора равномерен. Дуги влияют только на плотность секторов.
+    if (angular) {
+      for (const grid of this.cascadeGrids) grid.setAngularProfile(angular)
     }
+  }
 
+  private __setupDust(thickness: number): void {
+    const cfg = this.config
+    const innerRadius = this.ringInnerTU
+    const outerRadius = this.ringOuterTU
     // --- Тень планеты (умбра) — общая для камней/пыли/2D-кольца ---
     // Радиус планеты в ring-local (начало ring-local = центр планеты, тот же
     // источник, что у RingShader). Прокидываем в материалы камней НЕЗАВИСИМО от
@@ -929,7 +970,6 @@ class AsteroidRingSystem extends Group {
       const dustDensity = cfg.dustTauGrazing / (outerRadius - innerRadius)
       const dustNearFade =
         cfg.dustNearFadeFraction !== undefined ? cfg.dustNearFadeFraction * thickness : toThreeJSUnits(cfg.dustNearFadeKm)
-      const dustPlanetRadius = planetRadius
 
       this.dustVolume = new RingDustVolume({
         innerRadius,
@@ -943,7 +983,7 @@ class AsteroidRingSystem extends Group {
         anglePower: cfg.dustAnglePower,
         nearFade: dustNearFade,
         maxSteps: cfg.dustMaxSteps,
-        planetRadius: dustPlanetRadius,
+        planetRadius,
         model: this.model,
         // Дуги пояса (у колец не задано — программа прежняя)
         angularProfile: cfg.angularProfileSource,
@@ -968,19 +1008,17 @@ class AsteroidRingSystem extends Group {
         dustNearFade,
         innerRadius,
         outerRadius,
-        dustPlanetRadius
+        planetRadius
       )
 
       // Диагностический хендл (dev-only)
       if (import.meta.env.DEV) {
-        const l0Material = this.pool.geometryMaterial
-        installRingDustDebug({
+        const rockUniforms = volumeOnly ? [] : [l0Mat.uniforms, this.pool.billboardMaterial.uniforms]
+        this.removeDustDebug = installRingDustDebug({
           volume: this.dustVolume,
-          // uniforms материалов типизированы как обобщённый bag three.js (IUniform<any>);
-          // структура полей гарантирована конструкторами материалов (см. __applyDustStaticUniforms)
-          rockUniforms: volumeOnly
-            ? []
-            : ([l0Material.uniforms, this.pool.billboardMaterial.uniforms] as unknown as RockDustUniforms[])
+          rockUniforms: rockUniforms.map(({ uDustDensity, uDustScaleHeight, uDustNearFade, uDustAnglePower }) => ({
+            uDustDensity, uDustScaleHeight, uDustNearFade, uDustAnglePower
+          }))
         })
       }
     } else if (cfg.rockFog) {
@@ -1000,7 +1038,10 @@ class AsteroidRingSystem extends Group {
         planetRadius
       )
     }
+  }
 
+  private __setupRingLayer(thickness: number): void {
+    const cfg = this.config
     // --- Слой кольца (чанк RingDust): полутолщина слоя для самозатенения и
     // ручки из данных кольца — во все три материала. Текстура полос приходит
     // позже, когда догрузится текстура кольца (см. __applyRingBandProfile)
@@ -1015,29 +1056,20 @@ class AsteroidRingSystem extends Group {
     if (cfg.densityProfileSource) {
       this.__applyDustRadialBins(cfg.densityProfileSource)
     }
+  }
 
-    // --- Поворот в экваториальную плоскость планеты ---
-    // 'system' (пояс без родителя): орбитальная плоскость движка уже XZ,
-    // поворот не нужен (см. докблок AsteroidRingConfig.frame)
-    if ((cfg.frame ?? 'equatorial') === 'equatorial') {
-      this.rotateX(degToRad(90))
-    }
-
-    if (this.impostorRegistration) {
-      const registration = this.impostorRegistration
-      this.impostorBinding = new AsteroidImpostorBinding(registration.lease, this.pool, asteroidSize)
-      const applyAverages = (): void => {
-        if (this.disposed) return
-        if (registration.averages) {
-          this.pool.geometryMaterial.uniforms.uDetailAverageDiffuse.value.copy(registration.averages.diffuse)
-          this.pool.geometryMaterial.uniforms.uDetailAverageArm.value.copy(registration.averages.arm)
-        }
-        this.impostorBinding?.setAppearanceReady(!registration.appearanceFailed && !registration.pending)
+  private __bindImpostors(registration: RingImpostorRegistration, asteroidSize: number): void {
+    this.impostorBinding = new AsteroidImpostorBinding(registration.lease, this.pool, asteroidSize)
+    const applyAverages = (): void => {
+      if (this.disposed) return
+      if (registration.averages) {
+        this.pool.geometryMaterial.uniforms.uDetailAverageDiffuse.value.copy(registration.averages.diffuse)
+        this.pool.geometryMaterial.uniforms.uDetailAverageArm.value.copy(registration.averages.arm)
       }
-      applyAverages()
-      if (registration.pending) void registration.pending.then(applyAverages)
+      this.impostorBinding?.setAppearanceReady(!registration.appearanceFailed && !registration.pending)
     }
-    this.name = 'AsteroidRingSystem'
+    applyAverages()
+    if (registration.pending) void registration.pending.then(applyAverages)
   }
 
   /**
@@ -1046,10 +1078,7 @@ class AsteroidRingSystem extends Group {
    * выключен (uDetailMapsEnabled 0), камни рендерятся прежним процедурным путём.
    */
   private __applyDetailMaps(asteroidSize: number): void {
-    const set = ASTEROID_PROFILES[this.config.profile].detailSet
-    const diff = resourceStorage.getTexture(`asteroids/${set}_diff_2k.jpg`)
-    const nor = resourceStorage.getTexture(`asteroids/${set}_nor_gl_2k.jpg`)
-    const arm = resourceStorage.getTexture(`asteroids/${set}_arm_2k.jpg`)
+    const { diff, nor, arm } = AsteroidRingSystem.detailMaps(this.config.profile)
     if (!diff || !nor || !arm) return
 
     // Текстуры уже залиты на GPU (initTexture при прелоаде) — с Repeat из данных
@@ -1401,6 +1430,8 @@ class AsteroidRingSystem extends Group {
   public dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.removeDustDebug?.()
+    this.removeDustDebug = undefined
     this.renderer?.domElement?.removeEventListener?.('webglcontextlost', this.releaseCloseups)
     this.shadows?.dispose()
     this.impostorBinding?.dispose()

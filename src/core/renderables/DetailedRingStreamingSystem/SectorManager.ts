@@ -3,6 +3,7 @@ import { SectorGrid, SectorInfo, SectorBounds, sectorCenter } from './SectorGrid
 import { AsteroidGenerator } from './AsteroidGenerator'
 import { InstancePool, LODLevel, Allocation } from './InstancePool'
 import { advanceDetailMix, detailEndDistance } from './impostors/impostorDetail'
+import { assertNearThresholds } from './streamerScale'
 
 /**
  * Конфигурация LOD-порогов
@@ -51,10 +52,8 @@ interface SectorState {
   allocations: Allocation[]
   /** Число инстансов ТЕКУЩЕГО тира (state.allocations) — снимок для точного вычитания из used */
   instanceCount: number
-  /** Текущее значение fade (0 = невидим, 1 = полностью виден) */
+  /** Суммарное покрытие сектора. При смене LOD его делят текущий и уходящий уровни. */
   fade: number
-  /** Целевое значение fade */
-  fadeTarget: number
   /** Непрерывный вес деталей, независимый от видимости сектора. */
   detailMix: number
   /** Помечен для удаления после завершения fade-out */
@@ -135,12 +134,7 @@ class SectorManager {
     /** Длительность проявления сектора, секунды; 0.25 (дефолт) — прежнее поведение (fadeSpeed 4.0) */
     fadeSeconds: number = 0.25
   ) {
-    if (thresholds.nearEnterDistance >= thresholds.nearExitDistance) {
-      throw new Error(
-        `SectorManager: nearEnterDistance (${thresholds.nearEnterDistance}) обязан быть < nearExitDistance ` +
-          `(${thresholds.nearExitDistance}) — без зазора между порогами вход/выход осциллировали бы на границе.`
-      )
-    }
+    assertNearThresholds(thresholds.nearEnterDistance, thresholds.nearExitDistance)
 
     this.grid = grid
     this.generator = generator
@@ -424,20 +418,14 @@ class SectorManager {
       const existing = this.activeSectors.get(key)
       if (!existing) {
         toActivate.push(desired)
-      } else if (existing.lodLevel !== desired.lod && !existing.pendingRemoval) {
+      } else if (existing.lodLevel !== desired.lod) {
         toChangeLOD.push({ state: existing, newLOD: desired.lod, info: desired.info })
-      } else if (existing.pendingRemoval) {
-        existing.pendingRemoval = false
-        existing.fadeTarget = 1.0
       }
     }
 
     // Секторы, которые больше не нужны → пометить для fade-out
     for (const [key, state] of this.activeSectors) {
-      if (!desiredSectors.has(key) && !state.pendingRemoval) {
-        state.pendingRemoval = true
-        state.fadeTarget = 0.0
-      }
+      state.pendingRemoval = !desiredSectors.has(key)
     }
 
     // 5. Активация новых секторов (с бюджетом). Высота входит только у
@@ -522,7 +510,6 @@ class SectorManager {
       allocations,
       instanceCount,
       fade: 0.0,
-      fadeTarget: 1.0,
       detailMix: lodLevel === LODLevel.Billboard ? 0 : 1,
       pendingRemoval: false,
       outgoing: null
@@ -558,9 +545,7 @@ class SectorManager {
     if (!allocations) return false
 
     if (previous && !returning) {
-      // Третий LOD во время перехода. Оставляем два представления, передав
-      // остаток покрытия уходящего тому, которое его заменило.
-      state.fade = Math.min(1, state.fade + previous.fade)
+      // Третий LOD во время перехода. Уходящий уровень уступает место новому.
       for (const a of previous.allocations) this.pool.release(a)
       this.used -= previous.instanceCount
     }
@@ -568,20 +553,16 @@ class SectorManager {
       lodLevel: state.lodLevel,
       allocations: state.allocations,
       instanceCount: state.instanceCount,
-      fade: state.fade
+      // При развороте сохраняем доли. При переходе на новый уровень
+      // прежнее представление начинает со всего текущего покрытия сектора.
+      fade: returning ? state.fade - previous.fade : state.fade
     }
 
     if (!returning) this.used += instanceCount
     state.lodLevel = newLOD
     state.allocations = allocations
     state.instanceCount = instanceCount
-    state.fade = returning ? previous.fade : 0
-    state.fadeTarget = 1.0
-    if (returning) {
-      for (const a of allocations) this.pool.writeFade(a.stream, a.offset, a.count, state.fade)
-    } else {
-      this.writeSectorDetails(state, allocations)
-    }
+    if (!returning) this.writeSectorDetails(state, allocations)
 
     return true
   }
@@ -608,39 +589,36 @@ class SectorManager {
         for (const allocation of state.allocations) this.pool.writeDetailMix(allocation, nextMix)
         for (const allocation of state.outgoing?.allocations ?? []) this.pool.writeDetailMix(allocation, nextMix)
       }
-      if (state.fade !== state.fadeTarget) {
-        if (state.fade < state.fadeTarget) {
-          state.fade = Math.min(state.fade + step, state.fadeTarget)
-        } else {
-          state.fade = Math.max(state.fade - step, state.fadeTarget)
-        }
-        // fade изменился — залить новое значение в per-instance атрибут КАЖДОЙ
-        // суб-аллокации сектора. Осевшие секторы (fade == fadeTarget) не трогаем.
-        for (const a of state.allocations) {
-          this.pool.writeFade(a.stream, a.offset, a.count, state.fade)
-        }
+      if (!state.pendingRemoval && state.fade === 1 && !state.outgoing) continue
+
+      // Появление и исчезновение занимают одно и то же время при любом числе
+      // смен LOD. Отдельный шаг для каждого уровня замораживал появление
+      // во время перехода и вдвое ускорял исчезновение.
+      const before = state.fade
+      state.fade = state.pendingRemoval ? Math.max(0, before - step) : Math.min(1, before + step)
+      if (state.pendingRemoval && state.fade <= 0.001) {
+        this.releaseSector(state)
+        toRemove.push(key)
+        continue
       }
 
-      // Кросс-фейд: уходящий тир гаснет к 0, затем освобождается. Пишем fade со
-      // ЗНАКОМ МИНУС → шейдер берёт инвертированный дизер, покрытие комплементарно
-      // входящему тиру (без «дыр» на середине перехода).
-      if (state.outgoing) {
-        const out = state.outgoing
-        out.fade = Math.max(out.fade - step, 0.0)
-        for (const a of out.allocations) {
-          this.pool.writeFade(a.stream, a.offset, a.count, -out.fade)
-        }
+      const out = state.outgoing
+      if (out) {
+        // При уходе из кадра оба уровня гаснут пропорционально своим долям.
+        // Иначе прежний уровень постепенно передаёт покрытие новому.
+        out.fade = state.pendingRemoval ? out.fade * (state.fade / before) : Math.max(0, out.fade - step)
         if (out.fade <= 0.001) {
           for (const a of out.allocations) this.pool.release(a)
           this.used -= out.instanceCount
           state.outgoing = null
+        } else {
+          // Отрицательный знак включает комплементарную маску в шейдере.
+          for (const a of out.allocations) this.pool.writeFade(a.stream, a.offset, a.count, -out.fade)
         }
       }
 
-      if (state.pendingRemoval && state.fade <= 0.001 && !state.outgoing) {
-        this.releaseSector(state)
-        toRemove.push(key)
-      }
+      const incoming = state.fade - (state.outgoing?.fade ?? 0)
+      for (const a of state.allocations) this.pool.writeFade(a.stream, a.offset, a.count, incoming)
     }
 
     for (const key of toRemove) {

@@ -1,4 +1,4 @@
-import { RingDustVolume } from './RingDustVolume'
+import type { RingDustVolume } from './RingDustVolume'
 
 /** Uniform-подмножество материала камней, нужное kill-switch'у и живой подстройке */
 interface RockDustUniforms {
@@ -41,16 +41,14 @@ declare global {
   }
 }
 
-/**
- * Вешает диагностический хендл пыли на window.__titanRingDust.
- *
- * Главный урок попытки №1: причину визуальных артефактов искать отключением
- * слоёв по одному и false-color визуализацией, а не кручением модели.
- */
-const installRingDustDebug = (target: RingDustDebugTarget): void => {
-  const savedDensities = target.rockUniforms.map((u) => u.uDustDensity.value)
+const handles = new Set<RingDustDebugHandle>()
 
-  window.__titanRingDust = {
+/** Консоль управляет последним живым кольцом. Владелец снимает регистрацию при dispose. */
+const installRingDustDebug = (target: RingDustDebugTarget): (() => void) => {
+  const savedDensities = target.rockUniforms.map((u) => u.uDustDensity.value)
+  let rockFogEnabled = true
+
+  const handle: RingDustDebugHandle = {
     setDebugMode(mode) {
       target.volume.dustMaterial.uniforms.uDustDebugMode.value = mode
     },
@@ -58,29 +56,29 @@ const installRingDustDebug = (target: RingDustDebugTarget): void => {
       target.volume.visible = on
     },
     setRockFogEnabled(on) {
+      rockFogEnabled = on
       target.rockUniforms.forEach((u, i) => {
         u.uDustDensity.value = on ? savedDensities[i] : 0
       })
     },
-    set(params) {
+    set({ density, scaleHeight, nearFade, anglePower }) {
       const vu = target.volume.dustMaterial.uniforms
-      if (params.density !== undefined) {
-        vu.uDustDensity.value = params.density
-        target.rockUniforms.forEach((u) => (u.uDustDensity.value = params.density!))
-        // держим kill-switch-снимок в согласии с новой плотностью
-        savedDensities.fill(params.density)
+      if (density !== undefined) {
+        vu.uDustDensity.value = density
+        savedDensities.fill(density)
+        if (rockFogEnabled) target.rockUniforms.forEach((u) => (u.uDustDensity.value = density))
       }
-      if (params.scaleHeight !== undefined) {
-        vu.uDustScaleHeight.value = params.scaleHeight
-        target.rockUniforms.forEach((u) => u.uDustScaleHeight && (u.uDustScaleHeight.value = params.scaleHeight!))
+      if (scaleHeight !== undefined) {
+        vu.uDustScaleHeight.value = scaleHeight
+        target.rockUniforms.forEach((u) => u.uDustScaleHeight && (u.uDustScaleHeight.value = scaleHeight))
       }
-      if (params.nearFade !== undefined) {
-        vu.uDustNearFade.value = params.nearFade
-        target.rockUniforms.forEach((u) => u.uDustNearFade && (u.uDustNearFade.value = params.nearFade!))
+      if (nearFade !== undefined) {
+        vu.uDustNearFade.value = nearFade
+        target.rockUniforms.forEach((u) => u.uDustNearFade && (u.uDustNearFade.value = nearFade))
       }
-      if (params.anglePower !== undefined) {
-        vu.uDustAnglePower.value = params.anglePower
-        target.rockUniforms.forEach((u) => u.uDustAnglePower && (u.uDustAnglePower.value = params.anglePower!))
+      if (anglePower !== undefined) {
+        vu.uDustAnglePower.value = anglePower
+        target.rockUniforms.forEach((u) => u.uDustAnglePower && (u.uDustAnglePower.value = anglePower))
       }
     },
     dump() {
@@ -116,6 +114,14 @@ const installRingDustDebug = (target: RingDustDebugTarget): void => {
         rockDensities: target.rockUniforms.map((r) => r.uDustDensity.value)
       }
     }
+  }
+  handles.add(handle)
+  window.__titanRingDust = handle
+  return () => {
+    if (!handles.delete(handle) || window.__titanRingDust !== handle) return
+    const previous = [...handles].at(-1)
+    if (previous) window.__titanRingDust = previous
+    else delete window.__titanRingDust
   }
 }
 

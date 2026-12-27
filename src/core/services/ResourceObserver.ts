@@ -1,7 +1,13 @@
 import { ScenarioConfig } from '@/config/scenarios'
-import { IResource } from '@/core/models/types'
+import { AllowedCategories, type IResource } from '@/core/models/types'
 import { Resource } from '@/core/models/Resource'
 import { Actor } from '@/core/models/Actor'
+import { ActorResource } from '@/core/models/ActorResource'
+import {
+  ASTEROID_PROFILES,
+  asteroidDetailPaths,
+  asteroidProfileNameOf
+} from '@/core/renderables/DetailedRingStreamingSystem/AsteroidProfiles'
 import { SceneObserver } from '@/core/services/SceneObserver'
 import { TextureProvider } from '@/core/textures/TextureProvider'
 import type { LoadResult, TextureRequest } from '@/core/textures/types'
@@ -69,9 +75,8 @@ class ResourceObserver {
    */
   public cube: IResource[] = []
   /**
-   * Одиночные резидентные текстуры сценария: вспомогательные карты, кольца,
-   * заглушки. Загружаются при старте и не вытесняются никогда — их отбирает
-   * флаг `lifecycle` в данных, а не список в коде.
+   * Каталог одиночных резидентных текстур. При старте выбираем карты
+   * для текущего сценария. После загрузки стример их не вытесняет.
    *
    * Кубические карты сюда не входят: им нужен запрос формы из шести граней,
    * он собирается отдельно в `setCubeTextures`.
@@ -238,7 +243,7 @@ class ResourceObserver {
     const epoch: number = this.epoch
     const signal = this.epochController.signal
     const cube: IResource[] = [...this.cube]
-    const resident: IResource[] = [...this.resident]
+    const resident = this.scenarioResidents()
 
     // Прогресс экрана загрузки считается здесь, а не счётчиком three:
     // DefaultLoadingManager копит файлы за всю сессию, и полоса шла назад
@@ -350,6 +355,30 @@ class ResourceObserver {
         .whereIn('id', [...sceneCubeIds(this.scenario.skybox, config('background.source'))])
         .toJSON() as IResource[]
     }
+  }
+
+  /**
+   * Кольца и пояса используют карты основного профиля даже при ледяной примеси.
+   * Пояс строит стример при подлёте, поэтому смотрим на акторов до создания сцены.
+   * Прямая связь с актором сохраняет карту независимо от выбранных профилей.
+   */
+  private scenarioResidents(): IResource[] {
+    if (!this.map.size) return this.resident.slice()
+    const unused = new Set(
+      Object.values(ASTEROID_PROFILES).flatMap(profile => Object.values(asteroidDetailPaths(profile)))
+    )
+    for (const actor of this.map.values()) {
+      const category = actor.getAttribute('categoryId')
+      if (category !== AllowedCategories.ring && category !== AllowedCategories.asteroidBelt) continue
+      const profile = asteroidProfileNameOf(actor.renderingObject?.getAttribute('data')?.profile)
+      for (const path of Object.values(asteroidDetailPaths(ASTEROID_PROFILES[profile]))) unused.delete(path)
+    }
+
+    if (!unused.size) return this.resident.slice()
+    const links = new ActorResource().source()
+    return this.resident.filter(resource =>
+      !unused.has(resource.path) || links.some(link => link.resourceId === resource.id && this.map.has(link.actorId))
+    )
   }
 
   /** Отбирает резидентные ресурсы по флагу в данных, а не по списку в коде */

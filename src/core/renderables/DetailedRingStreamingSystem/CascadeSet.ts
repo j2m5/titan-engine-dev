@@ -1,6 +1,9 @@
 import { type Matrix4, Vector3 } from 'three'
 import type { SectorManager } from './SectorManager'
 
+/** Запас под новые ячейки и два уровня LOD во время перехода, как у буфера билбордов. */
+const CASCADE_RECLAIM_THRESHOLD = 0.7
+
 /**
  * Список каскадов заселения над одним пулом. Каскад — это SectorManager со
  * своей сеткой, генератором и порогами: у каждого класса размеров свой шаг
@@ -31,21 +34,24 @@ class CascadeSet {
     localToWorldMatrix: Matrix4,
     delta: number
   ): void {
-    // Сначала возвращаем место во всех каскадах. Пул общий, в том числе
-    // для дальних импосторов, которых особенно много при развороте.
+    // У каскадов общий пул, но лимит на число экземпляров у каждого свой.
     let travel = 0
     if (this.offscreenMargins) {
       const x = Math.cos(cameraAngle) * cameraRadius
       const z = Math.sin(cameraAngle) * cameraRadius
-      const reclaim = this.needsRoom()
+      let reclaim = this.needsRoom()
       if (this.hasCamera && reclaim) travel = Math.hypot(x - this.camera.x, cameraY - this.camera.y, z - this.camera.z)
       this.camera.set(x, cameraY, z)
       this.hasCamera = true
-      if (reclaim) {
-        for (let i = 0; i < this.managers.length; i++) {
-          this.managers[i].releaseOutsideView(viewProjectionMatrix, localToWorldMatrix, this.camera, this.offscreenMargins[i])
-        }
+      for (let i = 0; i < this.managers.length; i++) {
+        const manager = this.managers[i]
+        if (!reclaim && manager.usedInstances < manager.capacityShare * CASCADE_RECLAIM_THRESHOLD) continue
+        manager.releaseOutsideView(viewProjectionMatrix, localToWorldMatrix, this.camera, this.offscreenMargins[i])
+        // Если места уже достаточно, оставшиеся каскады могут завершить
+        // переходы в обычном темпе, сохраняя запас за краем кадра.
+        if (reclaim) reclaim = this.needsRoom()
       }
+      if (!reclaim) travel = 0
     }
     for (const manager of this.managers) {
       const dt = travel > 0 ? manager.transitionDelta(delta, travel) : delta

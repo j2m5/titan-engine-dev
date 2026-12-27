@@ -136,6 +136,15 @@ export const ASTEROID_PROFILES: Record<AsteroidProfileName, AsteroidProfile> = {
  * опечатка не роняла рендер. Общий гейт для колец (AsteroidRingSystem) и
  * пояса (AsteroidBelt); ледяная примесь пояса подставляет свой fallback.
  */
-export function asteroidProfileNameOf(name: string, fallback: AsteroidProfileName = 'stony'): AsteroidProfileName {
-  return Object.prototype.hasOwnProperty.call(ASTEROID_PROFILES, name) ? (name as AsteroidProfileName) : fallback
+export function asteroidProfileNameOf(name: unknown, fallback: AsteroidProfileName = 'stony'): AsteroidProfileName {
+  return typeof name === 'string' && Object.hasOwn(ASTEROID_PROFILES, name) ? (name as AsteroidProfileName) : fallback
+}
+
+/** Одни пути для предварительной загрузки, запекания импосторов и материала вблизи. */
+export function asteroidDetailPaths({ detailSet }: AsteroidProfile) {
+  return {
+    diffuse: `asteroids/${detailSet}_diff_2k.jpg`,
+    normal: `asteroids/${detailSet}_nor_gl_2k.jpg`,
+    arm: `asteroids/${detailSet}_arm_2k.jpg`
+  }
 }

@@ -68,6 +68,46 @@ describe('AsteroidRingSystem.dispose', () => {
     ;(readRingAlphaBins as Mock).mockReset()
   })
 
+  it.each([
+    { reason: 'дальность L0', overrides: { lodThresholdsKm: { l0: 1, l1: 10, l0Near: 2, l0NearExit: 3 } }, error: /LOD: l0/ },
+    { reason: 'пороги Near', overrides: { cellSizeKm: 1, lodThresholdsKm: { l0: 100, l1: 1000, l0Near: 20, l0NearExit: 10 } }, error: /nearEnterDistance/ },
+    { reason: 'пустой профиль плотности', overrides: { densityProfileSource: new Float32Array() }, error: /RadialDensityProfile/ },
+    { reason: 'пустой профиль дуг', overrides: { angularProfileSource: new Float32Array() }, error: /AngularDensityProfile/ }
+  ])('проверяет $reason до запроса моделей камней и лунок', ({ overrides, error }) => {
+    const load = vi.fn(async () => null)
+    const storage = { load } as unknown as ShapeModelStorage
+    const actor = makeFakeActor({ moonlets: [moonlet] })
+    expect(() => new AsteroidRingSystem(actor, overrides, null, storage)).toThrow(error)
+    expect(load).not.toHaveBeenCalled()
+  })
+
+  it('отклоняет пустой список каскадов до обращения к первому уровню', () => {
+    expect(() => new AsteroidRingSystem(makeFakeActor(), { cascades: [] })).toThrow(RangeError)
+  })
+
+  it.each([0, 1])('после закрытия кольца %s отладка указывает только на живое кольцо', first => {
+    const a = systemWithProfiles()
+    const handleA = window.__titanRingDust
+    const b = systemWithProfiles()
+    const handleB = window.__titanRingDust
+    const systems = [a, b]
+    try {
+      expect(handleA).toBeDefined()
+      expect(handleB).toBeDefined()
+      expect(handleA).not.toBe(handleB)
+      disposeSceneTree(systems[first])
+      systems[first].dispose()
+      expect(window.__titanRingDust).toBe(first === 0 ? handleB : handleA)
+      window.__titanRingDust!.setDebugMode(3)
+      expect(internalsOf(systems[1 - first]).dustVolume!.dustMaterial.uniforms.uDustDebugMode.value).toBe(3)
+      disposeSceneTree(systems[1 - first])
+      expect(window.__titanRingDust).toBeUndefined()
+    } finally {
+      a.dispose()
+      b.dispose()
+    }
+  })
+
   it('освобождает текстуры полос и профиля пыли и выключает полосы во всех материалах', () => {
     const system = systemWithProfiles()
     const l0 = poolOf(system).geometryMaterial.uniforms

@@ -2,6 +2,7 @@ import { hashSectorKey, hashUnitOf } from './SeededRandom'
 import { RadialDensityProfile } from './RadialDensityProfile'
 import { AngularDensityProfile } from './AngularDensityProfile'
 import { triangularMass } from './triangularMass'
+import { assertCellSize } from './streamerScale'
 
 /** Размер LRU-кэша слоёв: пояс шириной 16 а.е. даёт ~1.2 млн слоёв, держать их все нельзя. */
 const LAYER_CACHE_LIMIT = 64
@@ -141,6 +142,7 @@ class SectorGrid {
   private angularProfile: AngularDensityProfile | null = null
 
   public constructor(config: SectorGridConfig) {
+    assertCellSize(config.cellSize)
     this.config = config
     const ringWidth = config.outerRadius - config.innerRadius
     this.layerCount = Math.max(1, Math.round(ringWidth / config.cellSize))

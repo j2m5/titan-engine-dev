@@ -43,6 +43,26 @@ function beltActorFromDatabase(): Actor {
 }
 
 describe('Поле пояса на движении: пролёт сквозь плотное поле', () => {
+  it.each([
+    { au: 45.2, azimuth: 0.12, stepKm: 3333, delta: 0.05 },
+    { au: 50, azimuth: 0, stepKm: 6000, delta: 1 / 60 }
+  ])('не опустошает соседние каскады при освобождении буфера на $au а.е.', ({ au, azimuth, stepKm, delta }) => {
+    const angle = azimuth * 2 * Math.PI
+    const start = new Vector3(Math.cos(angle), 0, Math.sin(angle)).multiplyScalar(fromAstronomicalUnits(au))
+    const step = new Vector3(-Math.sin(angle), 0, Math.cos(angle)).multiplyScalar(toThreeJSUnits(stepKm))
+    const belt = new AsteroidBelt(beltActorFromDatabase())
+    try {
+      const settled = measureBeltField(belt, start, 25)
+      const { samples } = measureBeltFieldFlythrough(belt, start, step, 60, delta)
+      expect(settled.total).toBeGreaterThan(10_000)
+      expect(Math.min(...samples.map(s => s.liveInstances))).toBeGreaterThanOrEqual(settled.total * 0.7)
+      expect(samples.at(-1)!.poolFailures).toBe(0)
+      expect(samples.at(-1)!.capacityFailures).toBe(0)
+    } finally {
+      belt.dispose()
+    }
+  }, 20_000)
+
   it('в пике плотности успевает сменить мелкие ячейки при радиальном отлёте', () => {
     // Сгущение на 20% ширины Ashfall, в центре первой дуги. Крупные
     // камни проходят тот же путь, пока мелкий каскад сменяется несколько раз.
