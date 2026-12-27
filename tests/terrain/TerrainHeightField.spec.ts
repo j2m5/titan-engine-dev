@@ -8,13 +8,16 @@ import {
 } from '@/core/terrain/TerrainHeightField'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { SpaceScale } from '@/core/constants'
-import { TERRAIN_PATCH_SEGMENTS, cubeFaceDirection } from '@/core/terrain/cubeSphere'
+import * as cubeSphere from '@/core/terrain/cubeSphere'
+import * as terrainAuxBuilder from '@/core/terrain/terrainAuxBuilder'
 import { TERRAIN_MODEL_LEVEL, TERRAIN_QUADTREE_MAX_LEVEL, TERRAIN_QUADTREE_MIN_LEVEL } from '@/core/terrain/terrainQuadtreeSelect'
 import { buildPatchIndex, buildTerrainPatchGeometry } from '@/core/terrain/terrainPatchGeometry'
 import { detailWrapFor } from '@/core/terrain/detailWrap'
 import { constantHeightField } from '@/core/terrain/constantHeightField'
 import { MIDBAND_DEFAULTS } from '@/core/terrain/midbandParams'
 import type { HeightMapData } from '@/core/terrain/heightMapFormat'
+
+const { TERRAIN_PATCH_SEGMENTS, cubeFaceDirection } = cubeSphere
 
 // Полоса (Task 4) включена по умолчанию — этот файл проверяет ПОЛЕ КАРТЫ
 // (билинейка, провис, ε, пирамиды, кэш), поэтому там, где тест пинит точную
@@ -186,43 +189,38 @@ describe('TerrainHeightField: нормаль поверхности', () => {
   })
 })
 
-// Финальное ревью water-foundation, находка №3, фикс-раунд 2 (рулинг
-// владельца): фикс-раунд 1 (ленивая постройка пирамиды) закешировал не ту
-// структуру — снимок blockMax/blocksX/blocksY на входе билдера пережил бы
-// конструктор НАВСЕГДА (поле кешируется в terrainHeightFieldFor на весь
-// сеанс), ~1 МиБ на тело против 128 КиБ готовой пирамиды. Откачено: пирамида
-// снова строится безусловно и синхронно в конструкторе для обычных полей
-// (рост времени старта принят рулингом владельца — критерий здесь память, не
-// время загрузки); единственный оставшийся спецслучай — КОНСТАНТНОЕ поле
-// (`constantHeightField`, вода): максимум узла тождественно уровню, пирамида
-// ему не нужна вовсе. Билдер приватный — спай идёт через прототип с
-// приведением к `any`, единственный способ достучаться до приватного метода
-// класса извне теста.
-describe('TerrainHeightField: пирамида nodeMaxHeightMeters (Task 5, финальное ревью, находка №3, фикс-раунд 2)', () => {
-  it('обычное поле: пирамида строится безусловно и синхронно в конструкторе, до первого nodeMaxHeightMeters', () => {
-    const spy = vi.spyOn(TerrainHeightField.prototype as unknown as { buildNodeMaxHeightPyramid: () => Float32Array }, 'buildNodeMaxHeightPyramid')
+// Удерживать до первого запроса исходные блоки 8K-карты дороже готовых пирамид.
+// Проверяем момент расчёта и то, какие массивы сразу доступны воркеру.
+describe('TerrainHeightField: подготовка пирамид узлов', () => {
+  it('строит пирамиды при создании поля и повторно использует их при запросе узла', ({ onTestFinished }) => {
+    const build = vi.spyOn(terrainAuxBuilder, 'buildTerrainAux')
+    onTestFinished(() => build.mockRestore())
 
-    const field = new TerrainHeightField(makeMap(4, 2, [0, 65535, 0, 0, 0, 0, 0, 0]), R_KM)
-    expect(spy).toHaveBeenCalledTimes(1) // конструктор уже построил её, не первый запрос
+    const map = makeMap(4, 2, [0, 65535, 0, 0, 0, 0, 0, 0])
+    const field = new TerrainHeightField(map, R_KM, MIDBAND_OFF)
+    expect(build).toHaveBeenCalledOnce()
+    const aux = field.exportAux()
+    expect(aux.nodeMaxHeightMetersPyramid).toBeInstanceOf(Float32Array)
+    expect(aux.nodeErrorMetersPyramid).toBeInstanceOf(Float32Array)
 
-    const first = field.nodeMaxHeightMeters(0, TERRAIN_QUADTREE_MAX_LEVEL, 0, 0)
-    expect(Number.isFinite(first)).toBe(true)
-    expect(spy).toHaveBeenCalledTimes(1) // запрос не перестраивает — билдер зовётся ровно один раз, конструктором
-
-    spy.mockRestore()
+    expect(field.nodeMaxHeightMeters(0, TERRAIN_QUADTREE_MAX_LEVEL, 0, 0)).toBe(65535)
+    expect(field.exportAux().nodeMaxHeightMetersPyramid).toBe(aux.nodeMaxHeightMetersPyramid)
+    new TerrainHeightField(map, R_KM * 2, MIDBAND_OFF)
+    expect(build).toHaveBeenCalledOnce()
   })
 
-  it('константное поле (min === max): конструктор пирамиду НЕ строит вовсе — ни один вызов буилдера', () => {
-    const spy = vi.spyOn(TerrainHeightField.prototype as unknown as { buildNodeMaxHeightPyramid: () => Float32Array }, 'buildNodeMaxHeightPyramid')
+  it('для постоянной высоты не проецирует узлы и использует кривизну воды без пирамид', ({ onTestFinished }) => {
+    const project = vi.spyOn(cubeSphere, 'cubeFaceDirection')
+    onTestFinished(() => project.mockRestore())
 
-    const field = constantHeightField(R_KM, -667.2) // Явин IV, уровень воды в data
-
-    field.nodeMaxHeightMeters(0, TERRAIN_QUADTREE_MIN_LEVEL, 0, 0)
-    field.nodeMaxHeightMeters(3, TERRAIN_QUADTREE_MAX_LEVEL, 5, 7)
-
-    expect(spy).not.toHaveBeenCalled()
-
-    spy.mockRestore()
+    const field = constantHeightField(R_KM, -667.2)
+    const aux = field.exportAux()
+    expect(aux.nodeMaxHeightMetersPyramid).toBeNull()
+    expect(aux.nodeErrorMetersPyramid).toBeNull()
+    expect(field.nodeMaxHeightMeters(0, TERRAIN_QUADTREE_MIN_LEVEL, 0, 0)).toBe(-667.2)
+    const level = TERRAIN_QUADTREE_MAX_LEVEL
+    expect(field.nodeGeometricErrorMeters(3, level, 5, 7)).toBe(field.geometricErrorMeters(level))
+    expect(project).not.toHaveBeenCalled()
   })
 
   it('константное поле: nodeMaxHeightMeters == levelMeters на любых валидных (face, level, i, j) — углы, оба конца диапазона уровней, все грани', () => {

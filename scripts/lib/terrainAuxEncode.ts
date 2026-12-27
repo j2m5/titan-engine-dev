@@ -9,17 +9,6 @@ import {
   type TerrainAuxPayload
 } from '@/core/terrain/terrainAuxFormat'
 
-/**
- * Радиус, с которым офлайн-сборка строит поле высот ради его блоков.
- * Условный и таким и должен быть: ни одна запечённая величина от радиуса не
- * зависит (`equatorTexelMeters` — единственная радиусозависимая, считается в
- * рантайме по настоящему радиусу тела и в компаньон не входит). Инвариант
- * закреплён тестом «запечённые блоки не зависят от радиуса тела» — без него
- * запечка пер-карту была бы неверна для карт, шаренных телами разных
- * радиусов.
- */
-export const AUX_BAKE_RADIUS_KM = 1
-
 /** Копия типизированного массива в буфер по смещению — платформа little-endian, как и в encodeHeightMap. */
 function writeArray(target: Buffer, source: Float32Array | Float64Array, offset: number): number {
   Buffer.from(source.buffer, source.byteOffset, source.byteLength).copy(target, offset)

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Vector2, Vector3 } from 'three'
 import { TerrainHeightField } from '@/core/terrain/TerrainHeightField'
 import { MIDBAND_DEFAULTS } from '@/core/terrain/midbandParams'
@@ -288,8 +288,29 @@ describe('TerrainHeightField: наклон полосы сходится с её
   })
 })
 
-describe('TerrainHeightField.midbandSample: parentOut', () => {
+describe('TerrainHeightField.midbandSample', () => {
   const fresh = (): MidbandSample => ({ heightMeters: 0, tiltE: 0, tiltN: 0, octaveWeightSum: 0, envelope: 0 })
+
+  it('вдали от воды считает наклон шума по сетке огибающей без повторных чтений карты', () => {
+    const map = bumpyMap()
+    const dry = new TerrainHeightField(map, R_KM)
+    const lake = new TerrainHeightField(map, R_KM, {
+      ...MIDBAND_DEFAULTS,
+      waterLevelMeters: 100,
+      waterCaps: [[1, 0, 0, 0.9]]
+    })
+    const dir = new Vector3(-1, 0, 0)
+    const uv = dry.dirToUv(dir, new Vector2())
+    const height = dry.sampleMeters(uv.x, uv.y)
+    const dryReads = vi.spyOn(dry, 'sampleMeters')
+    const lakeReads = vi.spyOn(lake, 'sampleMeters')
+    const sample = dry.midbandSample(dir, uv.x, uv.y, height, fresh())
+
+    expect(sample).toEqual(lake.midbandSample(dir, uv.x, uv.y, height, fresh()))
+    expect(sample.octaveWeightSum).toBeGreaterThan(0)
+    expect(dryReads).not.toHaveBeenCalled()
+    expect(lakeReads).not.toHaveBeenCalled()
+  })
 
   it('родительская сумма равна отдельному вызову с шагом родителя', () => {
     const field = new TerrainHeightField(bumpyMap(), R_KM)

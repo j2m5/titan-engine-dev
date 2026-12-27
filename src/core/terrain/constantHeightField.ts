@@ -1,7 +1,7 @@
 import type { HeightMapData } from './heightMapFormat'
 import { TerrainHeightField } from './TerrainHeightField'
 import { TERRAIN_PATCH_SEGMENTS } from './cubeSphere'
-import { TERRAIN_QUADTREE_MAX_LEVEL, TERRAIN_QUADTREE_MIN_LEVEL } from './terrainQuadtreeSelect'
+import { TERRAIN_QUADTREE_MAX_LEVEL, TERRAIN_QUADTREE_MIN_LEVEL } from './terrainHeightModel'
 import { MIDBAND_DEFAULTS } from './midbandParams'
 
 /**
@@ -35,7 +35,7 @@ const CUBE_FACE_ANGLE = Math.PI / 2
  * Худшее ребро мешевой ячейки — не сторона квада вдоль оси, а ЕГО ДИАГОНАЛЬ:
  * `buildTerrainPatchIndex`/рендер триангулируют квад по диагонали, и именно
  * её сагитта — фактический провис визуальной сетки (эта же причина держит
- * MAX(ns, ew, cross) у настоящего рельефа в `TerrainHeightField.buildClearanceGrid`
+ * MAX(ns, ew, cross) у настоящего рельефа в `terrainSag.texelSagRaw`
  * — cross-член там ровно про диагональ билинейной ячейки, см. её докблок;
  * переопределение здесь обязано следовать той же конвенции, а не занижать
  * провис вдвое, беря только осевой шаг — найдено ревью Task 3, фикс-раунд 2).

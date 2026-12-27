@@ -10,8 +10,7 @@ import {
   type TerrainAuxPayload
 } from '@/core/terrain/terrainAuxFormat'
 import { TERRAIN_MODEL_LEVEL } from '@/core/terrain/terrainQuadtreeSelect'
-import { TerrainHeightField } from '@/core/terrain/TerrainHeightField'
-import { MIDBAND_DEFAULTS } from '@/core/terrain/midbandParams'
+import { buildTerrainAux } from '@/core/terrain/terrainAuxBuilder'
 import type { HeightMapData } from '@/core/terrain/heightMapFormat'
 import { encodeTerrainAux } from '../../scripts/lib/terrainAuxEncode'
 
@@ -42,12 +41,7 @@ function payload(withPyramid: boolean = true): TerrainAuxPayload {
   }
 }
 
-/** Фикстура принятия кеша: настоящая модель; payload выше проверяет только бинарный round-trip. */
-function computedPayload(source: HeightMapData): TerrainAuxPayload {
-  return new TerrainHeightField(source, 1, { ...MIDBAND_DEFAULTS, midbandStrength: 0 }).exportAux()
-}
-
-function parsedPayload(source: HeightMapData, aux: TerrainAuxPayload = computedPayload(source)) {
+function parsedPayload(source: HeightMapData, aux: TerrainAuxPayload = buildTerrainAux(source)) {
   return parseTerrainAux(toArrayBuffer(encodeTerrainAux(aux, source)))
 }
 
@@ -210,7 +204,7 @@ describe('terrainAuxMismatch: страж протухания', () => {
 
   it('компаньон под другую калибровку — расхождение по калибровке', () => {
     const source = map()
-    const encoded = encodeTerrainAux(computedPayload(source), source)
+    const encoded = encodeTerrainAux(buildTerrainAux(source), source)
     // смещение 28 — clearanceGridBaseSegments (см. раскладку в terrainAuxFormat)
     encoded.writeUInt32LE(777, 28)
     const parsed = parseTerrainAux(toArrayBuffer(encoded))
@@ -220,7 +214,7 @@ describe('terrainAuxMismatch: страж протухания', () => {
 
   it('компаньон под другую модель провиса — расхождение, даже когда карта та же', () => {
     const source = map()
-    const encoded = encodeTerrainAux(computedPayload(source), source)
+    const encoded = encodeTerrainAux(buildTerrainAux(source), source)
     // смещение 46 — sagModelVersion (см. раскладку в terrainAuxFormat)
     encoded.writeUInt16LE(999, 46)
     const parsed = parseTerrainAux(toArrayBuffer(encoded))
@@ -231,7 +225,7 @@ describe('terrainAuxMismatch: страж протухания', () => {
 
 describe('terrainAuxMismatch: форма данных должна соответствовать карте и текущей модели', () => {
   const source = map()
-  const valid = computedPayload(source)
+  const valid = buildTerrainAux(source)
 
   it.each([
     ['пустая таблица ошибок', { levelErrorMeters: new Float64Array(0) }],
@@ -262,7 +256,7 @@ describe('terrainAuxMismatch: форма данных должна соотве�
 
   it('константная карта принимает модель без пирамид, а лишние пирамиды отвергает', () => {
     const constant = { ...source, minMeters: 123, maxMeters: 123 }
-    const own = computedPayload(constant)
+    const own = buildTerrainAux(constant)
     expect(terrainAuxMismatch(parsedPayload(constant, own), constant)).toBeNull()
     const withPyramids = {
       ...own,

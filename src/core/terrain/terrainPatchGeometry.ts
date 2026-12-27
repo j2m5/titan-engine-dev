@@ -282,8 +282,9 @@ export function buildTerrainPatchArrays(
 
   const dir = new Vector3()
   const uv = new Vector2()
-  // скретч полосы: один на всю сборку патча, аллокаций в цикле нет
-  const bandScratch: MidbandSample = { heightMeters: 0, tiltE: 0, tiltN: 0, octaveWeightSum: 0, envelope: 0 }
+  // Без процедурных слоёв эти нули записываются и в переиспользованные массивы.
+  const sampleRelief = field.hasProceduralRelief
+  const band: MidbandSample = { heightMeters: 0, tiltE: 0, tiltN: 0, octaveWeightSum: 0, envelope: 0 }
   // шаг вершин этого патча — по нему взвешены октавы полосы
   const stepMeters = field.vertexStepMeters(depth, segments)
   const parentStep = withParent ? field.vertexStepMeters(depth - 1, segments) : -1
@@ -292,7 +293,7 @@ export function buildTerrainPatchArrays(
   // интерполируем треугольники родителя во втором проходе.
   const sameField = withParent && parentStep <= field.vertexStepMeters(BEDROCK_MODEL_LEVEL)
   const parentScratch: MidbandSample = sameField
-    ? bandScratch
+    ? band
     : { heightMeters: 0, tiltE: 0, tiltN: 0, octaveWeightSum: 0, envelope: 0 }
   // нормировка высоты полосы к её потолку: midShade.x безразмерен в шейдере
   const maxAmplitude = field.midbandShadeAmplitudeMeters
@@ -331,9 +332,13 @@ export function buildTerrainPatchArrays(
       // родитель — только в чётных вершинах (совпадают с его сеткой), нечётные
       // берут середины рёбер во втором проходе: цена полосы почти не растёт
       const even = parentPos !== null && a % 2 === 0 && b % 2 === 0
-      const band = even && !sameField
-        ? field.midbandSample(dir, uv.x, uv.y, mapMeters, bandScratch, stepMeters, true, parentStep, parentScratch, true)
-        : field.midbandSample(dir, uv.x, uv.y, mapMeters, bandScratch, stepMeters, true, -1, null, true)
+      if (sampleRelief) {
+        if (even && !sameField) {
+          field.midbandSample(dir, uv.x, uv.y, mapMeters, band, stepMeters, true, parentStep, parentScratch, true)
+        } else {
+          field.midbandSample(dir, uv.x, uv.y, mapMeters, band, stepMeters, true, -1, null, true)
+        }
+      }
       const heightMeters = mapMeters + band.heightMeters
       if (hasBand) {
         // Фаза террас — от высоты КАРТЫ: бугры полосы (до ~84 м при шаге 150 м)

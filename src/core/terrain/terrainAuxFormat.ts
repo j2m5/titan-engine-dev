@@ -3,25 +3,18 @@ import {
   CLEARANCE_GRID_BASE_SEGMENTS,
   CLEARANCE_MARGIN_METERS,
   TERRAIN_MAX_LEVEL_EQUATOR_SEGMENTS,
+  TERRAIN_MODEL_LEVEL,
+  TERRAIN_PYRAMID_SIZE,
+  TERRAIN_QUADTREE_MIN_LEVEL,
   TERRAIN_SAG_MODEL_VERSION,
   terrainBlockTexels
-} from './TerrainHeightField'
-import { CUBE_FACES, TERRAIN_PATCH_SEGMENTS } from './cubeSphere'
-import { TERRAIN_MODEL_LEVEL, TERRAIN_QUADTREE_MIN_LEVEL } from './terrainQuadtreeSelect'
+} from './terrainHeightModel'
+import { TERRAIN_PATCH_SEGMENTS } from './cubeSphere'
 
 /**
- * Производное состояние поля высот — то, что `TerrainHeightField` считает в
- * конструкторе за один проход по карте: сетка провиса, ε-пирамида уровней,
- * пирамида честных максимумов узлов. Всё это — ЧИСТАЯ функция от байтов карты
- * (радиус тела в неё не входит: от него зависит только `equatorTexelMeters`,
- * одно деление), поэтому считаться может один раз при сборке ассета, а не в
- * кадре, когда карта доехала.
- *
- * Тип общий для двух сторон: `TerrainHeightField.exportAux()` его отдаёт,
- * конструктор — принимает. Второй реализации формул НЕТ намеренно (в отличие
- * от slope-карт, где энкодер и GLSL-декод держатся ручной сверкой констант):
- * офлайн-скрипт строит настоящее поле и забирает у него готовые блоки, так
- * что запечённое равно вычисленному по построению.
+ * Результат buildTerrainAux зависит только от карты высот. Запекание и
+ * расчёт при отсутствии файла используют один код. Воркер получает копию
+ * этих массивов через TerrainHeightField.exportAux().
  */
 export type TerrainAuxPayload = {
   blocksX: number
@@ -30,7 +23,7 @@ export type TerrainAuxPayload = {
   maxSagMeters: number
   levelErrorMeters: Float64Array
   clearanceGrid: Float32Array
-  /** null у КОНСТАНТНОГО поля (min === max) — см. докблок поля в TerrainHeightField. */
+  /** У карты постоянной высоты обе пирамиды отсутствуют. */
   nodeMaxHeightMetersPyramid: Float32Array | null
   /** Пер-узловая ε (числитель SSE); null у константного поля — там ε задаётся кривизной сферы. */
   nodeErrorMetersPyramid: Float32Array | null
@@ -209,13 +202,11 @@ export function terrainAuxMismatch(aux: TerrainAuxData, map: HeightMapData): str
     return `число уровней ошибок не сходится (ожидалось ${TERRAIN_MODEL_LEVEL + 1})`
   }
 
-  // Тот же критерий константного поля, что у TerrainHeightField.computeAux.
   const constantField = map.minMeters === map.maxMeters
-  const pyramidCount = CUBE_FACES * (4 ** (TERRAIN_MODEL_LEVEL + 1) - 4 ** TERRAIN_QUADTREE_MIN_LEVEL) / 3
   const pyramidMatches = (pyramid: Float32Array | null): boolean =>
-    constantField ? pyramid === null : pyramid !== null && pyramid.length === pyramidCount
+    constantField ? pyramid === null : pyramid?.length === TERRAIN_PYRAMID_SIZE
   if (!pyramidMatches(aux.nodeMaxHeightMetersPyramid) || !pyramidMatches(aux.nodeErrorMetersPyramid)) {
-    return `форма пирамид узлов не сходится (ожидалось ${constantField ? 'null' : pyramidCount})`
+    return `форма пирамид узлов не сходится (ожидалось ${constantField ? 'null' : TERRAIN_PYRAMID_SIZE})`
   }
 
   return null

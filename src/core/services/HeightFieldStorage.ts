@@ -8,7 +8,7 @@ import {
   type TerrainAuxData,
   type TerrainAuxPayload
 } from '@/core/terrain/terrainAuxFormat'
-import { terrainAuxByteLength } from '@/core/terrain/TerrainHeightField'
+import { terrainAuxByteLength } from '@/core/terrain/terrainHeightModel'
 import { disposeTerrainShadowMap, disposeTerrainShadowMaps } from '@/core/terrain/terrainShadowMap'
 
 /**

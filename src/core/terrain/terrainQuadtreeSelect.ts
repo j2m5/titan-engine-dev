@@ -4,6 +4,21 @@ import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { WATER_SHALLOW_RANGE_METERS } from './waterLevel'
 import { CUBE_FACES, cubeFaceDirection } from './cubeSphere'
 import type { TerrainHeightField } from './TerrainHeightField'
+import {
+  TERRAIN_LANDFORM_MAX_LEVEL,
+  TERRAIN_QUADTREE_MAX_LEVEL,
+  TERRAIN_QUADTREE_MIN_LEVEL,
+  TERRAIN_RELIEF_MODEL_LEVEL
+} from './terrainHeightModel'
+
+export {
+  landformDetailLevel,
+  TERRAIN_LANDFORM_MAX_LEVEL,
+  TERRAIN_MODEL_LEVEL,
+  TERRAIN_QUADTREE_MAX_LEVEL,
+  TERRAIN_QUADTREE_MIN_LEVEL,
+  TERRAIN_RELIEF_MODEL_LEVEL
+} from './terrainHeightModel'
 
 /** Адрес узла квадродерева грани кубосферы: (face, level, i, j). level 0 — целая грань, не адресуется наружу. */
 export type TerrainNodeAddress = { face: number; level: number; i: number; j: number }
@@ -28,52 +43,10 @@ export const nodeKeyOf = (face: number, level: number, i: number, j: number): nu
 /** Тот же ключ по адресу; горячие пути считают его из компонент (nodeKeyOf), без промежуточного объекта. */
 export const terrainNodeKey = (a: TerrainNodeAddress): number => nodeKeyOf(a.face, a.level, a.i, a.j)
 
-/** Ниже этого уровня узел спускается безусловно — минимальный набор всегда 6·4^MIN_LEVEL листьев. */
-export const TERRAIN_QUADTREE_MIN_LEVEL = 1
-
-/**
- * Базовый потолок для воды, льда, малых тел и сетки без геологических форм.
- * У поверхности потолок ДОСТИГАЕТСЯ — это не страховка «на всякий случай»:
- * ближний план держит листья ровно на нём, запас глубины нужен под
- * геометрию средней полосы (её волны короче шага модели, см.
- * `TERRAIN_MODEL_LEVEL`). Модель провиса/клиренса и пер-узловые пирамиды
- * калиброваны мельче этого потолка — консервативно, см. `TERRAIN_MODEL_LEVEL`.
- */
-export const TERRAIN_QUADTREE_MAX_LEVEL = 10
-/** Только вокруг камеры на крупных каменистых телах, с целевым шагом около 20 м. */
-export const TERRAIN_LANDFORM_MAX_LEVEL = 12
-
-export function landformDetailLevel(stepAtBaseMeters: number): number {
-  const extra = Math.max(0, Math.round(Math.log2(stepAtBaseMeters / 20)))
-  return Math.min(TERRAIN_LANDFORM_MAX_LEVEL, TERRAIN_QUADTREE_MAX_LEVEL + extra)
-}
-
-/**
- * Частотный состав средней полосы зафиксирован на прежней сетке L8.
- * Повышение детализации меша уточняет ту же поверхность, не добавляет
- * коротких волн и не меняет высоту для коллизий/ближней карты теней.
- */
-export const TERRAIN_RELIEF_MODEL_LEVEL = 8
-
 // Дополнительные уровни нужны у камеры; радиальный диапазон высот
 // не должен уточнять до L10 весь горный массив.
 const NEAR_DETAIL_RANGE_KM = 4
 const NEAR_DETAIL_MERGE_FACTOR = 1.25
-
-/**
- * Уровень калибровки модели провиса/клиренса (`TerrainHeightField`:
- * `equatorStepTexels`, окно кривизнной суммы, сетка клиренса) и глубина
- * пер-узловых пирамид (`nodeMaxHeightMeters`/`nodeGeometricErrorMeters`) и
- * `levelErrorMeters` — прежний потолок квадродерева. Запечённые компаньоны
- * (`.aux`) посчитаны на этом уровне и остаются валидными при более глубоком
- * `TERRAIN_QUADTREE_MAX_LEVEL`: отбор узлов спускается глубже, а геометрия
- * модели продолжает считаться так, будто дно дерева — здесь (консервативно:
- * провис уровня `TERRAIN_MODEL_LEVEL` заведомо не меньше провиса более
- * глубокого уровня). Уровни глубже него получают ε экстраполяцией степенным
- * законом (см. `TerrainHeightField.extrapolatedLevelErrorMeters`) и честный
- * максимум узла — от предка на этом уровне (тоже консервативно).
- */
-export const TERRAIN_MODEL_LEVEL = 6
 
 /** Клирофф дистанции у камеры на/под поверхностью — иначе sse делится на почти-ноль и уходит в бесконечность. */
 const MIN_DISTANCE_METERS = 100
@@ -98,8 +71,8 @@ export const TERRAIN_QUADTREE_WATER_CEILING_LEVEL = 4
 
 /**
  * Запас потолка, метры — честный максимум узла (`nodeMaxHeightMeters`) сам
- * по себе уже не занижает (см. её докблок и докблок билдера пирамиды в
- * TerrainHeightField), запас здесь на то, чтобы замораживать узел ТОЛЬКО под
+ * по себе уже не занижает (см. buildNodePyramids в terrainAuxBuilder).
+ * Запас здесь на то, чтобы замораживать узел ТОЛЬКО под
  * непрозрачной водой. `= WATER_SHALLOW_RANGE_METERS` (диапазон мелководья
  * канала A slope-карты, см. её докблок) — было 50 м, что уже ЗАКОРОЧЕ
  * 200-метрового диапазона мелководья энкодера: узел мог замёрзнуть на уровне

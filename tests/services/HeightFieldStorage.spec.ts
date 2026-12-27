@@ -3,6 +3,7 @@ import { heightFieldStorage } from '@/core/services/HeightFieldStorage'
 import { config } from '@/core/framework/config'
 import { parseHeightMap, type HeightMapData } from '@/core/terrain/heightMapFormat'
 import { TerrainHeightField } from '@/core/terrain/TerrainHeightField'
+import { buildTerrainAux } from '@/core/terrain/terrainAuxBuilder'
 import { disposeTerrainShadowMaps, terrainShadowMapFor } from '@/core/terrain/terrainShadowMap'
 import { encodeHeightMap } from '../../scripts/lib/heightMapEncode'
 import { encodeTerrainAux } from '../../scripts/lib/terrainAuxEncode'
@@ -54,11 +55,11 @@ function smallMap(): HeightMapData {
   return { width: 4, height: 2, minMeters: 0, maxMeters: 100, data: new Uint16Array(8) }
 }
 
-/** Настоящий компаньон настоящей карты — через то же поле, что строит его офлайн-скрипт. */
+/** Сборка компаньона тем же путём, что и в офлайн-скрипте. */
 function auxFor(body: Buffer): Buffer {
   const map = parseHeightMap(toArrayBuffer(body))
 
-  return encodeTerrainAux(new TerrainHeightField(map, 1737.4).exportAux(), map)
+  return encodeTerrainAux(buildTerrainAux(map), map)
 }
 
 afterEach(() => {

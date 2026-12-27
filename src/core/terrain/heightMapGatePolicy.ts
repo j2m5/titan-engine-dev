@@ -1,4 +1,4 @@
-import { terrainAuxByteLength } from './TerrainHeightField'
+import { terrainAuxByteLength } from './terrainHeightModel'
 
 /**
  * Во сколько обходится путь, размер которого ещё неизвестен (не загружен либо

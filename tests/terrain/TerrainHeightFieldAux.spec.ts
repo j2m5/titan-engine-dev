@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { Vector3 } from 'three'
-import { TerrainHeightField } from '@/core/terrain/TerrainHeightField'
+import { CLEARANCE_MARGIN_METERS, TerrainHeightField } from '@/core/terrain/TerrainHeightField'
 import { constantHeightField } from '@/core/terrain/constantHeightField'
 import type { HeightMapData } from '@/core/terrain/heightMapFormat'
+import { buildTerrainAux } from '@/core/terrain/terrainAuxBuilder'
 import { parseTerrainAux } from '@/core/terrain/terrainAuxFormat'
 import { TERRAIN_QUADTREE_MAX_LEVEL, TERRAIN_QUADTREE_MIN_LEVEL } from '@/core/terrain/terrainQuadtreeSelect'
 import { CUBE_FACES } from '@/core/terrain/cubeSphere'
@@ -69,10 +70,58 @@ function expectSameField(baked: TerrainHeightField, computed: TerrainHeightField
         [patches >> 1, patches >> 2]
       ]) {
         expect(baked.nodeMaxHeightMeters(face, level, i, j)).toBe(computed.nodeMaxHeightMeters(face, level, i, j))
+        expect(baked.nodeGeometricErrorMeters(face, level, i, j)).toBe(
+          computed.nodeGeometricErrorMeters(face, level, i, j)
+        )
       }
     }
   }
 }
+
+describe('buildTerrainAux', () => {
+  it('измеряет p99 по рангу с нуля и учитывает полный размах Uint16 на границе процентиля', () => {
+    const width = 2048
+    const data = new Uint16Array(width * 2)
+    // 1024 блока 2×2, ранг floor(0.99 × 1023) = 1012. Одиннадцать пиков
+    // лежат выше p99. В окне 2×2 блока пик виден ещё и слева, уже на p99.
+    for (let i = 0; i < 1024; i++) data[2 * i] = i < 1013 ? i + 1 : 65535
+    const map = { width, height: 2, minMeters: -1234.125, maxMeters: 7654.5, data }
+    const scale = (map.maxMeters - map.minMeters) / 65535
+    const { levelErrorMeters } = buildTerrainAux(map)
+
+    expect(levelErrorMeters[TERRAIN_QUADTREE_MIN_LEVEL]).toBe(65535 * scale)
+    expect(levelErrorMeters[TERRAIN_QUADTREE_MIN_LEVEL + 1]).toBe(1013 * scale)
+  })
+
+  it('сохраняет знак нулевого диапазона в бинарных полях .aux', () => {
+    const aux = buildTerrainAux({ width: 1, height: 1, minMeters: 0, maxMeters: -0, data: new Uint16Array(1) })
+
+    expect(aux.maxSagMeters).toBe(-0)
+    expect(aux.levelErrorMeters[0]).toBe(0)
+    for (const error of aux.levelErrorMeters.subarray(TERRAIN_QUADTREE_MIN_LEVEL)) expect(error).toBe(-0)
+  })
+
+  it('для постоянной высоты заполняет сетку запасом без сканирования карты', () => {
+    const aux = buildTerrainAux({
+      width: 2053,
+      height: 7,
+      minMeters: -14,
+      maxMeters: -14,
+      get data(): Uint16Array {
+        throw new Error('Высота задана границами диапазона')
+      }
+    })
+
+    expect([aux.blocksX, aux.blocksY]).toEqual([1027, 4])
+    expect(aux.clearanceGrid).toHaveLength(1027 * 4)
+    expect(aux.clearanceGrid.every((value) => value === CLEARANCE_MARGIN_METERS)).toBe(true)
+    expect(aux.maxClearanceMeters).toBe(CLEARANCE_MARGIN_METERS)
+    expect(aux.maxSagMeters).toBe(0)
+    expect(aux.levelErrorMeters.every((value) => value === 0)).toBe(true)
+    expect(aux.nodeMaxHeightMetersPyramid).toBeNull()
+    expect(aux.nodeErrorMetersPyramid).toBeNull()
+  })
+})
 
 describe('TerrainHeightField: запечённые блоки вместо счёта в конструкторе', () => {
   it('поле, собранное из собственного exportAux, ведёт себя тождественно посчитанному', () => {
@@ -84,14 +133,16 @@ describe('TerrainHeightField: запечённые блоки вместо сч�
     expectSameField(baked, computed)
   })
 
-  it('тождественность переживает round-trip через файл компаньона', () => {
+  it('блоки офлайн-сборщика после записи и чтения дают то же поле, что и расчёт при загрузке', () => {
     const map = texturedMap()
     const computed = new TerrainHeightField(map, RADIUS_KM)
-    const parsed = parseTerrainAux(toArrayBuffer(encodeTerrainAux(computed.exportAux(), map)))
+    const parsed = parseTerrainAux(toArrayBuffer(encodeTerrainAux(buildTerrainAux(map), map)))
 
     const baked = new TerrainHeightField({ ...map, aux: parsed }, RADIUS_KM)
 
     expectSameField(baked, computed)
+    expect(baked.exportAux()).not.toHaveProperty('fingerprint')
+    expect(baked.exportAux()).not.toHaveProperty('calibration')
   })
 
   it('usedBakedAux честно различает два пути сборки', () => {
@@ -125,20 +176,33 @@ describe('TerrainHeightField: запечённые блоки вместо сч�
     expect(new TerrainHeightField({ ...map, aux }, RADIUS_KM, MIDBAND_OFF).geometricErrorMeters(3)).toBe(777)
   })
 
-  it('запечённые блоки не зависят от радиуса тела — на этом стоит запечка пер-КАРТУ, а не пер-тело', () => {
-    // Страж допущения, на котором держится и формат компаньона (радиуса в нём
-    // нет), и офлайн-скрипт (строит поле с условным радиусом), и кеш
-    // terrainHeightFieldFor. Появись в блоках хоть одна радиусозависимая
-    // величина — запечка молча раздала бы одному телу числа другого.
+  it('независимые расчёты одинаковой карты при разных радиусах и слоях дают одинаковый .aux', () => {
+    // Разные объекты карты исключают попадание в общий кеш.
     const map = texturedMap()
-    const moon = new TerrainHeightField(map, RADIUS_KM).exportAux()
-    const earth = new TerrainHeightField(map, 6371).exportAux()
+    const moon = new TerrainHeightField(map, RADIUS_KM, MIDBAND_OFF)
+    const earth = new TerrainHeightField({ ...map }, 6371, { ...MIDBAND_DEFAULTS, bedrockStrength: 0.6 })
+    const encoded = encodeTerrainAux(moon.exportAux(), map)
 
-    expect(earth.maxClearanceMeters).toBe(moon.maxClearanceMeters)
-    expect(earth.maxSagMeters).toBe(moon.maxSagMeters)
-    expect(Array.from(earth.clearanceGrid)).toEqual(Array.from(moon.clearanceGrid))
-    expect(Array.from(earth.levelErrorMeters)).toEqual(Array.from(moon.levelErrorMeters))
-    expect(Array.from(earth.nodeMaxHeightMetersPyramid!)).toEqual(Array.from(moon.nodeMaxHeightMetersPyramid!))
+    expect(encodeTerrainAux(earth.exportAux(), map).equals(encoded)).toBe(true)
+  })
+
+  it('сохраняет размеры и ссылки на массивы при замене полей входного или экспортированного объекта', () => {
+    const map = texturedMap()
+    const aux = buildTerrainAux(map)
+    const field = new TerrainHeightField({ ...map, aux }, RADIUS_KM, MIDBAND_OFF)
+    const original = field.exportAux()
+    const copy = field.exportAux()
+
+    aux.blocksX = 1
+    aux.nodeMaxHeightMetersPyramid = null
+    copy.maxSagMeters = -1
+    copy.clearanceGrid = new Float32Array(1)
+
+    const result = field.exportAux()
+    expect(result.blocksX).toBe(original.blocksX)
+    expect(result.maxSagMeters).toBe(original.maxSagMeters)
+    expect(result.clearanceGrid).toBe(original.clearanceGrid)
+    expect(result.nodeMaxHeightMetersPyramid).toBe(original.nodeMaxHeightMetersPyramid)
   })
 
   it('константное поле: пирамиды максимумов нет ни до, ни после запечки', () => {

@@ -7,7 +7,7 @@ import {
   projectToCubeFace,
   TERRAIN_PATCH_SEGMENTS as SEGMENTS
 } from './cubeSphere'
-import { CLEARANCE_MARGIN_METERS } from './TerrainHeightField'
+import { CLEARANCE_MARGIN_METERS } from './terrainHeightModel'
 import type { TerrainSurfacePatch } from './TerrainPatchGroup'
 import { nodeKeyOf, TERRAIN_QUADTREE_MAX_LEVEL } from './terrainQuadtreeSelect'
 

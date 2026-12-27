@@ -97,6 +97,20 @@ function edgeIndexForSkirt(geometry: BufferGeometry, skirt: number): number {
 }
 
 describe('buildTerrainPatchArrays: ядро без геометрии', () => {
+  it('без процедурных слоёв пропускает выборку полосы и обнуляет атрибуты обеих сеток', () => {
+    const field = bumpyField({ ...MIDBAND_DEFAULTS, midbandStrength: 0, bedrockStrength: 0 })
+    const samples = vi.spyOn(field, 'midbandSample')
+    const arrays = allocatePatchArrays(SEGMENTS, true)
+    const attributes = [arrays.midTilts!, arrays.midShades!, arrays.morph!.midTilts, arrays.morph!.midShades]
+    for (const array of attributes) array.fill(123)
+
+    buildTerrainPatchArrays(field, 0, 1, 0, 3, SEGMENTS, 0.001, detailWrapFor(undefined), arrays, true)
+
+    expect(samples).not.toHaveBeenCalled()
+    expect(arrays.heights!.some((value) => value !== 0)).toBe(true)
+    for (const array of attributes) expect(array.every((value) => value === 0)).toBe(true)
+  })
+
   it('массивы и центр равны fresh-варианту; сфера равна computeBoundingSphere', () => {
     const field = bumpyField()
     const arrays = allocatePatchArrays(SEGMENTS)

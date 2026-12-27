@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { Vector2, Vector3 } from 'three'
 import { TerrainHeightField, CLEARANCE_MARGIN_METERS } from '@/core/terrain/TerrainHeightField'
 import { MIDBAND_DEFAULTS } from '@/core/terrain/midbandParams'
@@ -64,6 +64,23 @@ describe.each([0, 1])('canonical bedrock surface, weathering %s', (bedrockWeathe
     }
     expect(largest).toBeGreaterThan(50)
     expect(field.midbandMaxAmplitudeMeters).toBeGreaterThanOrEqual(largest)
+  })
+
+  it('skips neighbouring slope samples when neither mesh level has a bedrock contribution', () => {
+    const flat = new TerrainHeightField({ ...map, data: new Uint16Array(map.data.length) }, R, settings)
+    const d = dir(0)
+    const uv = flat.dirToUv(d, new Vector2())
+    const h = flat.mapHeightMeters(d)
+    const reads = vi.spyOn(flat, 'sampleMeters')
+    const child = { ...fresh(), heightMeters: 42, tiltE: 7 }
+    const parent = { ...fresh(), heightMeters: 18, tiltN: 9 }
+
+    flat.midbandSample(d, uv.x, uv.y, h, child, 100, true, 200, parent, true)
+
+    expect(child).toEqual(fresh())
+    expect(parent).toEqual(fresh())
+    // Four samples for the central slope, plus at most two one-metre offsets.
+    expect(reads.mock.calls.length).toBeLessThanOrEqual(6)
   })
 
   it('returns matching parent and standalone LOD samples', () => {
