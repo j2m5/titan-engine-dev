@@ -27,16 +27,19 @@ export const terrainNearShadowFunctions = /* glsl */ `
 
   // высота над сферой относительно центра плитки, метры
   float terrainNearTileHeight(vec2 xy) {
-    if (!uNearTileManualFilter) return texture2DLodEXT(uNearTile, terrainNearTileUv(xy), 0.0).r;
-
-    // Texel centers and edge clamping must match LINEAR + CLAMP_TO_EDGE.
-    vec2 texel = clamp(terrainNearTileUv(xy) * uNearTileTexels - 0.5, vec2(0.0), vec2(uNearTileTexels - 1.0));
-    ivec2 p0 = ivec2(floor(texel));
-    ivec2 p1 = min(p0 + ivec2(1), ivec2(int(uNearTileTexels) - 1));
-    vec2 blend = fract(texel);
-    float south = mix(texelFetch(uNearTile, p0, 0).r, texelFetch(uNearTile, ivec2(p1.x, p0.y), 0).r, blend.x);
-    float north = mix(texelFetch(uNearTile, ivec2(p0.x, p1.y), 0).r, texelFetch(uNearTile, p1, 0).r, blend.x);
-    return mix(south, north, blend.y);
+    // Явные ветки возврата устраняют предупреждение X4000 в ANGLE/D3D11.
+    if (!uNearTileManualFilter) {
+      return texture2DLodEXT(uNearTile, terrainNearTileUv(xy), 0.0).r;
+    } else {
+      // Texel centers and edge clamping must match LINEAR + CLAMP_TO_EDGE.
+      vec2 texel = clamp(terrainNearTileUv(xy) * uNearTileTexels - 0.5, vec2(0.0), vec2(uNearTileTexels - 1.0));
+      ivec2 p0 = ivec2(floor(texel));
+      ivec2 p1 = min(p0 + ivec2(1), ivec2(int(uNearTileTexels) - 1));
+      vec2 blend = fract(texel);
+      float south = mix(texelFetch(uNearTile, p0, 0).r, texelFetch(uNearTile, ivec2(p1.x, p0.y), 0).r, blend.x);
+      float north = mix(texelFetch(uNearTile, ivec2(p0.x, p1.y), 0).r, texelFetch(uNearTile, p1, 0).r, blend.x);
+      return mix(south, north, blend.y);
+    }
   }
 
   // 1 внутри 0.8·half, 0 на краю плитки, по max(|x|, |y|)

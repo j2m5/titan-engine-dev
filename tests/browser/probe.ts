@@ -2,6 +2,12 @@ import { test as base, expect, type Page, type TestInfo } from '@playwright/test
 
 type ConsoleEntry = { type: string; text: string; location: unknown }
 
+// ANGLE/D3D11 reports uninitialized values (X4000) and division by zero
+// (X4008) even when pixel checks pass. Function names vary across shader variants.
+export function hasShaderError(text: string): boolean {
+  return /THREE\.WebGLProgram: Shader Error|VALIDATE_STATUS.*false|Error compiling shader|\bX400[08]\b/i.test(text)
+}
+
 /** Every probe gets Playwright's fresh page/context; diagnostics include failed imports and shader logs. */
 export const test = base.extend<{ probePage: Page }>({
   probePage: async ({ page }, runTest, testInfo) => {
@@ -46,10 +52,7 @@ export const test = base.extend<{ probePage: Page }>({
       await attachJson(testInfo, 'browser-diagnostics', { console: consoleEntries, warningClassifications, pageErrors, failedRequests })
       expect(pageErrors, 'Unhandled browser exceptions').toEqual([])
       const errors = consoleEntries.filter(entry => entry.type === 'error' ||
-        /THREE\.WebGLProgram: Shader Error|VALIDATE_STATUS.*false|Error compiling shader/i.test(entry.text) ||
-        // Native ANGLE/D3D11 regression: volume and background samplers must compile without
-        // an uninitialized-return warning, even when its pixels look correct.
-        /\bX4000\b.*\b(?:f_)?(?:nebulaMedium|ringDustPieceMask|sampleBackground)\b/i.test(entry.text) ||
+        hasShaderError(entry.text) ||
         (entry.type === 'warning' && /WebGL: (?:INVALID_|OUT_OF_MEMORY|CONTEXT_LOST)/.test(entry.text) && !expectedRestorationWarning(entry)))
       expect(errors, 'Browser console/shader errors').toEqual([])
     }

@@ -63,6 +63,8 @@ export const impactReliefFunctions = /* glsl */ `
   ${impactPlacement}
   vec4 impactRelief(vec3 dir, float extent, uint seed, float density, float pixel,
                     uint province, float feather, bool basin) {
+    // ANGLE can inline the zero-feather variant before removing the unused smoothstep.
+    float shellWidth = feather > 0.0 ? feather : 1.0;
     vec3 p = dir * extent;
     ivec3 lo = ivec3(floor(p - 0.60)), hi = ivec3(floor(p + 0.60));
     vec4 bowl = vec4(0.0), rim = vec4(0.0);
@@ -87,7 +89,7 @@ export const impactReliefFunctions = /* glsl */ `
       float freshness = impactRandom(key + 8u);
       float width = pixel / radius;
       float cover = 1.0 - smoothstep(0.125, 0.48, width);
-      if (feather > 0.0) cover *= smoothstep(0.0, feather, ${IMPACT_SHELL} - shell);
+      if (feather > 0.0) cover *= smoothstep(0.0, shellWidth, ${IMPACT_SHELL} - shell);
       vec3 profile = basin ? basinProfile(size, freshness) : vec3(0.08, 0.0, 1.0);
       cover *= profile.z;
       vec3 radial = d / max(dist, 1e-8);

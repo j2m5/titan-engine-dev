@@ -22,6 +22,8 @@ export function checkBinarySun() {
   heights.fill(255, 129, 134)
   const ridge = new DataTexture(heights, 512, 1, RedFormat)
   ridge.needsUpdate = true
+  const depths = new Float32Array(4 * 8)
+  const boulderMap = new DataTexture(depths, 4, 8, RedFormat, FloatType)
   const geometry = new SphereGeometry(1, 128, 64)
   const mesh = new Mesh(geometry, sphere as SphereSurfaceMaterial | TerrainMaterial)
   scene.add(mesh)
@@ -75,22 +77,54 @@ export function checkBinarySun() {
     }
     close(results.sphere, results.terrain, 'second sunset changes at terrain LOD')
     const u = terrain.uniforms
+    u.uTerrainAmbient.value = 0
+    // Both rows of the atlas describe the receiver itself. The centre lies
+    // between four texels, so ignoring the slope loses half of each beam.
+    const primary = sample(0, 1000, 0, -1000)
+    const secondary = sample(0, -1000, 0, 1000)
+    terrain.defines.USE_BOULDER_SHADOW = '1'
+    terrain.needsUpdate = true
+    u.uBoulderShadowMap.value = boulderMap
+    u.uBoulderShadowSettings.value.set(0.25, 0.005, 10, 20)
+    u.uBoulderShadowStrength.value = 1
+    u.uSecondaryBoulderStrength.value = 1
+    for (const [row, matrix] of [u.uBoulderShadowMatrix, u.uSecondaryBoulderMatrix].entries()) {
+      const slope = row === 0 ? 0.6 : -0.6
+      matrix.value.set(1, 0, 0, 0.5, 0, 1, 0, 0.5, slope, 0, 0, 0.5, 0, 0, 0, 1)
+      for (let y = 0; y < 4; y++)
+        for (let x = 0; x < 4; x++)
+          depths[row * 16 + y * 4 + x] = 0.5 + slope * ((x + 0.5) / 4 - 0.5)
+    }
+    boulderMap.needsUpdate = true
+    const tiltedPrimary = sample(0, 1000, 0, -1000)
+    const tiltedSecondary = sample(0, -1000, 0, 1000)
+    close(tiltedPrimary, primary, 'primary self-shadow on tilted ground')
+    close(tiltedSecondary, secondary, 'companion self-shadow on tilted ground')
+    const primaryDepths = depths.slice(0, 16)
+    depths.fill(0, 0, 16)
+    boulderMap.needsUpdate = true
+    close(sample(0, 1000, 0, 1000), secondary, 'primary boulder shadow should admit only the companion')
+    depths.set(primaryDepths)
+    depths.fill(0, 16)
+    boulderMap.needsUpdate = true
+    close(sample(0, 1000, 0, 1000), primary, 'companion boulder shadow should admit only the primary')
+
+    delete terrain.defines.USE_BOULDER_SHADOW
     terrain.defines.USE_TERRAIN_SHADOW = '1'
     terrain.needsUpdate = true
     u.uShadowHeightMap.value = ridge
     u.uShadowTexelAngle.value = 2 * Math.PI / 512
     u.uShadowMaxDistUnits.value = 0.2
     u.uShadowHeightRange.value = 0.02
-    u.uTerrainAmbient.value = 0
     // A ridge on +X can only shade one of the opposite rays. Swapping them
     // preserves the geometry and reverses the colour in the cast shadow.
     const left = sample(1000, 160, -1000, 160)
     const right = sample(-1000, 160, 1000, 160)
     if (!(left[0] > 0.005 && left[0] > 2 * left[2] && right[2] > 3 * left[2]))
       throw Error('Ridge did not split the two beams ' + JSON.stringify({ left, right }))
-    return { ...results, left, right }
+    return { ...results, tiltedPrimary, tiltedSecondary, left, right }
   } finally {
     renderer.setRenderTarget(null)
-    for (const item of [sphere, terrain, paint, ridge, geometry, target, renderer]) item.dispose()
+    for (const item of [sphere, terrain, paint, ridge, boulderMap, geometry, target, renderer]) item.dispose()
   }
 }

@@ -1092,9 +1092,13 @@ export const atmosphereShader = /* glsl */ `
                     + atmosphere.absorption_extinction * GetProfileDensity(atmosphere.absorption_density, h, atmosphere.density_origin);
       }
       near_T = exp(-0.5 * d * extinction);
-      if (local >= 1.0) return near_T;
     }
-    return mix(GetTransmittance(atmosphere, transmittance_texture, r, mu, d, intersects_ground), near_T, local);
+    // Явные ветви возврата здесь и в GetSkyRadianceToPoint нужны ANGLE/D3D11 (X4000).
+    if (local >= 1.0) {
+      return near_T;
+    } else {
+      return mix(GetTransmittance(atmosphere, transmittance_texture, r, mu, d, intersects_ground), near_T, local);
+    }
   }
 
   /**
@@ -1250,9 +1254,10 @@ export const atmosphereShader = /* glsl */ `
       vec3 upper = GetSegmentRadiance(atmosphere, scattering_texture, single_mie_scattering_texture,
           r, horizon + width, mu_s, nu, d, false, shadow_transmittance);
       return mix(lower, upper, 0.5 + 0.5 * (mu - horizon) / width);
+    } else {
+      return GetSegmentRadiance(atmosphere, scattering_texture, single_mie_scattering_texture,
+          r, mu, mu_s, nu, d, ray_r_mu_intersects_ground, shadow_transmittance);
     }
-    return GetSegmentRadiance(atmosphere, scattering_texture, single_mie_scattering_texture,
-        r, mu, mu_s, nu, d, ray_r_mu_intersects_ground, shadow_transmittance);
   }
   
   /**

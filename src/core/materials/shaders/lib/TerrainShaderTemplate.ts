@@ -500,6 +500,13 @@ export const TerrainShaderTemplate: ShaderProps = {
       // Единственный переход тело-локальной нормали в view-пространство
       normal = normalize(normalMatrix * nLocal);
 
+      #if defined(USE_BOULDER_SHADOW) && defined(USE_BINARY_SUN)
+        // В цикле по звёздам ANGLE/D3D11 обнуляет производные для поправки на наклон поверхности.
+        float primaryBoulderVisibility = boulderShadowVisibility(-vViewPosition);
+        float secondaryBoulderVisibility = 1.0;
+        if (uSecondaryStarRadius > 0.0) secondaryBoulderVisibility = boulderShadowVisibility(-vViewPosition, true);
+      #endif
+
       ${planetSurfaceLightBegin}
 
       #ifdef USE_BINARY_SUN
@@ -534,7 +541,7 @@ export const TerrainShaderTemplate: ShaderProps = {
 
       #ifdef USE_BOULDER_SHADOW
         #ifdef USE_BINARY_SUN
-          float boulderVisibility = boulderShadowVisibility(-vViewPosition, companion);
+          float boulderVisibility = companion ? secondaryBoulderVisibility : primaryBoulderVisibility;
         #else
           float boulderVisibility = boulderShadowVisibility(-vViewPosition);
         #endif

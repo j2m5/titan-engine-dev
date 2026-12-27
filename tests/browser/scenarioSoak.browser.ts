@@ -42,6 +42,8 @@ export function snapshot() {
     programs: renderer.info.programs?.length ?? 0,
     canvases: document.querySelectorAll('canvas').length,
     createdWebGLContexts: Reflect.get(window, '__soakWebGLContexts') as number,
+    ringDustDebug: window.__titanRingDust !== undefined,
+    terrainGroups: window.__titanTerrain?.stats().length ?? 0,
     renderCalls: renderer.info.render.calls,
     frame: renderer.info.render.frame,
     renderer: gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER) as string,

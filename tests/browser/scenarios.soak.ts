@@ -2,7 +2,7 @@ import { test, expect, type CDPSession } from '@playwright/test'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { attachJson } from './probe'
+import { attachJson, hasShaderError } from './probe'
 
 const probePath = '/tests/browser/scenarioSoak.browser.ts'
 type Probe = typeof import('./scenarioSoak.browser')
@@ -39,7 +39,7 @@ test('repeated real scenarios, moving camera and teardown measurements', async (
   page.on('request', () => { totalRequests++ })
   page.on('pageerror', error => errors.push(error.stack ?? error.message))
   page.on('console', message => {
-    if (message.type() === 'error') errors.push(`${message.text()} (${message.location().url})`)
+    if (message.type() === 'error' || hasShaderError(message.text())) errors.push(`${message.text()} (${message.location().url})`)
     if (message.type() === 'warning') warnings.push(message.text())
   })
   page.on('response', response => {
@@ -135,6 +135,8 @@ test('repeated real scenarios, moving camera and teardown measurements', async (
         expect(measurement.resources.canvases, 'Exactly one active render canvas').toBe(1)
         expect(menu.canvases, 'Menu retains only the single session canvas').toBe(1)
         expect(menu.createdWebGLContexts, 'Scenario switches reuse the single WebGL context').toBe(1)
+        expect(menu.ringDustDebug, 'The ring dust console must release the previous scene').toBe(false)
+        expect(menu.terrainGroups, 'All terrain and water groups must unregister on teardown').toBe(0)
       }
     }
     outcome = 'completed'

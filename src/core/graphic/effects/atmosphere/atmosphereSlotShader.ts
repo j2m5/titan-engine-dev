@@ -152,13 +152,15 @@ export function buildSlotGlsl(i: number): string {
   }
 
   vec3 slotRadiance${i}(AtmosphereParameters atm, vec3 p0, vec3 p1, vec3 dir, bool hitSurface, vec3 sun, out vec3 transmission) {
+    // Оставляем обе ветви явными для компилятора ANGLE/D3D11 (X4000).
     if (hitSurface) {
       return GetSkyRadianceToPoint(atm, ${u('transmittance')}, ${u('scattering')}, ${u('scattering')},
         p0, p1, 0.0, sun, transmission);
+    } else {
+      // Диски — меши сцены за оболочкой, уже во входном кадре.
+      return GetSkyRadiance(atm, ${u('transmittance')}, ${u('scattering')}, ${u('scattering')},
+        p0, dir, 0.0, sun, transmission);
     }
-    // Диски — меши сцены за оболочкой, уже во входном кадре.
-    return GetSkyRadiance(atm, ${u('transmittance')}, ${u('scattering')}, ${u('scattering')},
-      p0, dir, 0.0, sun, transmission);
   }
 
   /**

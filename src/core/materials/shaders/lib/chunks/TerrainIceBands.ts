@@ -30,16 +30,16 @@ export const terrainIceBands = /* glsl */ `
       return icePulse(q - 0.057, 0.066, 0.0157 * (1.0 - max(0.0, flank)))
            + icePulse(q + 0.057, 0.066, 0.0157 * (1.0 + min(0.0, flank)))
            + icePulse(q, 0.174, 0.003) + icePulse(q, 0.033, -0.006);
-    }
-    if (profile == ICE_FAULTS) {
+    } else if (profile == ICE_FAULTS) {
       return icePulse(q + 0.092, 0.13, 0.017) + icePulse(q - 0.021, 0.068, -0.026)
            + icePulse(q - 0.124, 0.165, 0.007);
+    } else {
+      float w = 6.28318530718 * 11.5;
+      vec2 lane = icePulse(q, 0.276, 1.0);
+      vec2 shape = lane * (0.0042 + 0.0086 * cos(w * q));
+      shape.x -= lane.y * 0.0086 * w * sin(w * q);
+      return shape + icePulse(q + 0.206, 0.075, 0.006);
     }
-    float w = 6.28318530718 * 11.5;
-    vec2 lane = icePulse(q, 0.276, 1.0);
-    vec2 shape = lane * (0.0042 + 0.0086 * cos(w * q));
-    shape.x -= lane.y * 0.0086 * w * sin(w * q);
-    return shape + icePulse(q + 0.206, 0.075, 0.006);
   }
 
   vec4 iceStripes(vec3 up, float k, vec3 axis, uint seed, float profile) {
@@ -54,11 +54,11 @@ export const terrainIceBands = /* glsl */ `
     float phase = k * alignment + arc * a.w + 0.048 * b.w + shear * c.w;
     float line = floor(phase + 0.5);
     uint key = seed ^ (uint(int(line)) * 73856093u);
+    if (paired && impactRandom(key + 5u) < 0.2) return vec4(0.0);
     float offset = 0.34 * (impactRandom(key) - 0.5);
     float width = 1.0, flank = 0.0;
     vec4 drift = vec4(0.0);
     if (paired) {
-      if (impactRandom(key + 5u) < 0.2) return vec4(0.0);
       drift = landformNoise(up * k * 0.53, key + 17u);
       offset = 0.28 * (impactRandom(key) - 0.5) + 0.1 * drift.w;
       width = 0.94 + 0.46 * impactRandom(key + 3u);
@@ -165,28 +165,31 @@ export const terrainIceBands = /* glsl */ `
     float span = uIcePeriods[band];
     float k = 1.0 / (ICE_STEP * span);
     uint seed = uint(uImpactSeeds[band]);
+    // Outside the mask the band is flat. Only a positive region weight adds slabs.
+    vec4 shape = vec4(0.0), region = vec4(0.0);
     if (profile == ICE_CRATERS) {
-      return 0.75 * impactBand(up, k, seed, band == 0 ? 0.78 : 0.91, aperture / span);
-    }
-    vec4 shape, region;
-    if (profile == ICE_PLAINS || profile == ICE_PITS) {
+      shape = 0.75 * impactBand(up, k, seed, band == 0 ? 0.78 : 0.91, aperture / span);
+    } else if (profile == ICE_PLAINS || profile == ICE_PITS) {
       vec4 mask = uIceAxis.w > 0.5 ? iceSputnik(up) : vec4(0.0, 0.0, 0.0, 1.0);
       if (band == 0) {
-        if (mask.w <= 0.0) return vec4(0.0);
-        vec4 cell = iceCells(up * k, seed, profile == ICE_PITS, false);
-        return mask.w * cell + vec4(mask.xyz * (cell.w / k), 0.0);
+        if (mask.w > 0.0) {
+          vec4 cell = iceCells(up * k, seed, profile == ICE_PITS, false);
+          shape = mask.w * cell + vec4(mask.xyz * (cell.w / k), 0.0);
+        }
+      } else {
+        shape = iceScallops(up * k, seed);
+        region = vec4(mask.xyz * (4.0 * (1.0 - 2.0 * mask.w)), 4.0 * mask.w * (1.0 - mask.w));
       }
-      shape = iceScallops(up * k, seed);
-      region = vec4(mask.xyz * (4.0 * (1.0 - 2.0 * mask.w)), 4.0 * mask.w * (1.0 - mask.w));
     } else {
       shape = iceStripes(up, k, band == 0 ? uLandformAxis.xyz : uIceAxis.xyz, seed, profile);
-      if (band == 0 || uIceAxis.w > -0.5) return shape;
-      region = iceConamara(up);
+      if (band != 0 && uIceAxis.w <= -0.5) region = iceConamara(up);
     }
-    if (region.w <= 0.0) return shape;
-    vec4 slabs = iceCells(up * (0.55 * k), seed, false, true);
-    slabs.xyz *= 0.55;
-    vec3 g = region.xyz * ((slabs.w - shape.w) / k);
-    return mix(shape, slabs, region.w) + vec4(g, 0.0);
+    if (region.w > 0.0) {
+      vec4 slabs = iceCells(up * (0.55 * k), seed, false, true);
+      slabs.xyz *= 0.55;
+      vec3 g = region.xyz * ((slabs.w - shape.w) / k);
+      shape = mix(shape, slabs, region.w) + vec4(g, 0.0);
+    }
+    return shape;
   }
 `

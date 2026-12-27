@@ -153,7 +153,9 @@ export const waterPacketFunctions = /* glsl */ `
     vec3 warpGradient = cos(warpPhase) * ${glslFloat(OCEAN_WARP_STRENGTH)} * warpK;
     ${waves}
     surface.gradient -= up * dot(surface.gradient, up);
-    surface.crest = amplitude > 0.0 ? smoothstep(0.55, 1.05, surface.height / amplitude) * min(gain, 1.0) : 0.0;
+    // Fully filtered waves have zero amplitude. Keep the divisor valid even if ANGLE flattens the branch.
+    float crestScale = amplitude > 0.0 ? amplitude : 1.0;
+    surface.crest = amplitude > 0.0 ? smoothstep(0.55, 1.05, surface.height / crestScale) * min(gain, 1.0) : 0.0;
     return surface;
   }
 
@@ -170,13 +172,16 @@ export const waterOceanFunctions = /* glsl */ `
       float mu = max(dot(up, toEye), 0.0);
       vec3 tangentView = toEye - up * dot(up, toEye);
       float relief = smoothstep(0.08, 0.35, mu);
-      if (relief == 0.0 || strength <= 0.0) return waterOceanSurface(p, up, time, pixelDx, pixelDy, strength);
-      // Only the last query needs the packet gradients and unresolved slope energy.
-      float height = waterOceanSurface(p, up, time, pixelDx, pixelDy, strength).height;
-      float distanceAlongRay = clamp(height / max(mu, 0.15), -8.0, 8.0) * relief;
-      height = waterOceanSurface(p + tangentView * distanceAlongRay, up, time, pixelDx, pixelDy, strength).height;
-      distanceAlongRay = clamp(height / max(mu, 0.15), -8.0, 8.0) * relief;
-      return waterOceanSurface(p + tangentView * distanceAlongRay, up, time, pixelDx, pixelDy, strength);
+      if (relief == 0.0 || strength <= 0.0) {
+        return waterOceanSurface(p, up, time, pixelDx, pixelDy, strength);
+      } else {
+        // Only the last query needs the packet gradients and unresolved slope energy.
+        float height = waterOceanSurface(p, up, time, pixelDx, pixelDy, strength).height;
+        float distanceAlongRay = clamp(height / max(mu, 0.15), -8.0, 8.0) * relief;
+        height = waterOceanSurface(p + tangentView * distanceAlongRay, up, time, pixelDx, pixelDy, strength).height;
+        distanceAlongRay = clamp(height / max(mu, 0.15), -8.0, 8.0) * relief;
+        return waterOceanSurface(p + tangentView * distanceAlongRay, up, time, pixelDx, pixelDy, strength);
+      }
     #endif
   }
 
