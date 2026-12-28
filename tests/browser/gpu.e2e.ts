@@ -174,7 +174,7 @@ for (const probe of probes) {
   test(probe.title, async ({ probePage }, testInfo) => {
     // Five full atmosphere LUT bakes take ~162s on local SwiftShader; leave CI CPU headroom.
     if (probe.name === 'checkAtmosphereTerminator') test.setTimeout(900_000)
-    // Both depth modes, including the near and far cloud receivers, link 168 draws on a cold driver.
+    // Both depth modes compile the full catalog, including near and far cloud receivers, on a cold driver.
     if (probe.name === 'checkRockyTerrainRollout' || probe.name === 'checkIceTerrainRollout') test.setTimeout(600_000)
     await runProbe(probePage, testInfo, `/tests/${probe.path}.gpu.ts`, probe.name, probe.args)
   })
