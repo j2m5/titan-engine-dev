@@ -118,7 +118,24 @@ npm run build
 npm run test:browser
 ```
 
-The runner starts its own development server on port 8091 and production preview on 8092, using the built application's base path. It runs the GPU probes, native worker and camera-flight checks, real HTTP texture cancellation, and a production first-screen check. Missing WebGL2, failed assertions, browser exceptions and console/shader errors fail the run. CI installs Chromium and its system dependencies and requires these checks before deploying; reports, traces and diagnostics are retained for seven days. Local outputs are in `playwright-report/` and `test-results/`.
+The runner starts its own development server on port 8091 and production preview on 8092, using the built application's base path. It runs the GPU probes, native worker and camera-flight checks, real HTTP texture cancellation, and production startup checks. Missing WebGL2, failed assertions, browser exceptions and console/shader errors fail the run. Local outputs are in `playwright-report/` and `test-results/`.
+
+The [Pages workflow](.github/workflows/deploy.yml) runs three sets of checks in parallel. Publication requires all of them to pass.
+
+- The build job runs ESLint and `npm run build` (including both TypeScript projects). With `TITAN_BROWSER_SUITE=production`, Playwright tests the exact `dist` directory that goes to Pages.
+- Vitest splits the test files across two runners.
+- With `TITAN_BROWSER_SUITE=development`, Playwright needs only the development server. Two runners share the GPU probes tagged `@slow-gpu` and five share the remaining tests. `--fully-parallel` lets Playwright split tests within a file. Each runner still uses one worker. Each browser job keeps its own report and failure diagnostics for seven days.
+
+To reproduce a development shard in PowerShell, use its index and total from GitHub Actions. For a slow GPU shard, use `--grep` in place of `--grep-invert`. Leave `TITAN_BROWSER_SUITE` unset for the full local run.
+
+```powershell
+$env:TITAN_BROWSER_SUITE = 'development'
+try {
+  npm run test:browser -- --fully-parallel --grep-invert '@slow-gpu' --shard=1/5
+} finally {
+  Remove-Item Env:TITAN_BROWSER_SUITE
+}
+```
 
 The default browser checks use SwiftShader so CI does not need a physical GPU. Atmosphere LUT generation can take several minutes in software and has its own 15-minute timeout; numerical tolerances are unchanged. To compare the checks on installed Chrome and its native GPU in PowerShell:
 

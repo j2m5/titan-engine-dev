@@ -1,15 +1,18 @@
 import { test, runProbe } from './probe'
 
-const probes: { title: string; path: string; name: string; args?: unknown[] }[] = [
+const probes: { title: string; path: string; name: string; args?: unknown[]; timeout?: number }[] = [
+  // Both depth modes compile the full catalog, including near and far cloud receivers, on a cold driver.
   {
     title: 'ice catalog terrain and boulder shaders',
     path: 'terrain/rockyTerrainRollout',
-    name: 'checkIceTerrainRollout'
+    name: 'checkIceTerrainRollout',
+    timeout: 600_000
   },
   {
     title: 'rocky catalog terrain and boulder shaders',
     path: 'terrain/rockyTerrainRollout',
-    name: 'checkRockyTerrainRollout'
+    name: 'checkRockyTerrainRollout',
+    timeout: 600_000
   },
   { title: 'boulder shadow filtering', path: 'terrain/boulderShadows', name: 'checkBoulderShadowFiltering' },
   { title: 'boulder linear shadow depth', path: 'terrain/boulderShadows', name: 'checkBoulderShadowDepth' },
@@ -130,7 +133,8 @@ const probes: { title: string; path: string; name: string; args?: unknown[] }[] 
   { title: 'pulsar beam integration', path: 'pulsar/beams', name: 'checkPulsarBeams' },
   { title: 'crab far plane', path: 'crab/farPlane', name: 'checkCrabFarPlane' },
   { title: 'nebula incremental baking', path: 'nebula/rendering', name: 'checkNebulaIncrementalBaking' },
-  { title: 'atmosphere terminator', path: 'atmosphere/terminator', name: 'checkAtmosphereTerminator' },
+  // Five full atmosphere LUT bakes take ~162s on local SwiftShader; leave CI CPU headroom.
+  { title: 'atmosphere terminator', path: 'atmosphere/terminator', name: 'checkAtmosphereTerminator', timeout: 900_000 },
   { title: 'terrain horizon transmittance', path: 'atmosphere/terrainHorizon', name: 'checkTerrainHorizon' },
   { title: 'Titan haze horizon', path: 'atmosphere/terrainHorizon', name: 'checkTerrainHorizon', args: [true] },
   { title: 'atmosphere sky visibility', path: 'atmosphere/skyVisibility', name: 'checkAtmosphereSkyVisibility' },
@@ -171,11 +175,9 @@ const probes: { title: string; path: string; name: string; args?: unknown[] }[] 
 ]
 
 for (const probe of probes) {
-  test(probe.title, async ({ probePage }, testInfo) => {
-    // Five full atmosphere LUT bakes take ~162s on local SwiftShader; leave CI CPU headroom.
-    if (probe.name === 'checkAtmosphereTerminator') test.setTimeout(900_000)
-    // Both depth modes compile the full catalog, including near and far cloud receivers, on a cold driver.
-    if (probe.name === 'checkRockyTerrainRollout' || probe.name === 'checkIceTerrainRollout') test.setTimeout(600_000)
+  // CI shards probes that need an extended timeout separately from the shorter tests.
+  test(probe.title, probe.timeout ? { tag: '@slow-gpu' } : {}, async ({ probePage }, testInfo) => {
+    if (probe.timeout) test.setTimeout(probe.timeout)
     await runProbe(probePage, testInfo, `/tests/${probe.path}.gpu.ts`, probe.name, probe.args)
   })
 }

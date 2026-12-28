@@ -10,40 +10,46 @@ on:
 permissions:
   contents: read
 
-# Один деплой за раз; начатый прогон не обрываем, чтобы не публиковать полусобранный артефакт
+# Публикуем версии master по порядку. Для PR достаточно проверить последний коммит.
 concurrency:
   group: pages-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  VITE_APP_NAME: Titan Engine
+  VITE_FS_DRIVER: s3
+  VITE_S3_URL: https://storage.yandexcloud.net
+  VITE_FILE_BUCKET: textures
+  VITE_SHOW_STATS_PANEL: false
+  VITE_SKY_SOURCE: gaia
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    # На подготовку уходит до 10 минут, ещё 25–30 минут занимает Playwright на SwiftShader.
-    timeout-minutes: 45
+    timeout-minutes: 15
     env:
-      VITE_APP_NAME: Titan Engine
-      VITE_FS_DRIVER: s3
-      VITE_S3_URL: https://storage.yandexcloud.net
-      VITE_FILE_BUCKET: textures
-      VITE_SHOW_STATS_PANEL: false
-      VITE_SKY_SOURCE: gaia
+      TITAN_BROWSER_SUITE: production
+      REPORT_NAME: production
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - &setup-node
+        uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: npm
       - run: npm ci
       - run: npm run lint
-      - run: npm test -- --run
+      # npm run build проверяет оба проекта TypeScript перед сборкой Vite.
       - run: npm run build -- --base=/${{ github.event.repository.name }}/
-      - run: npx playwright install --with-deps chromium
+      - &install-chromium
+        run: npx playwright install --with-deps --only-shell chromium
       - run: npm run test:browser
-      - name: Upload browser diagnostics
-        uses: actions/upload-artifact@v4
+      - &browser-diagnostics
+        name: Upload browser diagnostics
+        uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: browser-checks
+          name: browser-checks-${{ env.REPORT_NAME }}
           path: |
             playwright-report/
             test-results/
@@ -54,8 +60,58 @@ jobs:
         with:
           path: dist
 
+  unit:
+    name: Vitest (${{ matrix.shard }}/${{ strategy.job-total }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v6
+      - *setup-node
+      - run: npm ci
+      - run: npx vitest run --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+
+  browser:
+    name: Playwright (${{ matrix.shard }}/${{ strategy.job-total }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    env:
+      TITAN_BROWSER_SUITE: development
+      GPU_FILTER: --grep-invert
+      REPORT_NAME: regular-${{ matrix.shard }}
+    steps: &browser-steps
+      - uses: actions/checkout@v6
+      - *setup-node
+      - run: npm ci
+      - *install-chromium
+      # Делим по тестам внутри gpu.e2e.ts. Каждый раннер по-прежнему запускает один worker.
+      - run: npm run test:browser -- --fully-parallel "$GPU_FILTER" @slow-gpu --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      - *browser-diagnostics
+
+  slow-gpu:
+    name: Playwright slow GPU (${{ matrix.shard }}/${{ strategy.job-total }})
+    runs-on: ubuntu-latest
+    # Отдельные машины для двух каталогов рельефа и пяти LUT атмосфер.
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env:
+      TITAN_BROWSER_SUITE: development
+      GPU_FILTER: --grep
+      REPORT_NAME: slow-${{ matrix.shard }}
+    steps: *browser-steps
+
   deploy:
-    needs: build
+    needs: [build, unit, browser, slow-gpu]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
     permissions:
       contents: read
