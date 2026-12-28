@@ -8,7 +8,8 @@ import { ActorResource } from '@storage/database/actorResource'
 import { RenderingObjects } from '@storage/database/renderingObjects'
 import { globalWaterLevelMeters } from '@/core/terrain/waterLevel'
 import { sceneCloudPresets } from '@/config/clouds'
-import type { MaskPreview } from '@/core/textures/surfacePreview'
+import type { MaskPreview, SurfacePreview } from '@/core/textures/surfacePreview'
+import { encodeSurfacePreview } from './lib/encodeSurfacePreview'
 
 // При усреднении линейной маски доля воды или облаков сохраняется.
 // Встроенная маска нужна только до загрузки полного ресурса.
@@ -57,7 +58,7 @@ function meanColor(pixels: Uint8Array): string {
 }
 
 const entries = Resources.filter(({ resourceType, lifecycle }) => resourceType === 'diffuse' && lifecycle === 'streamable')
-const previews: Record<string, { rgb: string; wrapS: boolean; mean: string }> = {}
+const previews: Record<string, SurfacePreview> = {}
 for (const { path, wrapS } of entries) {
   const source = new URL('../storage/images/textures/' + path, import.meta.url)
   // Уменьшаем в линейном свете, сохраняем байты sRGB. Встроенные ICC-профили
@@ -67,7 +68,7 @@ for (const { path, wrapS } of entries) {
     .toColourspace('srgb').removeAlpha().raw().toBuffer()
   if (pixels.length !== 64 * 32 * 3) throw new Error('Expected RGB pixels for ' + path)
   if (Math.max(...pixels) <= 1) throw new Error('Empty surface preview for ' + path)
-  previews[path] = { rgb: pixels.toString('base64'), wrapS: wrapS === RepeatWrapping, mean: meanColor(pixels) }
+  previews[path] = { deflatedRgb: encodeSurfacePreview(pixels), wrapS: wrapS === RepeatWrapping, mean: meanColor(pixels) }
 }
 await writeFile(new URL('../src/core/textures/surfacePreviews.json', import.meta.url), JSON.stringify(previews, null, 2) + '\n')
 await writeFile(new URL('../src/core/textures/surfaceMaskPreviews.json', import.meta.url), JSON.stringify(masks, null, 2) + '\n')

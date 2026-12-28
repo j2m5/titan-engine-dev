@@ -1,5 +1,5 @@
-import { test, expect } from '@playwright/test'
-import { readdirSync, readFileSync } from 'node:fs'
+import { test, expect, type Page, type Response } from '@playwright/test'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
 import { attachJson } from './probe'
 
@@ -10,26 +10,59 @@ if (!entry) throw new Error('Build the production app before running browser tes
 const entryURL = new URL(entry, 'http://127.0.0.1:8092/')
 const appURL = new URL(entryURL.pathname.slice(0, entryURL.pathname.lastIndexOf('/assets/') + 1), entryURL.origin).href
 
+function trackScripts(page: Page) {
+  const pending: Promise<{ url: string; bytes: number; gzipBytes: number }>[] = []
+  const record = (response: Response) => {
+    if (response.request().resourceType() !== 'script') return
+    pending.push(response.body().then(body => ({
+      url: response.url(), bytes: body.length, gzipBytes: gzipSync(body).length
+    })))
+  }
+  page.on('response', record)
+  return {
+    take: () => Promise.all(pending.splice(0)),
+    stop: () => page.off('response', record)
+  }
+}
+
 test('production build excludes the development database editor client', () => {
   const editorScripts = readdirSync('dist/assets')
     .filter(file => file.endsWith('.js') && readFileSync(`dist/assets/${file}`, 'utf8').includes('/__db/save'))
   expect(editorScripts).toEqual([])
 })
 
-test('production home loads without the simulation and requests it only on Run', async ({ page }, testInfo) => {
-  const errors: string[] = []
-  const scripts: { url: string; bytes: number; gzipBytes: number }[] = []
-  const pending: Promise<void>[] = []
-  let collectScripts = true
-  page.on('pageerror', error => errors.push(error.stack ?? error.message))
-  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
-  page.on('response', response => {
-    if (collectScripts && response.request().resourceType() === 'script') {
-      pending.push(response.body().then(body => {
-        scripts.push({ url: response.url(), bytes: body.length, gzipBytes: gzipSync(body).length })
-      }))
+test('production JavaScript fits the default Vite chunk limit', () => {
+  const oversized = readdirSync('dist/assets')
+    .filter(file => file.endsWith('.js'))
+    .map(file => ({ file, bytes: statSync(`dist/assets/${file}`).size }))
+    .filter(({ bytes }) => bytes > 500_000)
+  expect(oversized).toEqual([])
+})
+
+for (const [lab, budget] of [['cloud-lab', 1_150_000], ['earth-cloud-lab', 1_500_000]] as const) {
+  test(`production ${lab} loads its own scripts and uses the deployed asset base`, async ({ page }) => {
+    const scripts = trackScripts(page)
+    // Measure the initial module graph. Both labs defer texture loading and GPU setup to animation frames.
+    await page.addInitScript(() => { window.requestAnimationFrame = () => 0 })
+    try {
+      await page.goto(new URL(`${lab}.html`, appURL).href, { waitUntil: 'domcontentloaded' })
+      await expect(page.locator(`#${lab} [data-view="orbit"]`)).toHaveCount(1)
+      const loaded = await scripts.take()
+      expect(loaded.length).toBeGreaterThan(0)
+      expect(loaded.reduce((sum, script) => sum + script.bytes, 0)).toBeLessThan(budget)
+      const icon = await page.evaluate(() => document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.href)
+      expect(icon).toBe(new URL('images/logo_white.png', appURL).href)
+    } finally {
+      scripts.stop()
     }
   })
+}
+
+test('production home loads without the simulation and requests it only on Run', async ({ page }, testInfo) => {
+  const errors: string[] = []
+  const scripts = trackScripts(page)
+  page.on('pageerror', error => errors.push(error.stack ?? error.message))
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
   await page.addInitScript(() => {
     const getContext = HTMLCanvasElement.prototype.getContext
     let count = 0
@@ -48,9 +81,7 @@ test('production home loads without the simulation and requests it only on Run',
     await expect(page.getByRole('button', { name: 'Data Editor' })).toHaveCount(0)
     const homeVisibleMs = performance.now() - start
     await page.waitForLoadState('networkidle')
-    await Promise.all(pending)
-    collectScripts = false
-    const initial = scripts.slice()
+    const initial = await scripts.take()
     const decodedBytes = initial.reduce((sum, script) => sum + script.bytes, 0)
     await attachJson(testInfo, 'production-first-screen', {
       homeVisibleMs, decodedBytes,
@@ -60,7 +91,8 @@ test('production home loads without the simulation and requests it only on Run',
     })
     expect(await contextCount(), 'The home screen must not initialize WebGL').toBe(0)
     expect(initial.some(script => /simulationRuntime-/.test(script.url)), 'The runtime must remain deferred').toBe(false)
-    expect(decodedBytes, 'Home-screen JavaScript budget (uncompressed)').toBeLessThan(600_000)
+    expect(decodedBytes, 'Home-screen JavaScript budget (uncompressed)').toBeLessThan(320_000)
+    expect.soft(initial.length, 'Home-screen script requests').toBeLessThanOrEqual(3)
 
     // Hold texture downloads: this checks the real runtime boundary without requiring the external archive.
     await page.route('**/*', async route => {
@@ -73,8 +105,16 @@ test('production home loads without the simulation and requests it only on Run',
     await runtimeRequest
     await expect(page.locator('.loading-screen')).toBeVisible()
     await expect.poll(contextCount, { timeout: 30_000 }).toBeGreaterThan(0)
+    // At this point the dynamic import and all its static dependencies have executed.
+    const runtime = await scripts.take()
+    const gzipBytes = runtime.reduce((sum, script) => sum + script.gzipBytes, 0)
+    await attachJson(testInfo, 'production-simulation-start', { gzipBytes, scripts: runtime })
+    expect(runtime.some(script => /simulationRuntime-/.test(script.url))).toBe(true)
+    expect(runtime.length, 'Additional script requests on Run').toBeLessThanOrEqual(11)
+    expect(gzipBytes, 'Additional JavaScript on Run (gzip)').toBeLessThan(950_000)
     expect(errors, 'Production startup browser errors').toEqual([])
   } finally {
+    scripts.stop()
     await attachJson(testInfo, 'production-browser-errors', errors)
     // Pending routed textures are deliberately abandoned with this fresh browser context.
     await page.unrouteAll({ behavior: 'ignoreErrors' })

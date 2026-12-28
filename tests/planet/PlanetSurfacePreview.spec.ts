@@ -1,10 +1,37 @@
+import { deflateRawSync, gzipSync } from 'node:zlib'
 import { SphereSurfaceMaterial } from '@/core/materials/SphereSurfaceMaterial'
 import { Actor } from '@/core/models/Actor'
 import { resourceStorage } from '@/core/services/ResourceStorage'
 import { DataTexture, NoColorSpace, RedFormat, RepeatWrapping, SRGBColorSpace, Texture } from 'three'
 import { createSurfacePreview, surfacePreviewColor } from '@/core/textures/surfacePreview'
+import { decodeSurfacePreview } from '@/core/textures/decodeSurfacePreview'
+import surfacePreviews from '@/core/textures/surfacePreviews.json?raw'
+import { encodeSurfacePreview } from '../../scripts/lib/encodeSurfacePreview'
 import { Resources } from '../../storage/database/resources'
 import { ActorResource } from '../../storage/database/actorResource'
+
+it('keeps the synchronous surface catalog below 130 kB over gzip', () => {
+  expect(gzipSync(surfacePreviews).byteLength).toBeLessThan(130_000)
+})
+
+it('round-trips RGB extremes across row boundaries without mutating the source for meanColor', () => {
+  const pixels = Buffer.alloc(64 * 32 * 3)
+  for (let i = 0; i < pixels.length; i++) pixels[i] = [255, 0, 1, 0, 255, 254, 127][i % 7]
+  const original = Buffer.from(pixels)
+  const decoded = decodeSurfacePreview(encodeSurfacePreview(pixels))
+  expect(pixels.equals(original)).toBe(true)
+  expect(original.equals(decoded)).toBe(true)
+})
+
+it.each([-1, 1, 4096])('rejects RGB data with a size difference of %i bytes', difference => {
+  const invalid = Buffer.alloc(64 * 32 * 3 + difference)
+  expect(() => encodeSurfacePreview(invalid)).toThrow(/RGB/)
+  expect(() => decodeSurfacePreview(deflateRawSync(invalid).toString('base64'))).toThrow(/RGB/)
+})
+
+it('rejects an empty compressed preview instead of returning the blank output buffer', () => {
+  expect(() => decodeSurfacePreview('')).toThrow(/RGB/)
+})
 
 describe('surface streaming preview', () => {
   beforeEach(() => {

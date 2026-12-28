@@ -2,7 +2,6 @@ import { app } from '@/config/app'
 import { filesystem } from '@/config/filesystem'
 import { three } from '@/config/three'
 import { blackHole } from '@/config/blackHole'
-import { database } from '@/config/database'
 import { background } from '@/config/background'
 import { ring } from '@/config/ring'
 import { lensFlare } from '@/config/lensFlare'
@@ -61,6 +60,5 @@ export const config = createConfig({
   ...streaming,
   ...planetImpostor,
   ...sphereDetail,
-  ...asteroidImpostor,
-  database
+  ...asteroidImpostor
 })

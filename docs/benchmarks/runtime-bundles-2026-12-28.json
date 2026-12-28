@@ -1,0 +1,227 @@
+{
+  "date": "2026-12-28",
+  "environment": {
+    "control": "bf6598f544859a6f772f36d076a930e072380b34 with the prior local maintenance fixes, before the runtime bundle changes",
+    "build": "Production, /titan-engine-dev/, s3, Gaia, stats off, no optional generated coverage maps",
+    "node": "24.17.0",
+    "vite": "7.3.8",
+    "rollup": "4.64.9",
+    "platform": "Windows x64",
+    "browser": "Headless Chrome 159.0.8154.113",
+    "renderer": "ANGLE AMD Radeon(TM) Graphics, D3D11",
+    "viewport": [1280, 720],
+    "deviceScaleFactor": 1
+  },
+  "units": "File sizes in bytes. Run excludes the home shell. JS only, without styles, textures, workers or later imports. gzip uses node:zlib defaults for each file.",
+  "before": {
+    "home": { "files": 3, "bytes": 286171, "gzipBytes": 88971 },
+    "run": { "files": 4, "bytes": 3137417, "gzipBytes": 979415 },
+    "homeAndRun": { "files": 7, "bytes": 3423588, "gzipBytes": 1068386 },
+    "jupiter": { "files": 5, "bytes": 1051068, "gzipBytes": 259651 },
+    "earth": { "files": 6, "bytes": 1406072, "gzipBytes": 367229 },
+    "maxChunkBytes": 1764834
+  },
+  "after": {
+    "home": { "files": 3, "bytes": 286176, "gzipBytes": 89130 },
+    "run": { "files": 11, "bytes": 2949705, "gzipBytes": 924750 },
+    "homeAndRun": { "files": 14, "bytes": 3235881, "gzipBytes": 1013880 },
+    "jupiter": { "files": 8, "bytes": 1054527, "gzipBytes": 261885 },
+    "earth": { "files": 9, "bytes": 1331714, "gzipBytes": 354324 },
+    "maxChunkBytes": 451606
+  },
+  "updates": {
+    "method": "Changed content-hashed JS filenames, assuming the rest are cached. Both edits use the same original build independently. Source edits were virtual and discarded.",
+    "mercury": {
+      "change": "storage/database/renderingObjects.ts, first macroStrength 0.25 to 0.24",
+      "before": {
+        "home": { "files": 1, "bytes": 285014, "gzipBytes": 88230 },
+        "run": { "files": 3, "bytes": 3135857, "gzipBytes": 978581 }
+      },
+      "after": {
+        "home": { "files": 1, "bytes": 22919, "gzipBytes": 7180 },
+        "run": { "files": 2, "bytes": 352921, "gzipBytes": 86210 }
+      },
+      "observedRunGzipBytes": [
+        86210,
+        86210,
+        86210,
+        86210,
+        86210,
+        86210
+      ],
+      "browserMethod": "Six pairs in headless Chrome with SwiftShader. Each pair starts in a fresh context. The same origin serves both releases with immutable content-hashed assets and uncached HTML. No browser cache clearing within a pair. Threefold CPU slowdown. JS limited to 10 Mbit/s with 70 ms latency."
+    },
+    "water": {
+      "change": "src/core/materials/shaders/lib/chunks/WaterOcean.ts, smoothstep lower bound 28000 to 28500",
+      "before": {
+        "home": { "files": 1, "bytes": 285014, "gzipBytes": 88228 },
+        "run": { "files": 1, "bytes": 1764834, "gzipBytes": 624690 }
+      },
+      "after": {
+        "home": { "files": 1, "bytes": 22919, "gzipBytes": 7184 },
+        "run": { "files": 4, "bytes": 1485925, "gzipBytes": 460911 }
+      }
+    }
+  },
+  "previews": {
+    "count": 43,
+    "originalBytes": 356632,
+    "originalGzipBytes": 178271,
+    "packedBytes": 156755,
+    "packedGzipBytes": 115735,
+    "verifiedRgbaPixels": 88064,
+    "regeneration": {
+      "method": "Ran both generators on the same full-resolution inputs. Used 42 images from the project bucket, the matching Earth and Jupiter lab assets and the local Yavin IV coverage map.",
+      "equalRgbBytes": 264192,
+      "equalMeanColorsAndWrapModes": 43,
+      "equalMasks": 2,
+      "packedCatalogByteIdentical": true
+    },
+    "creation": {
+      "method": "Chrome, all 43 DataTextures created and disposed sequentially in one page, no GPU upload. After four warmup pairs, 20 alternating pairs of six full passes. Timings are median milliseconds per pass. A separate run counted Uint8Array allocations with a numeric length. This excludes other types and is not peak heap usage.",
+      "before": {
+        "ms": 0.86,
+        "uint8ArrayBytes": 352256,
+        "largestUint8ArrayBytes": 8192
+      },
+      "after": {
+        "ms": 3.85,
+        "uint8ArrayBytes": 744056,
+        "largestUint8ArrayBytes": 8192
+      },
+      "samplePairsMs": [
+        [1.083, 3.8],
+        [0.867, 3.9],
+        [1.083, 4.233],
+        [1.333, 4.383],
+        [1.2, 4.65],
+        [0.933, 4.333],
+        [0.833, 4.767],
+        [0.817, 3.967],
+        [0.95, 3.683],
+        [0.817, 3.7],
+        [0.817, 3.817],
+        [0.833, 3.917],
+        [0.95, 3.75],
+        [0.833, 3.7],
+        [0.817, 3.767],
+        [0.85, 3.867],
+        [0.95, 3.683],
+        [0.883, 3.733],
+        [0.8, 3.833],
+        [0.85, 3.967]
+      ]
+    }
+  },
+  "start": {
+    "method": "Solar system, a fresh context per launch in one Chrome process. Local HTTP/1.1 with gzip. After one unthrottled warmup per build, six alternating pairs. Only JS was throttled to 10 Mbit/s, 70 ms. 15 real resident images (17510057 bytes) served from memory. Deferred streaming and Gaia requests held. No CPU throttling.",
+    "milestones": "Milliseconds from a Run click to last startup JS response, first WebGL getContext call, first texture request, and Search objects DOM insertion. Visibility checked separately. No display latency or FPS measurement.",
+    "before": {
+      "count": 6,
+      "jsEndMs": 896,
+      "webglCallMs": 925,
+      "firstTextureMs": 943,
+      "controlsMs": 22504.5,
+      "minControlsMs": 20330,
+      "maxControlsMs": 22579
+    },
+    "after": {
+      "count": 6,
+      "jsEndMs": 864,
+      "webglCallMs": 884,
+      "firstTextureMs": 903,
+      "controlsMs": 21472.5,
+      "minControlsMs": 20511,
+      "maxControlsMs": 22483
+    },
+    "columns": [
+      "build",
+      "warmup",
+      "jsEndMs",
+      "webglCallMs",
+      "firstTextureMs",
+      "controlsMs"
+    ],
+    "runs": [
+      ["after", true, 30, 74, 230, 26028],
+      ["before", true, 16, 69, 94, 21713],
+      ["before", false, 907, 937, 955, 22511],
+      ["after", false, 864, 884, 903, 22483],
+      ["after", false, 861, 882, 900, 21231],
+      ["before", false, 901, 931, 950, 22498],
+      ["before", false, 895, 923, 941, 20330],
+      ["after", false, 864, 884, 903, 21476],
+      ["after", false, 870, 890, 910, 20511],
+      ["before", false, 896, 925, 943, 20524],
+      ["before", false, 896, 925, 943, 22554],
+      ["after", false, 851, 872, 891, 21477],
+      ["after", false, 874, 894, 915, 21469],
+      ["before", false, 891, 919, 937, 22579]
+    ]
+  },
+  "report": "../project-audit-2026-12-27.md",
+  "smoke": {
+    "scenarios": [
+      "Solar system",
+      "Sagittarius A* system",
+      "TOI-519 system",
+      "Tatoo system",
+      "Yavin system",
+      "Horuset system",
+      "Luhman 16 system",
+      "Sirius system",
+      "Helix Nebula system",
+      "Ring Nebula system",
+      "MyCn 18 system",
+      "Westerlund 1-26 system",
+      "Alkaid system",
+      "Crab Nebula (M1)",
+      "NGC 1851E system",
+      "Gliese 758 system",
+      "WD 0806−661 system"
+    ],
+    "method": "Separate Chrome contexts with SwiftShader. Each launch reached the first texture request with no browser errors. Background requests were held.",
+    "additionalScriptsPerLaunch": 11
+  },
+  "labViews": [
+    {
+      "page": "cloud-lab",
+      "view": "orbit",
+      "volume": "ready",
+      "cloudFrames": 0,
+      "shadowFrames": 0,
+      "errors": 0
+    },
+    {
+      "page": "cloud-lab",
+      "view": "inside",
+      "volume": "ready",
+      "cloudFrames": 3,
+      "shadowFrames": 3,
+      "errors": 0
+    },
+    {
+      "page": "earth-cloud-lab",
+      "view": "orbit",
+      "volume": "prepared",
+      "cloudFrames": 0,
+      "shadowFrames": 0,
+      "errors": 0
+    },
+    {
+      "page": "earth-cloud-lab",
+      "view": "inside",
+      "volume": "ready",
+      "cloudFrames": 4,
+      "shadowFrames": 4,
+      "errors": 0
+    }
+  ],
+  "additionalBuild": {
+    "conditions": "Local storage with both optional cloud coverage maps, stats on, cubemap, base /.",
+    "maxChunkBytes": 451606,
+    "home": { "files": 3, "bytes": 286150, "gzipBytes": 89113 },
+    "run": { "files": 11, "bytes": 2949897, "gzipBytes": 924840 },
+    "chunkCycles": 0
+  }
+}

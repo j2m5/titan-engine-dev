@@ -7,6 +7,8 @@
 3. Выберите `rock`, `ice` или `giant` в [discMaterial.ts](../src/core/materials/discMaterial.ts). Ключом служит идентификатор тела, поэтому у двух миров с одной картой могут быть разные материалы. До назначения профиля у нового тела остаётся базовое освещение. Для `proceduralSurface` этот слой отключён.
 4. Обновите перечень тел в проверках [материалов](../tests/planet/DiscMaterial.spec.ts) и [миниатюр](../tests/planet/PlanetSurfacePreview.spec.ts). Проверьте `npm test -- --run tests/planet tests/atmosphere tests/renderables tests/services`.
 
+Поле `deflatedRgb` хранит пиксели без потерь. [Генератор](../scripts/lib/encodeSurfacePreview.ts) вычисляет разности между соседними пикселями в каналах R − G, G и B − G, сжимает их через raw DEFLATE и записывает результат в Base64. [Декодер](../src/core/textures/decodeSurfacePreview.ts) восстанавливает только нужную миниатюру при создании текстуры. Средний цвет доступен сразу, без распаковки. При обновлении карты достаточно обычного `npm run build:surface-previews`.
+
 ## Что настраивать
 
 | Параметр | Как подобрать |
