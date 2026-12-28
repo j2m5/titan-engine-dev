@@ -19,9 +19,9 @@ import { argument } from './lib/cliArguments'
  * Печатает перцентили уклона до/после: по p99.9 против `slopeRange` ресурса
  * решается, не пора ли поднять диапазон slope-карты (иначе клип).
  *
- * Луна (8192×4096, тексель ≈ 1.33 км; приёмка 2026-08-30):
- *   npm run build:sculpt-heightmap -- --in moon_height.prev.raw --out moon_height.raw
- *     --radius-meters 1737400 --band-low-km 15 --band-high-km 2
+ * Луна (8192×4096, см. docs/rocky-landscapes.md, «Как собрать карты Луны»):
+ *   npm run build:sculpt-heightmap -- --in moon_base.raw --out moon_height.raw
+ *     --radius-meters 1735970 --band-low-km 15 --band-high-km 2
  *     --gain-convex 1.5 --gain-concave 0.5
  * Дальше — `build:slopemap` (--cavity off у фотомозаик) и `build:terrain-aux`
  * по новому файлу высот.

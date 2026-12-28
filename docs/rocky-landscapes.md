@@ -15,6 +15,27 @@
 
 Для замера использованы карты 8K из `storage/images/textures/planets`. Добавка — разность высот при полном разрешении с новым профилем и с `landform: 'none'`, при остальных одинаковых параметрах. СКО здесь вычислено как корень из среднего квадрата этой разности. Оно укладывается в 0,72 % перепада на каждом из четырёх профилей. На уровне сетки L4 добавка во всех 4 100 точках равна нулю. Замер оценивает сохранение формы на этих разрезах. Абсолютную погрешность самих карт он не оценивает.
 
+## Как собрать карты Луны
+
+Понадобится [LDEM_64.IMG](https://imbrium.mit.edu/DATA/LOLA_GDR/CYLINDRICAL/IMG/LDEM_64.IMG) из набора LRO LOLA. Положите файл в `storage/images/textures/`. Команды выполняются из корня проекта и перезаписывают одноимённые результаты. Сохраните имеющиеся карты, если они нужны для сравнения.
+
+Первый шаг даёт промежуточную сетку 8K. Скрипт `build:sculpt-heightmap` усиливает кромки кратеров на этой сетке. Запускайте его один раз, затем создайте карту уклонов и файл `.aux` из одних и тех же итоговых высот. Переходите к следующей команде после успешного завершения предыдущей.
+
+```powershell
+$textures = 'storage/images/textures'
+$moon = "$textures/planets/moon"
+New-Item -ItemType Directory -Force -Path $moon | Out-Null
+npm.cmd run build:heightmap -- --in "$textures/LDEM_64.IMG" --out "$textures/moon_base.raw" --in-width 23040 --in-height 11520 --scale-meters 0.5
+npm.cmd run build:sculpt-heightmap -- --in "$textures/moon_base.raw" --out "$moon/moon_height.raw" --radius-meters 1735970 --band-low-km 15 --band-high-km 2 --gain-convex 1.5 --gain-concave 0.5
+npm.cmd run build:slopemap -- --in "$moon/moon_height.raw" --out "$moon/moon_slope.webp" --radius-meters 1735970 --cavity off --slope-range 1
+npm.cmd run build:terrain-aux -- --in "$moon/moon_height.raw"
+npm.cmd exec --no -- vitest run tests/terrain/landmarks.spec.ts -t "moon geographic landmarks"
+```
+
+Последняя команда должна показать один пройденный тест для обоих кратеров. Если пропущены все тесты, проверьте путь к `moon_height.raw`.
+
+Радиус 1 735 970 м взят из [данных актора 19](../storage/database/physicalObjects.ts), диапазон уклонов 1 задан у [ресурса 48](../storage/database/resources.ts). У лунной фотомозаики тени уже есть в цветовой карте, поэтому `--cavity off` отключает их повторное наложение. В архив входят `moon_height.raw`, `moon_height.aux` и `moon_slope.webp` из каталога `planets/moon`. Сетка `moon_base.raw` нужна только на этапе подготовки.
+
 ## Профили поверхности
 
 Профиль выбирается в [terrainClassPresets.ts](../src/core/terrain/terrainClassPresets.ts). Индивидуальная настройка `landform` в данных объекта имеет приоритет. Для [ледяных тел](icy-landscapes.md) предусмотрено шесть отдельных профилей. У газовых гигантов этот слой по умолчанию выключен.

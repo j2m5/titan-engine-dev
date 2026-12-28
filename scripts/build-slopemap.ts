@@ -17,12 +17,12 @@ import { isValidSlopeRange, SLOPE_RANGE_GRID } from '@/core/terrain/slopeMapForm
  * вдвое меньше PNG при бит-в-бит тех же текселях), остальное — PNG.
  *
  * Запуск: npm run build:slopemap -- --in <файл .raw> --out <файл .webp|.png>
- *   --radius-meters <радиус тела в метрах> [--cavity on|off]
+ *   --radius-meters <радиус тела в метрах> --slope-range <диапазон ресурса> [--cavity on|off]
  *   [--water-level-meters <м>] [--shallow-range-meters <м, дефолт 200>]
  *
  * Луна: npm run build:slopemap -- --in moon_height.raw --out moon_slope.webp
- *   --radius-meters 1737400
- * Залить в бакет: s3://textures/planets/moon/moon_slope.webp
+ *   --radius-meters 1735970 --cavity off --slope-range 1
+ * Полная последовательность — docs/rocky-landscapes.md, «Как собрать карты Луны».
  *
  * --cavity: по умолчанию on — канал B несёт signed cavity рельефа (см.
  *   scripts/lib/cavityMap.ts). --cavity off — паритетный режим для

@@ -49,9 +49,10 @@ import { argument } from './lib/cliArguments'
  * Луна (рекомендуемый путь, 530 МБ вместо 8 ГБ GeoTIFF):
  *   1. Скачать LDEM_64.IMG (public domain, NASA/LRO LOLA, 23040×11520,
  *      единицы 0.5 м): https://imbrium.mit.edu/DATA/LOLA_GDR/CYLINDRICAL/IMG/LDEM_64.IMG
- *   2. npm run build:heightmap -- --in LDEM_64.IMG --out moon_height.raw
+ *   2. npm run build:heightmap -- --in LDEM_64.IMG --out moon_base.raw
  *        --in-width 23040 --in-height 11520 --scale-meters 0.5
- *   3. Залить в бакет: s3://textures/planets/moon/moon_height.raw
+ *   3. Обработать промежуточную сетку через build:sculpt-heightmap.
+ *      Полная последовательность — docs/rocky-landscapes.md, «Как собрать карты Луны».
  */
 const input: string | undefined = argument('in')
 const output: string | undefined = argument('out')
