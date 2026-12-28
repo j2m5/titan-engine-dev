@@ -83,6 +83,43 @@ function planet(id: number, parentId: number) {
   return { id, categoryId: 4, parentId, name: `P${id}`, description: '', color: '#fff' }
 }
 
+describe('validateDatabase — diagnostic pipeline', () => {
+  it('keeps relation, property, rendering, positioning, component and scenario diagnostics in order', () => {
+    const db = baseSnapshot()
+    db.actors.push(planet(11, 10))
+    db.resources.push({ id: 32, resourceType: 'diffuse', lifecycle: 'resident', path: 'image.png', colorSpace: 'invalid' as never })
+    db.renderingObjects.push({ id: 91, actorId: 999, data: null as never })
+    db.placements.push({ id: 71, actorId: 10, x: 0, y: 0, z: 0 })
+
+    const result = validateDatabase(db, [{ id: 1, rootId: 10, initialTargetId: 999, lightSources: [], skybox: [] }])
+
+    expect(result.issues).toEqual([
+      { level: 'error', collection: 'renderingObjects', entity: 91, message: 'renderingObjects#91.actorId=999 references missing record' },
+      { level: 'error', collection: 'resources', entity: 32, message: 'resources#32 colorSpace must be omitted, "", "srgb" or "srgb-linear"' },
+      { level: 'error', collection: 'renderingObjects', entity: 91, message: 'renderingObjects#91 data must be a non-null JSON object' },
+      { level: 'error', collection: 'placements', entity: 71, message: 'placements#71 (actor 10, barycenter) will never be applied: the category is positioned as "keplerian", not "placed"' },
+      { level: 'error', collection: 'actors', entity: 11, message: 'Actor 11 (planet) "P11" has no physicalObject' },
+      { level: 'warning', collection: 'actors', entity: 11, message: 'Actor 11 (planet) "P11" has no renderingObject' },
+      { level: 'warning', collection: 'actors', entity: 11, message: 'Actor 11 (planet) "P11" has no orbit' },
+      { level: 'error', collection: 'scenarios', entity: 1, message: 'scenarios#1.initialTargetId=999 must reference an actor in this system' }
+    ])
+    expect(result.errors).toEqual([...result.issues.slice(0, 5), result.issues[7]])
+    expect(result.warnings).toEqual(result.issues.slice(5, 7))
+    expect(result.ok).toBe(false)
+  })
+
+  it.each([null, [], false])('excludes rejected atmosphere data %j from specialized validation', (data) => {
+    const db = baseSnapshot()
+    db.categories.push({ id: 5, alias: 'atmosphere', name: 'Atmosphere' })
+    db.actors.push({ ...planet(11, 10), categoryId: 5 })
+    db.renderingObjects.push({ id: 91, actorId: 11, data: data as never })
+
+    expect(validateDatabase(db).issues).toEqual([
+      { level: 'error', collection: 'renderingObjects', entity: 91, message: 'renderingObjects#91 data must be a non-null JSON object' }
+    ])
+  })
+})
+
 describe('validateDatabase — поверхность планеты', () => {
   function surfaceErrors(data: Record<string, unknown>) {
     const db = baseSnapshot()
