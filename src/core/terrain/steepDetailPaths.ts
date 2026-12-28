@@ -21,8 +21,14 @@ export const CLIFF_MATERIAL_PATHS = {
 
 export type CliffMaterial = keyof typeof CLIFF_MATERIAL_PATHS
 
+export function validateCliffMaterial(material: unknown): asserts material is CliffMaterial {
+  if (typeof material !== 'string' || !Object.hasOwn(CLIFF_MATERIAL_PATHS, material)) {
+    throw new Error(`Unknown cliffMaterial: ${String(material)}`)
+  }
+}
+
 export function steepDetailPathsFor(material: CliffMaterial = 'layered') {
-  if (!Object.hasOwn(CLIFF_MATERIAL_PATHS, material)) throw new Error(`Unknown cliffMaterial: ${String(material)}`)
+  validateCliffMaterial(material)
   return CLIFF_MATERIAL_PATHS[material]
 }
 

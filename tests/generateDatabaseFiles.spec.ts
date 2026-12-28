@@ -198,6 +198,17 @@ describe('generateDatabaseFiles — round-trip (обратимость)', () => 
 })
 
 describe('generateDatabaseFiles — защита валидатором', () => {
+  it('не записывает процедурную поверхность с недопустимым числом октав', async () => {
+    const snapshot = await shippedSnapshot()
+    const row = snapshot.renderingObjects.find(entry => entry.actorId === 93)!
+    const surface = row.data.proceduralSurface as Record<string, unknown>
+    const invalid = { ...row, data: { ...row.data, proceduralSurface: { ...surface, octaves: 0 } } }
+    const renderingObjects = snapshot.renderingObjects.map(entry => entry === row ? invalid : entry)
+
+    expect(() => generateDatabaseFiles({ ...snapshot, renderingObjects })).toThrow(/proceduralSurface.*octaves/)
+    expect(generateDatabaseFiles(snapshot)).toHaveLength(10)
+  })
+
   it('blocks a ring attached to a nebula and permits its original parent', async () => {
     const snapshot = await shippedSnapshot()
     const db = { ...snapshot, actors: snapshot.actors.map(actor => ({ ...actor })) }

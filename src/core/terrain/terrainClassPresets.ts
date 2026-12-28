@@ -101,14 +101,18 @@ export const TERRAIN_CLASS_PRESETS: Readonly<Record<TerrainClass, Readonly<Parti
 
 const FALLBACK: IPlanetRenderingObject = { bumpScale: 0, emission: 1 }
 
+export function validateTerrainClass(value: unknown, context: string): asserts value is TerrainClass | 'none' {
+  if (value !== 'none' && !TERRAIN_CLASSES.some(cls => cls === value)) {
+    throw new Error(`terrainClass ${context}: неизвестный класс ${String(value)}`)
+  }
+}
+
 /** Данные облика тела: пресет класса под данными тела; `terrainClass` в данных переопределяет вывод, 'none' — без пресета. */
 export function terrainDataOf(model: Actor): IPlanetRenderingObject {
   const raw = readRenderingData<IPlanetRenderingObject>(model)
   const override = raw?.terrainClass
-  if (override !== undefined && override !== 'none' && !TERRAIN_CLASSES.includes(override as TerrainClass)) {
-    throw new Error(`terrainClass ${model.getAttribute?.('name', '?') ?? '?'}: неизвестный класс ${String(override)}`)
-  }
-  const cls = override === 'none' ? null : ((override as TerrainClass | undefined) ?? terrainClassOf(model))
+  if (override !== undefined) validateTerrainClass(override, model.getAttribute?.('name', '?') ?? '?')
+  const cls = override === 'none' ? null : (override ?? terrainClassOf(model))
   const base = raw ?? FALLBACK
   if (cls === null) return base
   const preset = TERRAIN_CLASS_PRESETS[cls]

@@ -6,7 +6,8 @@ import TitanButton from '@titanui/components/TitanButton'
 import TitanFlex from '@titanui/components/TitanFlex'
 import { TitanSelectOption } from '@titanui/types'
 import { DatabaseSnapshot } from '@/core/framework/validation/validateDatabase'
-import type { FieldSpec, ListRow, TableRow, TableSpec } from '@/ui/editor/forms/fieldSpec'
+import type { IActor } from '@/core/models/types'
+import type { FieldSpec, FkFieldSpec, ListRow, TableRow, TableSpec } from '@/ui/editor/forms/fieldSpec'
 import JsonField, { JsonInputState } from '@/ui/editor/forms/JsonField'
 import { shortenResourcePath } from '@/ui/editor/forms/shortenResourcePath'
 import NebulaDataField from '@/ui/editor/forms/nebula/NebulaDataField'
@@ -17,13 +18,16 @@ export interface GenericFormProps {
   row: TableRow | null
   /** весь черновик — для построения FK-селектов */
   draft: DatabaseSnapshot
+  actorsById: ReadonlyMap<number, IActor>
   onChange(row: TableRow): void
   onDelete(): void
   getJsonInput?(field: string): JsonInputState | undefined
   onJsonInputChange?(field: string, state: JsonInputState): void
 }
 
-const GenericForm: FC<GenericFormProps> = ({ spec, row, draft, onChange, onDelete, getJsonInput, onJsonInputChange }) => {
+const GenericForm: FC<GenericFormProps> = ({
+  spec, row, draft, actorsById, onChange, onDelete, getJsonInput, onJsonInputChange
+}) => {
   if (!row) {
     return <div style={{ color: '#888', padding: '20px' }}>
       {spec.canCreate === false ? 'Select a record.' : 'Select a record or create a new one.'}
@@ -34,31 +38,29 @@ const GenericForm: FC<GenericFormProps> = ({ spec, row, draft, onChange, onDelet
     onChange({ ...row, [key]: value })
   }
 
-  // строит опции FK-селекта: записи целевой таблицы, подписанные через actor name
-  const fkOptions = (
-    refTable: keyof DatabaseSnapshot,
-    optionLabel: 'actorName' | 'resourcePath' | 'name' | undefined,
-    excludeId?: number
-  ): TitanSelectOption[] => {
-    const rows: readonly ListRow[] = draft[refTable]
-    return rows
-      .filter((r) => (excludeId === undefined ? true : r.id !== excludeId))
-      .map((r) => {
-        let suffix = ''
+  const fkOptions = (field: FkFieldSpec, current: unknown) => {
+    const rows: readonly ListRow[] = draft[field.references]
+    const options: TitanSelectOption[] = []
+    let found = false
+    for (const entry of rows) {
+      const { id, actorId } = entry
+      if (field.excludeSelf && id === row.id) continue
+      if (id === current) found = true
+      let suffix = entry.name ? ` ${entry.name}` : ''
+      if (field.optionLabel === 'resourcePath') {
+        suffix = ` ${shortenResourcePath(String(entry.path ?? ''))}`
+      } else if (field.optionLabel !== 'name' && actorId != null) {
+        const actor = actorsById.get(actorId)
+        if (actor) suffix = ` → ${actor.name}`
+      }
+      options.push({ value: String(id), label: `#${id}${suffix}` })
+    }
 
-        if (optionLabel === 'resourcePath') {
-          suffix = ` ${shortenResourcePath(String(r.path ?? ''))}`
-        } else if (optionLabel === 'name') {
-          suffix = r.name ? ` ${r.name}` : ''
-        } else {
-          // 'actorName' или undefined — прежнее поведение
-          const actorId = r.actorId
-          const actor = actorId != null ? draft.actors.find((a) => a.id === actorId) : null
-          suffix = actor ? ` → ${actor.name}` : r.name ? ` ${r.name}` : ''
-        }
-
-        return { value: String(r.id), label: `#${r.id}${suffix}` }
-      })
+    // Удалённая ссылка должна отличаться от пустого поля, а строковый "4" — от числового ID 4.
+    if (current == null) return { options, value: '', invalid: !field.nullable }
+    const value = typeof current === 'number' ? String(current) : `?${String(current)}`
+    if (!found) options.unshift({ value, label: `?${String(current)}` })
+    return { options, value, invalid: !found }
   }
 
   const renderField = (field: FieldSpec) => {
@@ -122,15 +124,12 @@ const GenericForm: FC<GenericFormProps> = ({ spec, row, draft, onChange, onDelet
         )
 
       case 'select-fk': {
-        const excludeId = field.excludeSelf ? row.id : undefined
         return (
           <TitanSelect
             key={field.key}
             label={field.label}
-            value={value === null || value === undefined ? '' : String(value)}
+            {...fkOptions(field, value)}
             placeholder={field.nullable ? '— none —' : '— select —'}
-            options={fkOptions(field.references, field.optionLabel, excludeId)}
-            invalid={!field.nullable && (value === null || value === undefined)}
             onChange={(v) => update(field.key, v === '' ? null : Number(v))}
             style={fullStyle}
           />
@@ -164,12 +163,12 @@ const GenericForm: FC<GenericFormProps> = ({ spec, row, draft, onChange, onDelet
         const cloneOptions = field.cloneFrom ? draft[spec.table]
           .filter((r) => r.id !== row.id)
           .map((r) => {
-            const actor = 'actorId' in r ? draft.actors.find((a) => a.id === r.actorId) : null
+            const actor = 'actorId' in r ? actorsById.get(r.actorId) : null
             const suffix = actor ? ` → ${actor.name}` : ''
             return { value: String(r.id), label: `#${r.id}${suffix}`, data: Reflect.get(r, field.key) }
           }) : undefined
 
-        const actor = 'actorId' in row ? draft.actors.find((entry) => entry.id === row.actorId) : undefined
+        const actor = 'actorId' in row ? actorsById.get(row.actorId) : undefined
         const isNebula = spec.table === 'renderingObjects' && field.key === 'data' &&
           draft.categories.find((entry) => entry.id === actor?.categoryId)?.alias === 'nebula'
         const DataField = isNebula ? NebulaDataField : JsonField

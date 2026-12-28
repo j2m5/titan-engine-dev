@@ -27,17 +27,17 @@ let editor: UseEditorDraft
 /** Пустая база валидна и генерируется — для проверки транспорта содержимое не нужно */
 const EMPTY_DATABASE = new Map<string, unknown[]>()
 
-/** Старый JSON ещё может содержать alias вместо числового внешнего ключа. */
-const LEGACY_ACTOR_DATABASE = new Map<string, unknown[]>([
+/** Старый JSON ещё может содержать alias или число в виде строки вместо числового внешнего ключа. */
+const legacyActorDatabase = (categoryId: string) => new Map<string, unknown[]>([
   ['categories', [{ id: 4, alias: 'planet', name: 'Planet' }]],
-  ['actors', [{ id: 10, categoryId: 'planet', parentId: null, name: 'Legacy world', description: '', color: '#fff' }]],
+  ['actors', [{ id: 10, categoryId, parentId: null, name: 'Legacy world', description: '', color: '#fff' }]],
   ['physicalObjects', [{
     id: 1, actorId: 10, parentId: null, mass: 1, radius: 1, axialTilt: 0, rotationPeriod: 1, temperature: 0
   }]]
 ])
 
-function LegacyActorEditor() {
-  editor = useEditorDraft(LEGACY_ACTOR_DATABASE, [])
+function LegacyActorEditor({ database }: { database: Map<string, unknown[]> }) {
+  editor = useEditorDraft(database, [])
   return <TablePanel spec={actorsSpec} editor={editor} />
 }
 
@@ -320,9 +320,9 @@ describe('Редактор данных: сохранение', () => {
     expect(container.textContent).toContain('error(s) — cannot save')
   })
 
-  it('отклоняет старый alias и сохраняет числовой categoryId после выбора категории в форме', async () => {
+  it.each(['planet', '4'])('отклоняет строковый categoryId "%s" и позволяет выбрать числовой ID в форме', async (categoryId) => {
     saveSpy.mockResolvedValue({ ok: true, written: [] })
-    act(() => root.render(<LegacyActorEditor />))
+    act(() => root.render(<LegacyActorEditor database={legacyActorDatabase(categoryId)} />))
     expect(editor.validation.ok).toBe(false)
 
     await act(async () => editor.save())
@@ -333,11 +333,15 @@ describe('Редактор данных: сохранение', () => {
     const select = Array.from(container.querySelectorAll('label'))
       .find((label) => label.querySelector('.titan-field-label')?.textContent === 'Category')!
       .querySelector('select')!
+    expect(select.value).not.toBe('4')
+    expect(select.selectedOptions[0].textContent).toContain(categoryId)
+    expect(select.closest('label')!.classList.contains('invalid')).toBe(true)
     act(() => {
       select.value = '4'
       select.dispatchEvent(new Event('change', { bubbles: true }))
     })
     expect(editor.draft.actors[0].categoryId).toBe(4)
+    expect(select.closest('label')!.classList.contains('invalid')).toBe(false)
     expect(editor.validation.ok).toBe(true)
 
     await act(async () => editor.save())
@@ -560,6 +564,29 @@ it.each(['{ invalid', '1', 'true', '"x"', '0', 'false', '""', '[]', 'null'])(
   expect(container.querySelector('textarea')!.value).toBe(invalid)
   act(() => inputJson(original))
   expect(saveButton().disabled).toBe(false)
+})
+
+it('редактор сохраняет введённый JSON, блокирует ошибку рельефа и разрешает запись после исправления', async () => {
+  act(() => root.render(<DataEditorModal visible onClose={() => {}} />))
+  const rendering = Array.from(container.querySelectorAll<HTMLButtonElement>('.titan-tab'))
+    .find(button => button.textContent?.startsWith('Rendering'))!
+  act(() => rendering.click())
+  const world = Array.from(container.querySelectorAll<HTMLElement>('.titan-editor-row'))
+    .find(entry => entry.textContent?.includes('Korriban I'))!
+  act(() => world.click())
+  const save = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Save to generated')!
+  const original = container.querySelector('textarea')!.value
+  const invalid = JSON.stringify({ ...JSON.parse(original), landform: 'unknown' })
+  act(() => inputJson(invalid))
+  expect(save.disabled).toBe(true)
+  expect(container.querySelector('.titan-issue.error')?.textContent).toContain('landform')
+  expect(container.querySelector('textarea')!.value).toBe(invalid)
+
+  act(() => inputJson(original))
+  expect(save.disabled).toBe(false)
+  saveSpy.mockResolvedValue({ ok: true, written: [] })
+  await act(async () => save.click())
+  expect(saveSpy).toHaveBeenCalledOnce()
 })
 
 it('blocks saving an atmosphere without irradiance, then exports a config usable by the renderer', async () => {

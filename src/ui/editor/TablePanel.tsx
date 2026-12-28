@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import TitanSimpleList from '@titanui/components/TitanSimpleList'
 import TitanButton from '@titanui/components/TitanButton'
 import TitanFlex from '@titanui/components/TitanFlex'
@@ -6,6 +6,16 @@ import GenericForm from '@/ui/editor/forms/GenericForm'
 import type { TableSpec, TableRow, ListLabelContext } from '@/ui/editor/forms/fieldSpec'
 import { UseEditorDraft } from '@/ui/editor/useEditorDraft'
 import { shortenResourcePath } from '@/ui/editor/forms/shortenResourcePath'
+
+function indexById<T extends { id: number }>(rows: readonly T[]): ReadonlyMap<number, T> {
+  const index = new Map<number, T>()
+  for (const row of rows) {
+    const { id } = row
+    // Как и у find по строгому равенству, в невалидном черновике побеждает первая запись, NaN не совпадает.
+    if (!Number.isNaN(id) && !index.has(id)) index.set(id, row)
+  }
+  return index
+}
 
 export function TablePanel({ spec, editor }: { spec: TableSpec; editor: UseEditorDraft }) {
   const { draft, upsert, remove, nextId } = editor
@@ -16,16 +26,18 @@ export function TablePanel({ spec, editor }: { spec: TableSpec; editor: UseEdito
   }
 
   const rows = draft[spec.table]
+  const actorsById = useMemo(() => indexById(draft.actors), [draft.actors])
+  const resourcesById = useMemo(() => indexById(draft.resources), [draft.resources])
 
   const ctx: ListLabelContext = {
     actorName: (actorId) => {
       if (actorId == null) return '∅'
-      const actor = draft.actors.find((a) => a.id === actorId)
+      const actor = actorsById.get(actorId)
       return actor ? actor.name : `?${actorId}`
     },
     resourcePath: (resourceId) => {
       if (resourceId == null) return '∅'
-      const res = draft.resources.find((r) => r.id === resourceId)
+      const res = resourcesById.get(resourceId)
       return res ? shortenResourcePath(res.path) : `?${resourceId}`
     }
   }
@@ -76,6 +88,7 @@ export function TablePanel({ spec, editor }: { spec: TableSpec; editor: UseEdito
           spec={spec}
           row={selected}
           draft={draft}
+          actorsById={actorsById}
           getJsonInput={(field) => selectedId === null ? undefined : editor.getJsonInput(spec.table, selectedId, field)}
           onJsonInputChange={(field, state) => {
             if (selectedId !== null) editor.setJsonInput(spec.table, selectedId, field, state)

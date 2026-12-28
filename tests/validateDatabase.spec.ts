@@ -83,6 +83,62 @@ function planet(id: number, parentId: number) {
   return { id, categoryId: 4, parentId, name: `P${id}`, description: '', color: '#fff' }
 }
 
+describe('validateDatabase — поверхность планеты', () => {
+  function surfaceErrors(data: Record<string, unknown>) {
+    const db = baseSnapshot()
+    db.actors.push(planet(11, 10))
+    db.physicalObjects.push({ id: 1, actorId: 11, parentId: null, radius: 800, mass: 1, axialTilt: 0, rotationPeriod: 1, temperature: 0 })
+    db.renderingObjects.push({ id: 71, actorId: 11, data })
+    return validateDatabase(db).errors
+  }
+
+  it.each([
+    ['terrainClass', 'rocky'],
+    ['landform', 'unknown'],
+    ['midbandWavelengthKm', 0],
+    ['bedrockStrength', 1.1],
+    ['terrainShadowSoftness', 0],
+    ['regolithMix', -0.1],
+    ['boulderDensity', 3],
+    ['cliffMaterial', 'missing'],
+    ['cliffMaterial', ['layered']],
+    ['steepFull', 0.1],
+    ['macroStructureSlopeFull', 0.2],
+    ['frostLineWidthMeters', 0],
+    ['waterRoughness', 0],
+    ['terrainWetDarken', 2]
+  ] as const)('указывает строку и актора для %s = %j даже без уровня воды', (key, value) => {
+    const errors = surfaceErrors({ [key]: value })
+    expect(errors).toMatchObject([{ collection: 'renderingObjects', entity: 71 }])
+    expect(errors[0].message).toContain('actor 11')
+    expect(errors[0].message).toContain(key)
+  })
+
+  it('принимает дефолты, явное отключение пресета и граничные значения', () => {
+    expect(surfaceErrors({})).toEqual([])
+    expect(surfaceErrors({
+      terrainClass: 'none', landform: 'none', midbandWavelengthKm: null, waterLevelMeters: null,
+      bedrockStrength: 0, boulderDensity: 2, cliffMaterial: 'jointed', regolithMix: 1, waterRoughness: 1
+    })).toEqual([])
+  })
+
+  it('не применяет параметры планеты к другой категории', () => {
+    const db = baseSnapshot()
+    db.renderingObjects.push({ id: 71, actorId: 10, data: { landform: 'other', waterRoughness: 0 } })
+    expect(validateDatabase(db).errors).toEqual([])
+  })
+
+  it('проверяет явно заданные области воды и у других категорий', () => {
+    const db = baseSnapshot()
+    db.renderingObjects.push({ id: 71, actorId: 10, data: { waterRegions: [] } })
+    expect(validateDatabase(db).errors).toMatchObject([{
+      collection: 'renderingObjects', entity: 71, message: expect.stringContaining('waterRegions')
+    }])
+    db.renderingObjects[0].data.waterRegions = [[86, 355, 10]]
+    expect(validateDatabase(db).errors).toEqual([])
+  })
+})
+
 describe('validateDatabase — liquid surfaces', () => {
   function errorsFor(data: Record<string, unknown>) {
     const db = baseSnapshot()
