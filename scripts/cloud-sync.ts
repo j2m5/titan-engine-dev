@@ -1,7 +1,7 @@
 import process from 'node:process'
 import { createHash } from 'node:crypto'
-import { createReadStream, existsSync } from 'node:fs'
-import { readFile, stat } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
   CopyObjectCommand,
@@ -12,6 +12,7 @@ import {
   S3Client
 } from '@aws-sdk/client-s3'
 import { Resources } from '@storage/database/resources'
+import { CLOUD_ROOT, readLocalFiles } from './lib/cloudFiles'
 import { cloudManifestPaths } from './lib/cloudManifest'
 import {
   CLOUD_CACHE_CONTROL,
@@ -43,11 +44,9 @@ import {
  * доливает то, что не дошло
  */
 
-const ROOT = 'storage/images/textures'
 const REGION = 'ru-central1'
-const HASH_CONCURRENCY = 4
 const UPLOAD_CONCURRENCY = 4
-const REQUEST_CONCURRENCY = 16
+const REQUEST_CONCURRENCY = 8
 const dryRun = isDryRun(process.argv, process.env)
 const deleteOrphans = process.argv.includes('--delete')
 
@@ -66,12 +65,6 @@ function totalSize(items: readonly { readonly size: number }[]): number {
 
 function httpStatus(error: unknown): number | undefined {
   return (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode
-}
-
-async function md5Of(file: string): Promise<string> {
-  const hash = createHash('md5')
-  for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer)
-  return hash.digest('hex')
 }
 
 function requiredEnv(): { accessKeyId: string; secretAccessKey: string; endpoint: string; bucket: string } {
@@ -93,18 +86,13 @@ try {
 } catch (error) {
   fail((error as Error).message)
 }
-const missing = manifest.filter((relative) => !existsSync(path.join(ROOT, relative)))
+const missing = manifest.filter((relative) => !existsSync(path.join(CLOUD_ROOT, relative)))
 if (missing.length > 0) {
   fail(`Файлов манифеста нет на диске (${missing.length}) — синк остановлен:\n${missing.map((m) => `  ${m}`).join('\n')}`)
 }
 
 console.log(`манифест: ${manifest.length} файлов — считаю MD5…`)
-const local: LocalFile[] = []
-await runConcurrent(manifest, HASH_CONCURRENCY, async (relative) => {
-  const file = path.join(ROOT, relative)
-  local.push({ path: relative, size: (await stat(file)).size, md5: await md5Of(file) })
-})
-local.sort((a, b) => a.path.localeCompare(b.path))
+const local = await readLocalFiles(manifest)
 
 const client = new S3Client({
   region: REGION,
@@ -112,6 +100,8 @@ const client = new S3Client({
   forcePathStyle: true,
   credentials: { accessKeyId, secretAccessKey },
   maxAttempts: 5,
+  // Ограничиваем зависшие соединения, не общий срок передачи больших карт.
+  requestHandler: { connectionTimeout: 10_000, socketTimeout: 45_000 },
   // CRC32 и aws-chunked новых SDK S3-совместимые хранилища иногда отвергают; целостность — свой Content-MD5
   requestChecksumCalculation: 'WHEN_REQUIRED',
   responseChecksumValidation: 'WHEN_REQUIRED'
@@ -160,7 +150,7 @@ let uploadedBytes = 0
 
 await runConcurrent(uploads, UPLOAD_CONCURRENCY, async (file) => {
   try {
-    const body = await readFile(path.join(ROOT, file.path))
+    const body = await readFile(path.join(CLOUD_ROOT, file.path))
     const md5 = createHash('md5').update(body).digest()
     const result = await client.send(
       new PutObjectCommand({

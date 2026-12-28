@@ -6,6 +6,13 @@ import { gaiaTilePath, gaiaTiles } from '@/core/sky/gaiaTiles'
 const row = (id: number, path: string): IResource => ({ id, resourceType: 'diffuse', lifecycle: 'streamable', path })
 
 describe('cloudManifestPaths: список файлов, нужных рантайму в облаке', () => {
+  it.each(['../other.png', 'a/../b.png', 'C:/image.png', '/root.png', 'a\\b.png', 'a//b.png', './image.png', 'a\nb.png'])(
+    'отвергает путь, который может изменить ключ, строку списка или корень архива (%j)',
+    (path) => {
+      expect(() => cloudManifestPaths([row(1, path)])).toThrow(/путь/i)
+    }
+  )
+
   it('включает пути всех ресурсов и статические файлы, грузящиеся кодом мимо БД', () => {
     const paths = cloudManifestPaths([row(1, 'planets/moon/moon.jpg')])
 

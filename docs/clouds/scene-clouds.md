@@ -214,11 +214,12 @@ original scalar decode and LOD distances.
 
 ### Titan's generated methane coverage
 
-Build this file before starting Vite or packaging the client. A local
-copy takes precedence for resource 248, as it does for Yavin IV. Without
-the generated file the client requests the normal storage URL. The
-project's public bucket returned HTTP 404 for this path during verification.
-The local PNG has SHA-256
+For a local archive, build this file before starting Vite or packaging
+the client. A local copy takes precedence for resource 248, as it does
+for Yavin IV. A clean Pages build requests the normal storage URLs.
+On 28 December 2026 both public maps were verified byte for byte
+against the generated PNGs. Run `npm run cloud:verify` to check their
+published versions. The Titan PNG has SHA-256
 `4cc7b1043be3a17635b711d00293dfcb4254ff8059c6f07a9e3c51a7072f9330`.
 
 `npm run build:titan-clouds` reproduces

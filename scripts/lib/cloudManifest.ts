@@ -38,5 +38,11 @@ export function cloudManifestPaths(resources: readonly IResource[]): string[] {
     if (resource.resourceType === 'height') paths.add(terrainAuxPathFor(resource.path))
   }
 
+  for (const path of paths) {
+    // Путь должен одинаково разрешаться на диске, в URL и в построчном списке версий.
+    if (/[\\:\r\n]/.test(path) || path.split('/').some((part) => !part || part === '.' || part === '..')) {
+      throw new Error(`Недопустимый путь ресурса: ${JSON.stringify(path)}`)
+    }
+  }
   return [...paths].sort()
 }

@@ -110,8 +110,22 @@ jobs:
       REPORT_NAME: slow-${{ matrix.shard }}
     steps: *browser-steps
 
+  assets:
+    name: Verify public assets
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+      - *setup-node
+      - run: npm ci
+      # Нужны только публичные заголовки. Архив текстур и ключи S3 остаются у владельца.
+      - run: npm run cloud:verify
+        env:
+          CLOUD_ORIGIN: https://${{ github.repository_owner }}.github.io
+
   deploy:
-    needs: [build, unit, browser, slow-gpu]
+    needs: [build, unit, browser, slow-gpu, assets]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
     permissions:
       contents: read

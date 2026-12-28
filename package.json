@@ -28,6 +28,7 @@
     "build:yavin-clouds": "vite-node scripts/build-yavin-clouds.ts",
     "build:titan-clouds": "vite-node scripts/build-titan-clouds.ts",
     "cloud:manifest": "vite-node scripts/cloud-manifest.ts --",
+    "cloud:verify": "vite-node scripts/cloud-verify.ts",
     "cloud:sync": "vite-node scripts/cloud-sync.ts --",
     "build:archetype-set": "vite-node scripts/build-archetype-set.ts --",
     "build:cliff-set": "vite-node scripts/build-cliff-set.ts --",

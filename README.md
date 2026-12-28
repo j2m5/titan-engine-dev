@@ -84,6 +84,10 @@ Do not replace `public/images`; it contains tracked application images. Texture,
 npm run cloud:manifest -- --check
 ```
 
+Run `npm run cloud:verify` to check the published resources from a clean checkout. It sends anonymous HTTP HEAD requests and compares sizes, single-part ETags, content types, cache policy and CORS against the [version list](storage/cloud-resources.lock) and the Pages configuration. It retries network failures, HTTP 408, 429 and server errors. Set `VITE_S3_URL`, `VITE_FILE_BUCKET` and `CLOUD_ORIGIN` to check a different deployment.
+
+When replacing a resource, start from the complete local archive. Run `npm run cloud:manifest -- --write-lock`, review the changed paths in `storage/cloud-resources.lock` and preview the upload with `npm run cloud:sync -- --dry-run`. The archive owner can then run `npm run cloud:sync` with local S3 credentials, verify the result with `npm run cloud:verify` and commit the updated version list with the code. Keep the texture archive and credentials outside Git.
+
 With `VITE_FS_DRIVER=local`, the production build copies the linked archive into `dist/images/textures` for local preview. With `VITE_FS_DRIVER=s3`, the [Vite plugin](vite/cloudPublicAssetsPlugin.ts) skips that directory even when the link points to a disconnected drive. Both builds include the scenario images and license notices. Files imported directly by application modules, including the optional generated cloud coverage maps, still follow Vite's normal asset pipeline.
 
 `npm run fetch:gaia-sky` downloads only the Gaia sky files into `public/images/textures/sky/gaia`; it does not fetch planetary resources. The Gaia sky map is by Eric Bruneton and is built from ESA Gaia DR2 and Tycho-2 catalogues; it is used with the author's permission for non-commercial purposes. For S3 mode, configure a readable endpoint and bucket with CORS that permits requests from the app.
@@ -120,10 +124,11 @@ npm run test:browser
 
 The runner starts its own development server on port 8091 and production preview on 8092, using the built application's base path. It runs the GPU probes, native worker and camera-flight checks, real HTTP texture cancellation, and production startup checks. Missing WebGL2, failed assertions, browser exceptions and console/shader errors fail the run. Local outputs are in `playwright-report/` and `test-results/`.
 
-The [Pages workflow](.github/workflows/deploy.yml) runs three sets of checks in parallel. Publication requires all of them to pass.
+The [Pages workflow](.github/workflows/deploy.yml) runs checks in parallel. Publication requires all of them to pass.
 
 - The build job runs ESLint and `npm run build` (including both TypeScript projects). With `TITAN_BROWSER_SUITE=production`, Playwright tests the exact `dist` directory that goes to Pages.
 - Vitest splits the test files across two runners.
+- On master, a separate runner verifies the published assets with `npm run cloud:verify`. Pull requests check that the version list matches the runtime manifest in Vitest without contacting the bucket.
 - With `TITAN_BROWSER_SUITE=development`, Playwright needs only the development server. Two runners share the GPU probes tagged `@slow-gpu` and five share the remaining tests. `--fully-parallel` lets Playwright split tests within a file. Each runner still uses one worker. Each browser job keeps its own report and failure diagnostics for seven days.
 
 To reproduce a development shard in PowerShell, use its index and total from GitHub Actions. For a slow GPU shard, use `--grep` in place of `--grep-invert`. Leave `TITAN_BROWSER_SUITE` unset for the full local run.
