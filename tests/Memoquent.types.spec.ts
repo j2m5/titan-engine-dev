@@ -1,5 +1,5 @@
 import { describe, it, expect, expectTypeOf } from 'vitest'
-import { Model } from '@/core/framework/Memoquent/Model'
+import { KeyedModel, Model, type ModelLike } from '@/core/framework/Memoquent/Model'
 import { ModelCollection } from '@/core/framework/Memoquent/ModelCollection'
 import { Collection } from '@/core/framework/support/Collection'
 import { RelationKeys } from '@/core/framework/Memoquent/QueryBuilder'
@@ -120,7 +120,7 @@ describe('ModelCollection — типизация ключей', () => {
 describe('QueryBuilder — типизация связей и полей', () => {
   it('whereHas принимает только реальные связи', () => {
     // Позитивная проверка обязательна: она ловит регресс нижней границы в
-    // RelationKeys. С ModelCollection<never> вместо ModelCollection<Model<object>>
+    // RelationKeys. С ModelCollection<never> вместо ModelCollection<ModelLike>
     // ключ 'parts' выпадает из типа, RelationKeys<Thing> становится never, и
     // одни только @ts-expect-error ниже остались бы зелеными.
     expectTypeOf<RelationKeys<Thing>>().toEqualTypeOf<'parts'>()
@@ -169,6 +169,94 @@ describe('QueryBuilder — типизация связей и полей', () =>
 })
 
 describe('Model — типизация внешних ключей и аксессоров', () => {
+  it('сохраняет типы ключа и отсутствующего значения частичной записи', () => {
+    const thing = new Thing({ id: 2 })
+
+    expectTypeOf(thing.getKeyName()).toEqualTypeOf<keyof IThing>()
+    expectTypeOf(thing.getKey()).toEqualTypeOf<IThing[keyof IThing] | undefined>()
+    expectTypeOf(thing).toExtend<ModelLike>()
+    expect(thing.getKey()).toBe(2)
+    expect(new Thing().getKey()).toBeUndefined()
+  })
+
+  it('сохраняет undefined для необязательного ключа без расширения до unknown', () => {
+    interface OptionalRow {
+      id?: number
+      weight: number
+    }
+    class OptionalKey extends Model<OptionalRow> {
+      protected table = 'optional'
+    }
+
+    const row = new OptionalKey({ weight: 5 })
+    expectTypeOf(row.getKey()).toEqualTypeOf<number | undefined>()
+    expect(row.getKey()).toBeUndefined()
+    expect(row.fill({ id: 0 }).getKey()).toBe(0)
+  })
+
+  it('поддерживает пользовательский ключ в данных без id', () => {
+    interface SlugRow {
+      slug: string
+    }
+    class SlugKey extends KeyedModel<SlugRow> {
+      protected table = 'slugs'
+      protected override primaryKey: keyof SlugRow = 'slug'
+    }
+
+    const row = new SlugKey({ slug: '' })
+    expectTypeOf(row.getKey()).toEqualTypeOf<string | undefined>()
+    expect(row.getKeyName()).toBe('slug')
+    expect(row.getKey()).toBe('')
+    expect(new ModelCollection([row]).find('')).toBe(row)
+    expect(row.clone().getKeyName()).toBe('slug')
+    expect(new SlugKey().getKey()).toBeUndefined()
+  })
+
+  it('требует явного первичного ключа у модели без поля id', () => {
+    // @ts-expect-error у записи без id нельзя оставлять ключ по умолчанию
+    type InvalidDefault = Model<{ slug: string }>
+    expectTypeOf<InvalidDefault>().toBeObject()
+    // @ts-expect-error у object нет известного ключа id
+    type Erased = Model<object>
+    // @ts-expect-error пустая форма записи также не гарантирует имя ключа
+    type Empty = Model<Record<never, never>>
+    expectTypeOf<Erased>().toBeObject()
+    expectTypeOf<Empty>().toBeObject()
+    // @ts-expect-error у конкретной модели должен быть задан primaryKey
+    class MissingKey extends KeyedModel<{ slug: string }> {
+      protected table = 'slugs'
+    }
+    expectTypeOf<MissingKey>().toBeObject()
+  })
+
+  it('поддерживает ключ другого атрибута в унаследованной модели', () => {
+    class LabelThing extends Thing {
+      protected override primaryKey: keyof IThing = 'label'
+    }
+
+    const thing = new LabelThing({ id: 2, label: 'b' })
+    expectTypeOf(thing.getKey()).toEqualTypeOf<IThing[keyof IThing] | undefined>()
+    expect(thing.getKeyName()).toBe('label')
+    expect(thing.getKey()).toBe('b')
+    expect(LabelThing.find('a')?.getKey()).toBe('a')
+    expect(LabelThing.query().where({ label: 'b' }).first()?.getKey()).toBe('b')
+    const collection = new ModelCollection([thing])
+    expect(collection.pluck('label')).toEqual(['b'])
+    expect(collection.find('b')).toBe(thing)
+    expect(collection.find(2)).toBeUndefined()
+    expect(thing.is(new LabelThing({ label: 'b' }))).toBe(true)
+    expect(thing.is(new Thing({ id: 2 }))).toBe(false)
+  })
+
+  it('отвергает отсутствующее имя первичного ключа', () => {
+    class InvalidKey extends Thing {
+      // @ts-expect-error primaryKey must name an attribute of IThing
+      protected override primaryKey = 'missing' as const
+    }
+
+    expect(new InvalidKey().getKey()).toBeUndefined()
+  })
+
   it('hasMany требует ключ связанной модели', () => {
     // детали в PARTS привязаны к thingId: 2, поэтому фикстура берет Thing #2
     const thing = new ThingWithRelations({ id: 2, label: 'b', weight: 20 })

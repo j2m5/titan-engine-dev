@@ -1,25 +1,20 @@
 import { Collection } from '@/core/framework/support/Collection'
-import { Model } from '@/core/framework/Memoquent/Model'
+import type { ModelLike } from '@/core/framework/Memoquent/Model'
 
 /**
  * Извлекает форму данных модели. Позволяет ModelCollection остаться
  * одноместным (ModelCollection<Actor>), но индексировать ключи IActor,
  * а не ключи самого класса Actor.
  */
-export type AttributesOf<TModel> = TModel extends Model<infer TData> ? TData : never
+export type AttributesOf<TModel> = TModel extends { source(): (infer TData)[] } ? TData : never
 
-class ModelCollection<TModel extends Model<object>> extends Collection<TModel, AttributesOf<TModel>> {
+class ModelCollection<TModel extends ModelLike> extends Collection<TModel, AttributesOf<TModel>> {
   public constructor(items: TModel[] = []) {
     super(items)
   }
 
   public find(id: number | string): TModel | undefined {
-    // 'id' — жестко зашитое имя первичного ключа: из TModel оно не выводится,
-    // поэтому оба каста локальны и неизбежны
-    return this.where(
-      'id' as keyof AttributesOf<TModel>,
-      id as AttributesOf<TModel>[keyof AttributesOf<TModel>]
-    ).first()
+    return this.first((item) => item.getKey() === id)
   }
 
   public eachRecursive<TRelation extends keyof TModel>(
@@ -63,16 +58,16 @@ class ModelCollection<TModel extends Model<object>> extends Collection<TModel, A
     item: TModel,
     key: K
   ): AttributesOf<TModel>[K] | undefined {
-    // TModel сужен до Model<object>, поэтому связь TModel <-> AttributesOf<TModel>
+    // TModel сужен до ModelLike, поэтому связь TModel <-> AttributesOf<TModel>
     // компилятору недоступна: переход через unknown локален и безопасен по построению
-    return (item as unknown as Model<AttributesOf<TModel>>).getAttribute(key)
+    return (item as unknown as ModelLike<AttributesOf<TModel>>).getAttribute(key)
   }
 
   public toJSON(): Partial<AttributesOf<TModel>>[] {
     return this.items.map((item: TModel) => item.toJSON() as Partial<AttributesOf<TModel>>)
   }
 
-  public static fromData<TData extends object, TModel extends Model<TData>>(
+  public static fromData<TData extends object, TModel extends ModelLike<TData>>(
     data: TData[],
     modelClass: new (attributes?: Partial<TData>) => TModel
   ): ModelCollection<TModel> {

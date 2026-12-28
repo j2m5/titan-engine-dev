@@ -1,4 +1,4 @@
-import { Model, ModelConstructor } from '@/core/framework/Memoquent/Model'
+import { KeyedModel, type ModelConstructor, type ModelLike } from '@/core/framework/Memoquent/Model'
 import { AttributesOf, ModelCollection } from '@/core/framework/Memoquent/ModelCollection'
 import { Scope } from '@/core/framework/Memoquent/Scope'
 
@@ -6,7 +6,7 @@ import { Scope } from '@/core/framework/Memoquent/Scope'
  * Ключи связей модели. Связи объявлены геттерами на классе, поэтому
  * выводятся по типу значения.
  *
- * ВАЖНО: нижняя граница коллекционной связи — ModelCollection<Model<object>>,
+ * ВАЖНО: нижняя граница коллекционной связи — ModelCollection<ModelLike>,
  * а НЕ ModelCollection<never>. С never проверка
  * `ModelCollection<Actor> extends ModelCollection<never>` не проходит
  * (never требует items: never[]), и все связи-коллекции, включая
@@ -14,10 +14,10 @@ import { Scope } from '@/core/framework/Memoquent/Scope'
  * whereHas('children') перестает быть валидным.
  */
 export type RelationKeys<TM> = {
-  [K in keyof TM]: TM[K] extends ModelCollection<Model<object>> | Model<object> | null ? K : never
+  [K in keyof TM]: TM[K] extends ModelCollection<ModelLike> | ModelLike | null ? K : never
 }[keyof TM]
 
-type RelatedModel<T> = T extends ModelCollection<infer Related> ? Related : Extract<T, Model<object>>
+type RelatedModel<T> = T extends ModelCollection<infer Related> ? Related : Extract<T, ModelLike>
 type RelationFilter<T> = (related: ModelCollection<RelatedModel<T>>) => ModelCollection<RelatedModel<T>>
 
 type WhereIn<TData, K extends keyof TData = keyof TData> = {
@@ -37,7 +37,7 @@ type WhereBetween<TData, K extends keyof TData = keyof TData> = {
   negate?: boolean
 }
 
-class QueryBuilder<TData extends object, TModel extends Model<TData>> {
+class QueryBuilder<TData extends object, TModel extends ModelLike<TData>> {
   private _conditions?: Partial<TData>
   private _whereHas: Array<(model: TModel) => boolean> = []
   private _whereIn: WhereIn<TData>[] = []
@@ -68,7 +68,7 @@ class QueryBuilder<TData extends object, TModel extends Model<TData>> {
     scoped._offset = this._offset
     scoped._orderBy = this._orderBy
 
-    scopes.forEach((scope: Scope<object, Model<object>>, name: string): void => {
+    scopes.forEach((scope: Scope<object, ModelLike>, name: string): void => {
       if (!this.removedScopes.has(name)) {
         // Типы стираются в статической карте модели при регистрации скоупа.
         ;(scope as unknown as Scope<TData, TModel>).apply(scoped)
@@ -342,13 +342,13 @@ class QueryBuilder<TData extends object, TModel extends Model<TData>> {
   }
 
   private normalizeRelation<T>(value: T): ModelCollection<RelatedModel<T>>
-  private normalizeRelation(value: unknown): ModelCollection<Model<object>> {
+  private normalizeRelation(value: unknown): ModelCollection<ModelLike> {
     if (value instanceof ModelCollection) {
-      return value as ModelCollection<Model<object>>
+      return value as ModelCollection<ModelLike>
     }
 
-    if (value instanceof Model) {
-      return new ModelCollection([value as Model<object>])
+    if (value instanceof KeyedModel) {
+      return new ModelCollection([value])
     }
 
     return new ModelCollection([])

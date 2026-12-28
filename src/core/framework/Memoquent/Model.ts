@@ -6,6 +6,18 @@ import { Scope } from '@/core/framework/Memoquent/Scope'
 export type DataSource = Record<string, unknown>
 
 /**
+ * Коллекциям и глобальным фильтрам нужна общая граница для разных моделей.
+ * У KeyedModel<object> тип поля primaryKey вырождается в never.
+ */
+export type ModelLike<TData extends object = object> = Pick<
+  KeyedModel<TData>,
+  'source' | 'getAttribute' | 'toJSON' | 'getTable'
+> & {
+  getKeyName(): PropertyKey
+  getKey(): unknown
+}
+
+/**
  * Домены ключей у разных видов связей РАЗЛИЧАЮТСЯ, поэтому конфиги раздельные.
  * У belongsTo foreignKey живёт на ЭТОЙ модели, а ownerKey — на связанной,
  * то есть наоборот к hasMany. Попытка описать оба одним типом и вынуждала
@@ -26,37 +38,38 @@ export interface BelongsToManyConfig<TPivot extends object> {
   relatedKey: keyof TPivot
 }
 
-export interface ModelConstructor<TData extends object, TModel extends Model<TData>> {
+export interface ModelConstructor<TData extends object, TModel extends ModelLike<TData>> {
   new (attributes?: Partial<TData>): TModel
   /**
    * Статические члены в TS не могут ссылаться на параметры типа класса,
    * поэтому карта скоупов типизируется по нижней границе
-   * Scope<object, Model<object>>. Тип совпадает с типом поля globalScopes
+   * Scope<object, ModelLike>. Тип совпадает с типом поля globalScopes
    * буквально — на присваиваемость конкретных Scope<IActor, Actor> к границе
    * здесь рассчитывать нельзя, её нет (см. комментарий к addGlobalScope).
    */
-  getGlobalScopes(): Map<string, Scope<object, Model<object>>>
+  getGlobalScopes(): Map<string, Scope<object, ModelLike>>
 }
 
-abstract class Model<TData extends object = DataSource> {
+/** У таблиц без id модель должна явно задать имя первичного ключа. */
+abstract class KeyedModel<TData extends object> {
   protected abstract table: string
-  protected primaryKey: string = 'id'
+  protected abstract primaryKey: keyof TData
   public attributes: Partial<TData> = {}
 
-  protected static globalScopes: Map<string, Scope<object, Model<object>>> = new Map()
+  protected static globalScopes: Map<string, Scope<object, ModelLike>> = new Map()
 
   public constructor(attributes: Partial<TData> = {}) {
     this.fill(attributes)
   }
 
   /**
-   * Параметр обобщённый, а не Scope<object, Model<object>>: Scope на практике
-   * инвариантен по TModel (RelationKeys<Model<object>> вырождается в never,
+   * Параметр обобщённый, а не Scope<object, ModelLike>: Scope на практике
+   * инвариантен по TModel (RelationKeys<ModelLike> вырождается в never,
    * поэтому бивариантность apply не спасает), и конкретный Scope<IActor, Actor>
    * нижней границе не удовлетворяет. Переход через unknown при записи в карту —
    * та же вынужденная мера, что и в QueryBuilder.applyGlobalScopes.
    */
-  public static addGlobalScope<TData extends object, TModel extends Model<TData>>(
+  public static addGlobalScope<TData extends object, TModel extends ModelLike<TData>>(
     name: string,
     scope: Scope<TData, TModel>
   ): void {
@@ -64,10 +77,10 @@ abstract class Model<TData extends object = DataSource> {
       this.globalScopes = new Map()
     }
 
-    this.globalScopes.set(name, scope as unknown as Scope<object, Model<object>>)
+    this.globalScopes.set(name, scope as unknown as Scope<object, ModelLike>)
   }
 
-  public static getGlobalScopes(): Map<string, Scope<object, Model<object>>> {
+  public static getGlobalScopes(): Map<string, Scope<object, ModelLike>> {
     return this.globalScopes
   }
 
@@ -75,12 +88,12 @@ abstract class Model<TData extends object = DataSource> {
     return database.get(this.table) as TData[]
   }
 
-  protected hasMany<TRelatedData extends object, TRelatedModel extends Model<TRelatedData>>(
+  protected hasMany<TRelatedData extends object, TRelatedModel extends KeyedModel<TRelatedData>>(
     modelClass: ModelConstructor<TRelatedData, TRelatedModel>,
     config: HasManyConfig<TData, TRelatedData>
   ): ModelCollection<TRelatedModel> {
     const relatedInstance: TRelatedModel = new modelClass()
-    const ownerKey = (config.ownerKey ?? this.primaryKey) as keyof TData
+    const ownerKey = config.ownerKey ?? this.primaryKey
     const ownerValue: TData[keyof TData] | undefined = this.attributes[ownerKey]
 
     if (ownerValue === undefined) {
@@ -95,12 +108,12 @@ abstract class Model<TData extends object = DataSource> {
     return new ModelCollection<TRelatedModel>(models)
   }
 
-  protected hasOne<TRelatedData extends object, TRelatedModel extends Model<TRelatedData>>(
+  protected hasOne<TRelatedData extends object, TRelatedModel extends KeyedModel<TRelatedData>>(
     modelClass: ModelConstructor<TRelatedData, TRelatedModel>,
     config: HasManyConfig<TData, TRelatedData>
   ): TRelatedModel | null {
     const relatedInstance: TRelatedModel = new modelClass()
-    const ownerKey = (config.ownerKey ?? this.primaryKey) as keyof TData
+    const ownerKey = config.ownerKey ?? this.primaryKey
     const ownerValue: TData[keyof TData] | undefined = this.attributes[ownerKey]
 
     if (ownerValue === undefined) return null
@@ -113,12 +126,12 @@ abstract class Model<TData extends object = DataSource> {
     return item ? new modelClass(item) : null
   }
 
-  protected belongsTo<TRelatedData extends object, TRelatedModel extends Model<TRelatedData>>(
+  protected belongsTo<TRelatedData extends object, TRelatedModel extends KeyedModel<TRelatedData>>(
     modelClass: ModelConstructor<TRelatedData, TRelatedModel>,
     config: BelongsToConfig<TData, TRelatedData>
   ): TRelatedModel | null {
     const relatedInstance: TRelatedModel = new modelClass()
-    const ownerKey = (config.ownerKey ?? relatedInstance.primaryKey) as keyof TRelatedData
+    const ownerKey = config.ownerKey ?? relatedInstance.primaryKey
     const foreignValue: TData[keyof TData] | undefined = this.attributes[config.foreignKey]
 
     if (foreignValue === undefined || foreignValue === null) {
@@ -134,15 +147,15 @@ abstract class Model<TData extends object = DataSource> {
 
   protected belongsToMany<
     TPivot extends object,
-    TPivotModel extends Model<TPivot>,
+    TPivotModel extends KeyedModel<TPivot>,
     TRelatedData extends object,
-    TRelatedModel extends Model<TRelatedData>
+    TRelatedModel extends KeyedModel<TRelatedData>
   >(
     relatedModel: ModelConstructor<TRelatedData, TRelatedModel>,
     pivotModel: ModelConstructor<TPivot, TPivotModel>,
     config: BelongsToManyConfig<TPivot>
   ): ModelCollection<TRelatedModel> {
-    const ownerValue: TData[keyof TData] | undefined = this.attributes[this.primaryKey as keyof TData]
+    const ownerValue: TData[keyof TData] | undefined = this.attributes[this.primaryKey]
 
     if (ownerValue === undefined) {
       return new ModelCollection<TRelatedModel>([])
@@ -160,7 +173,7 @@ abstract class Model<TData extends object = DataSource> {
     }
 
     const relatedInstance: TRelatedModel = new relatedModel()
-    const relatedPrimaryKey = relatedInstance.primaryKey as keyof TRelatedData
+    const relatedPrimaryKey = relatedInstance.primaryKey
 
     const models: TRelatedModel[] = relatedInstance
       .source()
@@ -170,25 +183,26 @@ abstract class Model<TData extends object = DataSource> {
     return new ModelCollection<TRelatedModel>(models)
   }
 
-  public static query<TData extends object, TModel extends Model<TData>>(
+  public static query<TData extends object, TModel extends ModelLike<TData>>(
     this: ModelConstructor<TData, TModel>
   ): QueryBuilder<TData, TModel> {
     return new QueryBuilder(this)
   }
 
-  public static find<TData extends object, TModel extends Model<TData>>(
+  public static find<TData extends object, TModel extends ModelLike<TData>>(
     this: ModelConstructor<TData, TModel>,
     id: number | string
   ): TModel | null {
     const instance: TModel = new this()
     const item: TData | undefined = instance
       .source()
-      .find((item: TData): boolean => item[instance.primaryKey as keyof TData] === id)
+      // Общая граница конструктора скрывает конкретный ключ модели.
+      .find((item: TData): boolean => item[instance.getKeyName() as keyof TData] === id)
 
     return item ? new this(item) : null
   }
 
-  public static where<TData extends object, TModel extends Model<TData>>(
+  public static where<TData extends object, TModel extends ModelLike<TData>>(
     this: ModelConstructor<TData, TModel>,
     conditions: Partial<TData>
   ): ModelCollection<TModel> {
@@ -202,7 +216,7 @@ abstract class Model<TData extends object = DataSource> {
     return new ModelCollection(items.map((item: TData) => new this(item)))
   }
 
-  public static all<TData extends object, TModel extends Model<TData>>(
+  public static all<TData extends object, TModel extends ModelLike<TData>>(
     this: ModelConstructor<TData, TModel>
   ): ModelCollection<TModel> {
     const instance: TModel = new this()
@@ -210,7 +224,7 @@ abstract class Model<TData extends object = DataSource> {
     return new ModelCollection(instance.source().map((item: TData) => new this(item)))
   }
 
-  public static first<TData extends object, TModel extends Model<TData>>(
+  public static first<TData extends object, TModel extends ModelLike<TData>>(
     this: ModelConstructor<TData, TModel>,
     conditions?: Partial<TData>
   ): TModel | null {
@@ -232,7 +246,7 @@ abstract class Model<TData extends object = DataSource> {
     return this
   }
 
-  public is(model: Model<object> | null | undefined): boolean {
+  public is(model: ModelLike | null | undefined): boolean {
     if (!model) return false
 
     return (
@@ -240,7 +254,7 @@ abstract class Model<TData extends object = DataSource> {
     )
   }
 
-  public isNot(model: Model<object> | null | undefined): boolean {
+  public isNot(model: ModelLike | null | undefined): boolean {
     return !this.is(model)
   }
 
@@ -267,12 +281,12 @@ abstract class Model<TData extends object = DataSource> {
     return this
   }
 
-  public getKeyName(): string {
+  public getKeyName(): keyof TData {
     return this.primaryKey
   }
 
-  public getKey(): unknown {
-    return this.attributes[this.primaryKey as keyof TData]
+  public getKey(): TData[keyof TData] | undefined {
+    return this.attributes[this.primaryKey]
   }
 
   public getTable(): string {
@@ -290,4 +304,13 @@ abstract class Model<TData extends object = DataSource> {
   }
 }
 
-export { Model }
+// Необязательный id допустим, но имя должно входить в ключи записи.
+// Одно ограничение { id?: unknown } пропустило бы и object с keyof object = never.
+type RowWithId<T> = 'id' extends keyof T ? { readonly id?: unknown } : never
+
+/** Стандартный ключ таблиц движка, в том числе для ещё не сохранённых записей. */
+abstract class Model<TData extends RowWithId<TData> = DataSource> extends KeyedModel<TData> {
+  protected primaryKey: keyof TData = 'id'
+}
+
+export { KeyedModel, Model }

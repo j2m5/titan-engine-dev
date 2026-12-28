@@ -47,7 +47,7 @@ class Owner extends Model<OwnerRow> {
 }
 
 class SlugOwner extends Owner {
-  protected primaryKey = 'slug'
+  protected primaryKey: keyof OwnerRow = 'slug'
 }
 
 describe('hasOne — первая связанная запись', () => {

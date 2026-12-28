@@ -26,7 +26,7 @@ const USERS: UserData[] = [
 
 class User extends Model<UserData> {
   protected table: string = 'users'
-  protected primaryKey = 'id'
+  protected primaryKey: keyof UserData = 'id'
 
   public source(): UserData[] {
     return USERS

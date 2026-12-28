@@ -1,7 +1,7 @@
 import { Object3D } from 'three'
 import { CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer'
 import { SceneObserver } from '@/core/services/SceneObserver'
-import { Model } from '@/core/framework/Memoquent/Model'
+import { ModelLike } from '@/core/framework/Memoquent/Model'
 import { Actor } from '@/core/models/Actor'
 import { ObjectLabel } from '@/core/renderables/utils/ObjectLabel'
 import { ObjectMarker } from '@/core/renderables/utils/ObjectMarker'
@@ -9,7 +9,7 @@ import { Settings } from '@/core/ports/Settings'
 
 export type MarkerShape = 'circle' | 'diamond' | 'hex'
 
-export type MarkerOptions<TModel extends Model<object> = Actor> = {
+export type MarkerOptions<TModel extends ModelLike = Actor> = {
   model: TModel
   object: Object3D
   shape: MarkerShape
