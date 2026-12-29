@@ -105,3 +105,27 @@ it.each(['conflict', 'success'])('retains the draft and a late %s through scenar
     container.remove()
   }
 })
+
+it('does not open a pending editor on return from a scenario', async () => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  const open = () => Array.from(container.querySelectorAll('button'))
+    .find(button => button.textContent?.trim() === 'Data Editor')!
+  try {
+    act(() => root.render(<HomePage />))
+    act(() => open().click())
+    act(() => scenarioContext.set(Scenarios[0]))
+    await act(async () => { await import('@/ui/editor/DataEditorModal') })
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    await act(async () => scenarioContext.set(null))
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    await act(async () => { open().click() })
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull()
+  } finally {
+    act(() => root.unmount())
+    scenarioContext.set(null)
+    container.remove()
+  }
+})

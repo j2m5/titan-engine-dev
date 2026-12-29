@@ -101,3 +101,33 @@ test('an unsuccessful scenario launch preserves unfinished JSON in the editor', 
   await expect(text).toHaveValue('{"seed":')
   await expect(page.getByRole('button', { name: 'Save to generated' })).toBeDisabled()
 })
+
+test('editor import failure leaves the menu usable and retries in the same page', async ({ page }) => {
+  const errors: string[] = []
+  let documents = 0
+  let requests = 0
+  page.on('pageerror', error => errors.push(error.message))
+  page.on('request', request => { if (request.resourceType() === 'document') documents++ })
+  await page.route('**/src/ui/editor/DataEditorModal.tsx*', route => {
+    if (++requests > 1) return route.continue()
+    return route.fulfill({ status: 503, headers: { 'Cache-Control': 'no-store' }, body: 'Temporary outage' })
+  })
+  await page.goto('/')
+  const open = page.getByRole('button', { name: 'Data Editor', exact: true })
+  const run = page.getByRole('button', { name: 'Run Luhman 16 system' })
+  const warning = page.getByRole('alert')
+  await expect(run).toBeVisible()
+  expect(requests).toBe(0)
+  await open.click()
+  await expect(warning).toContainText(/editor.*try again/i)
+  await expect(run).toBeEnabled()
+  await expect(open).toBeEnabled()
+  await open.click()
+  await expect(page.getByRole('dialog', { name: 'Data Editor' })).toBeVisible()
+  await expect(warning).toHaveCount(0)
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(run).toBeVisible()
+  expect(requests).toBe(2)
+  expect(documents).toBe(1)
+  expect(errors).toEqual([])
+})

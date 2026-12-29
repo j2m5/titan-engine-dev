@@ -1,5 +1,5 @@
 import { observer } from 'mobx-react-lite'
-import { lazy, Suspense, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import TitanTopbar from '@titanui/components/TitanTopbar'
 import TitanDivider from '@titanui/components/TitanDivider'
 import TitanCard from '@titanui/components/TitanCard'
@@ -11,9 +11,37 @@ import { engineStore } from '@/ui/mobx/EngineStore'
 import { app } from '@/config/app'
 import { getFullURL } from '@/core/helpers'
 
-const DataEditorModal = import.meta.env.DEV ? lazy(() => import('@/ui/editor/DataEditorModal')) : null
+// Keep the dynamic import itself behind DEV so it is absent from Rollup's production module graph.
+const loadEditor = import.meta.env.DEV ? () => import('@/ui/editor/DataEditorModal') : null
+type EditorComponent = typeof import('@/ui/editor/DataEditorModal').default
 
-function ScenarioMenu({ onOpenEditor }: { onOpenEditor: () => void }) {
+interface ScenarioMenuProps {
+  editor: EditorComponent | null
+  onOpenEditor: (editor: EditorComponent) => void
+}
+
+function ScenarioMenu({ editor, onOpenEditor }: ScenarioMenuProps) {
+  const [status, setStatus] = useState<'idle' | 'loading' | 'failed'>('idle')
+
+  // Only the current menu can finish an open request. A rejected lazy() would
+  // cache the failure and throw it again on every later attempt.
+  useEffect(() => {
+    if (!loadEditor || status !== 'loading') return
+
+    let active = true
+    loadEditor().then(
+      module => {
+        if (!active) return
+        setStatus('idle')
+        onOpenEditor(module.default)
+      },
+      () => {
+        if (active) setStatus('failed')
+      }
+    )
+    return () => { active = false }
+  }, [status, onOpenEditor])
+
   return (
     <>
       <TitanTopbar>
@@ -24,12 +52,22 @@ function ScenarioMenu({ onOpenEditor }: { onOpenEditor: () => void }) {
           <TitanFlex style={{ textTransform: 'uppercase' }}>{app.name}</TitanFlex>
         </TitanFlex>
 
-        {DataEditorModal && (
+        {loadEditor && (
           <TitanFlex align="center">
-            <TitanButton onClick={onOpenEditor}>Data Editor</TitanButton>
+            <TitanButton
+              disabled={status === 'loading'}
+              onClick={() => editor ? onOpenEditor(editor) : setStatus('loading')}
+            >
+              Data Editor
+            </TitanButton>
           </TitanFlex>
         )}
       </TitanTopbar>
+      {loadEditor && status === 'failed' && (
+        <div role="alert" style={{ padding: '0 10px 10px', color: '#ffac90' }}>
+          Data Editor failed to load. Select Data Editor to try again.
+        </div>
+      )}
       <TitanDivider offsetTop={0} />
       <TitanGrid min={272} gap={20}>
         {Scenarios.map((scenario: ScenarioConfig) => (
@@ -53,20 +91,20 @@ function ScenarioMenu({ onOpenEditor }: { onOpenEditor: () => void }) {
 
 const HomePage = observer(() => {
   const [editorOpen, setEditorOpen] = useState(false)
-  const [editorRequested, setEditorRequested] = useState(false)
+  const [DataEditorModal, setEditor] = useState<EditorComponent | null>(null)
+  const openEditor = useCallback((editor: EditorComponent) => {
+    setEditor(() => editor)
+    setEditorOpen(true)
+  }, [])
   const inMenu = !engineStore.scenario
 
   // Keep the draft and in-flight save together, but release the cards and previews during a scenario.
-  if (!inMenu && !editorRequested) return null
+  if (!inMenu && !DataEditorModal) return null
 
   return (
     <div className="home-page" hidden={!inMenu}>
-      {inMenu && <ScenarioMenu onOpenEditor={() => { setEditorRequested(true); setEditorOpen(true) }} />}
-      {DataEditorModal && editorRequested && (
-        <Suspense fallback={null}>
-          <DataEditorModal visible={inMenu && editorOpen} onClose={() => setEditorOpen(false)} />
-        </Suspense>
-      )}
+      {inMenu && <ScenarioMenu editor={DataEditorModal} onOpenEditor={openEditor} />}
+      {DataEditorModal && <DataEditorModal visible={inMenu && editorOpen} onClose={() => setEditorOpen(false)} />}
     </div>
   )
 })
