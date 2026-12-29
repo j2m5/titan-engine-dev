@@ -28,7 +28,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      TITAN_BROWSER_SUITE: production
+      # Проверяем dist через preview и два интерактивных сценария через Vite dev.
+      TITAN_BROWSER_SUITE: build
       REPORT_NAME: production
     steps:
       - uses: actions/checkout@v6
@@ -83,7 +84,7 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5]
     env:
-      TITAN_BROWSER_SUITE: development
+      TITAN_BROWSER_SUITE: sharded
       GPU_FILTER: --grep-invert
       REPORT_NAME: regular-${{ matrix.shard }}
     steps: &browser-steps
@@ -105,7 +106,7 @@ jobs:
       matrix:
         shard: [1, 2]
     env:
-      TITAN_BROWSER_SUITE: development
+      TITAN_BROWSER_SUITE: sharded
       GPU_FILTER: --grep
       REPORT_NAME: slow-${{ matrix.shard }}
     steps: *browser-steps

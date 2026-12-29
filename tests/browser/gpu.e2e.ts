@@ -36,6 +36,9 @@ const probes: { title: string; path: string; name: string; args?: unknown[]; tim
     path: 'atmosphere/refraction',
     name: 'checkObserverRefraction'
   },
+  // Keep the photometry checks separate from the expensive granulation filtering probe.
+  { title: 'star LOD photometry', path: 'star/lodPhotometry', name: 'checkStarLodPhotometry' },
+  { title: 'star granulation photometry', path: 'star/granulationPhotometry', name: 'checkStarGranulationPhotometry' },
   { title: 'terminal HDR output', path: 'graphic/terminalEffects', name: 'checkTerminalEffects' },
   { title: 'frame grading', path: 'graphic/grading', name: 'checkGrading' },
   { title: 'volume MSAA batch', path: 'graphic/volumeBatch', name: 'checkVolumeBatch' },
@@ -169,13 +172,11 @@ const probes: { title: string; path: string; name: string; args?: unknown[]; tim
     name: 'checkBlackHoleInsideDepth',
     args: [4]
   },
-  { title: 'star LOD photometry', path: 'star/lodPhotometry', name: 'checkStarLodPhotometry' },
   { title: 'star details through the atmosphere', path: 'star/atmosphere', name: 'checkStarAtmosphere' },
   { title: 'giant star convection and LOD', path: 'giantStar/appearance', name: 'checkGiantStar' },
   { title: 'brown dwarf weather', path: 'brownDwarf/weather', name: 'checkBrownDwarfWeather' },
   { title: 'brown dwarf LOD photometry', path: 'brownDwarf/photometry', name: 'checkBrownDwarfPhotometry' },
   { title: 'star granulation filtering', path: 'star/granulationFiltering', name: 'checkStarGranulationFiltering' },
-  { title: 'star granulation photometry', path: 'star/granulationPhotometry', name: 'checkStarGranulationPhotometry' },
   { title: 'star photosphere and spot anchors', path: 'star/photosphere', name: 'checkPhotosphere' },
   { title: 'star camera finalization', path: 'star/cameraFinalization', name: 'checkStarCameraFinalization' },
   { title: 'star prominences', path: 'star/prominences', name: 'checkStarProminences' },

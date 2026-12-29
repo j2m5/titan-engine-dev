@@ -126,15 +126,15 @@ The runner starts its own development server on port 8091 and production preview
 
 The [Pages workflow](.github/workflows/deploy.yml) runs checks in parallel. Publication requires all of them to pass.
 
-- The build job runs ESLint and `npm run build` (including both TypeScript projects). With `TITAN_BROWSER_SUITE=production`, Playwright tests the exact `dist` directory that goes to Pages.
+- The build job runs ESLint and `npm run build` (including both TypeScript projects). With `TITAN_BROWSER_SUITE=build`, Playwright tests the exact `dist` directory that goes to Pages via Vite preview. The same runner also runs the interactive scenarios in `brownDwarf.e2e.ts` against the development server.
 - Vitest splits the test files across two runners.
 - On master, a separate runner verifies the published assets with `npm run cloud:verify`. Pull requests check that the version list matches the runtime manifest in Vitest without contacting the bucket.
-- With `TITAN_BROWSER_SUITE=development`, Playwright needs only the development server. Two runners share the GPU probes tagged `@slow-gpu` and five share the remaining tests. `--fully-parallel` lets Playwright split tests within a file. Each runner still uses one worker. Each browser job keeps its own report and failure diagnostics for seven days.
+- With `TITAN_BROWSER_SUITE=sharded`, Playwright excludes the files assigned to the build job and needs only the development server. Two runners share the GPU probes tagged `@slow-gpu` and five share the remaining tests. `--fully-parallel` lets Playwright split tests within a file. Each runner still uses one worker. Each browser job keeps its own report and failure diagnostics for seven days.
 
-To reproduce a development shard in PowerShell, use its index and total from GitHub Actions. For a slow GPU shard, use `--grep` in place of `--grep-invert`. Leave `TITAN_BROWSER_SUITE` unset for the full local run.
+Leave `TITAN_BROWSER_SUITE` unset for the full local run. Use `production` for the preview checks alone or `development` for all development checks, including the interactive scenarios. To reproduce a CI shard in PowerShell, use its index and total from GitHub Actions. For a slow GPU shard, use `--grep` in place of `--grep-invert`.
 
 ```powershell
-$env:TITAN_BROWSER_SUITE = 'development'
+$env:TITAN_BROWSER_SUITE = 'sharded'
 try {
   npm run test:browser -- --fully-parallel --grep-invert '@slow-gpu' --shard=1/5
 } finally {
