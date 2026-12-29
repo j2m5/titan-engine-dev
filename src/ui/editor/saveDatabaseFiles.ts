@@ -1,4 +1,5 @@
 import type { GeneratedFile } from '@/core/framework/generation/generateDatabaseFiles'
+import type { DatabaseVersions } from '@/ui/editor/databaseVersions'
 
 /**
  * Клиент транспорта записи данных (dev-only).
@@ -14,24 +15,27 @@ import type { GeneratedFile } from '@/core/framework/generation/generateDatabase
 export interface SaveResult {
   ok: boolean
   written?: string[]
+  versions?: DatabaseVersions
+  conflicts?: string[]
   error?: string
 }
 
 export async function saveDatabaseFiles(
   files: GeneratedFile[],
+  versions: DatabaseVersions,
   route: string = '/__db/save'
 ): Promise<SaveResult> {
   try {
     const response = await fetch(route, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ files })
+      body: JSON.stringify({ files, versions })
     })
 
     const result = (await response.json()) as SaveResult
 
     if (!response.ok || !result.ok) {
-      return { ok: false, error: result.error ?? `HTTP ${response.status}` }
+      return { ok: false, error: result.error ?? `HTTP ${response.status}`, conflicts: result.conflicts }
     }
 
     return result

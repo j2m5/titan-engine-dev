@@ -7,6 +7,7 @@ import TitanFlex from '@titanui/components/TitanFlex'
 import TitanDivider from '@titanui/components/TitanDivider'
 import { TablePanel } from '@/ui/editor/TablePanel'
 import { useEditorDraft } from '@/ui/editor/useEditorDraft'
+import { databaseVersions } from '@/ui/editor/databaseVersions'
 import { editorSpecs, specByTable } from '@/ui/editor/forms/editorSpecs'
 import { database } from '@/config/database'
 import { Scenarios } from '@/config/scenarios'
@@ -25,8 +26,8 @@ const DataEditorModal: FC<Closable & { visible: boolean }> = ({ visible, onClose
     []
   )
 
-  const editor = useEditorDraft(database, scenarioRefs)
-  const { draft, validation, saving, saveStatus, save, hasFieldErrors } = editor
+  const editor = useEditorDraft(database, scenarioRefs, databaseVersions)
+  const { draft, validation, saving, saveStatus, save, hasFieldErrors, hasSaveConflict } = editor
 
   const [activeTable, setActiveTable] = useState<string>('actors')
 
@@ -42,9 +43,10 @@ const DataEditorModal: FC<Closable & { visible: boolean }> = ({ visible, onClose
   const actions = (
     <TitanFlex align="center" style={{ gap: '10px' }}>
       <span style={{ fontSize: '12px', color: validation.ok && !hasFieldErrors ? '#bbbbbb' : '#c0392b' }}>
-        {hasFieldErrors ? 'Invalid input — cannot save' : validation.ok
-          ? saveStatus || `${validation.warnings.length} warning(s)`
-          : `${validation.errors.length} error(s) — cannot save`}
+        {hasSaveConflict && <span role="alert" style={{ display: 'block', color: '#ffac90' }}>{saveStatus}</span>}
+        {hasFieldErrors ? 'Invalid input — cannot save' : !validation.ok
+          ? `${validation.errors.length} error(s) — cannot save`
+          : !hasSaveConflict && (saveStatus || `${validation.warnings.length} warning(s)`)}
       </span>
       <TitanButton onClick={save} disabled={saving || hasFieldErrors || !validation.ok}>
         {saving ? 'Saving…' : 'Save to generated'}

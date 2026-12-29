@@ -1,17 +1,23 @@
 import { expect, test } from '@playwright/test'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import type { GeneratedFile } from '@/core/framework/generation/generateDatabaseFiles'
 
 test('development editor preserves table drafts and blocks saves until JSON is valid', async ({ page }) => {
-  const saves: GeneratedFile[][] = []
+  const saves: { files: GeneratedFile[]; versions: Record<string, string> }[] = []
   // The development server can write to storage/database. Keep all edits in this browser context.
   await page.route('**/*', route => {
     const request = route.request()
     if (request.method() === 'GET') return route.continue()
     if (request.method() !== 'POST' || new URL(request.url()).pathname !== '/__db/save') return route.abort()
 
-    const { files } = request.postDataJSON() as { files: GeneratedFile[] }
-    saves.push(files)
-    return route.fulfill({ json: { ok: true, written: files.map(file => file.path) } })
+    const save = request.postDataJSON() as typeof saves[number]
+    saves.push(save)
+    const written = save.files.map(file => file.path)
+    const versions = Object.fromEntries(save.files.map(file => [
+      file.path, createHash('sha256').update(file.content).digest('hex')
+    ]))
+    return route.fulfill({ json: { ok: true, written, versions } })
   })
 
   await page.goto('/')
@@ -43,5 +49,33 @@ test('development editor preserves table drafts and blocks saves until JSON is v
   await save.click()
   await expect(page.getByText(/^Saved \d+ file/)).toBeVisible()
   expect(saves).toHaveLength(1)
-  expect(saves[0].find(file => file.path === 'storage/database/actors.ts')?.content).toContain(draft)
+  expect(saves[0].files.find(file => file.path === 'storage/database/actors.ts')?.content).toContain(draft)
+  expect(saves[0].files).toHaveLength(10)
+  for (const file of saves[0].files) {
+    expect(saves[0].versions?.[file.path], file.path).toBe(createHash('sha256').update(readFileSync(file.path)).digest('hex'))
+  }
+})
+
+test('a save conflict names changed files and leaves the draft available to copy', async ({ page }) => {
+  await page.route('**/*', route => {
+    const request = route.request()
+    if (request.method() === 'GET') return route.continue()
+    if (request.method() !== 'POST' || new URL(request.url()).pathname !== '/__db/save') return route.abort()
+    return route.fulfill({
+      status: 409,
+      json: { ok: false, error: 'Database changed on disk', conflicts: ['actors.ts', 'index.ts'] }
+    })
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Data Editor', exact: true }).click()
+  await page.locator('.titan-editor-row').first().click()
+  const text = page.locator('.titan-editor-form textarea')
+  await text.fill('Unsaved text')
+  await page.getByRole('button', { name: 'Save to generated' }).click()
+  const warning = page.getByRole('alert')
+  await expect(warning).toContainText('actors.ts')
+  await expect(warning).toContainText('index.ts')
+  await expect(warning).toContainText(/copy.*reload/i)
+  await expect(text).toHaveValue('Unsaved text')
+  await expect(text).toBeEditable()
 })

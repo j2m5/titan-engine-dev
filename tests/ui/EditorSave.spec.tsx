@@ -432,6 +432,70 @@ const JSON_DATABASE = new Map<string, unknown[]>([
     { id: 2, alias: 'blackHole', name: 'Second', data: { seed: 2 } }
   ]]
 ])
+
+function VersionedEditor({ version }: { version: string }) {
+  editor = useEditorDraft(JSON_DATABASE, [], { 'storage/database/categories.ts': version })
+  return null
+}
+
+describe('editor draft source versions', () => {
+  const path = 'storage/database/categories.ts'
+
+  it('keeps the original snapshot across a hot update, a conflict and a retry', async () => {
+    act(() => root.render(<VersionedEditor version="initial" />))
+    act(() => editor.upsert('categories', { ...editor.draft.categories[0], name: 'Local edit' }))
+    act(() => root.render(<VersionedEditor version="external" />))
+    saveSpy.mockResolvedValue({ ok: false, error: 'Changed', conflicts: ['actors.ts', 'index.ts'] })
+    await act(async () => editor.save())
+    expect(editor.saveStatus).toContain('actors.ts')
+    expect(editor.saveStatus).toContain('index.ts')
+    expect(editor.draft.categories[0].name).toBe('Local edit')
+    expect(editor.saving).toBe(false)
+    await act(async () => editor.save())
+    expect(saveSpy.mock.calls.map(([, versions]) => versions)).toEqual([{ [path]: 'initial' }, { [path]: 'initial' }])
+  })
+
+  it('adopts the saved version even if another edit made the success message obsolete', async () => {
+    act(() => root.render(<VersionedEditor version="initial" />))
+    let finish!: (result: SaveResult) => void
+    saveSpy.mockReturnValueOnce(new Promise<SaveResult>(resolve => { finish = resolve }))
+    let pending!: Promise<void>
+    act(() => { pending = editor.save() })
+    act(() => editor.upsert('categories', { ...editor.draft.categories[0], name: 'Later edit' }))
+    await act(async () => {
+      finish({ ok: true, written: [path], versions: { [path]: 'saved' } })
+      await pending
+    })
+    expect(editor.saveStatus).not.toContain('Saved')
+    saveSpy.mockResolvedValueOnce({ ok: true, written: [path], versions: { [path]: 'latest' } })
+    await act(async () => editor.save())
+    expect(saveSpy.mock.calls[1][1]).toEqual({ [path]: 'saved' })
+    const files = saveSpy.mock.calls[1][0] as GeneratedFile[]
+    expect(files.find(file => file.path === path)?.content).toContain('Later edit')
+    expect(editor.saveStatus).toContain('Saved')
+  })
+
+  it('shows conflicts even if the draft changed while saving and keeps the warning while typing', async () => {
+    act(() => root.render(<VersionedEditor version="initial" />))
+    let finish!: (result: SaveResult) => void
+    saveSpy.mockReturnValueOnce(new Promise<SaveResult>(resolve => { finish = resolve }))
+    let pending!: Promise<void>
+    act(() => { pending = editor.save() })
+    act(() => editor.upsert('categories', { ...editor.draft.categories[0], name: 'New' }))
+    await act(async () => {
+      finish({ ok: false, error: 'Changed', conflicts: ['index.ts'] })
+      await pending
+    })
+    expect(editor.saveStatus).toContain('index.ts')
+    act(() => editor.upsert('categories', { ...editor.draft.categories[0], name: 'Newer' }))
+    expect(editor.saveStatus).toContain('index.ts')
+    saveSpy.mockResolvedValueOnce({ ok: true, written: [path], versions: { [path]: 'saved' } })
+    await act(async () => editor.save())
+    expect(editor.saveStatus).toContain('Saved')
+    expect(editor.saveStatus).not.toContain('index.ts')
+  })
+})
+
 const jsonSpec: TableSpec = {
   table: 'categories', title: 'Categories', defaults: () => ({ name: 'New', data: {} }),
   listLabel: (row) => String(row.name),

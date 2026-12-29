@@ -7,6 +7,7 @@ import {
 } from '@/core/framework/validation/validateDatabase'
 import { generateDatabaseFiles } from '@/core/framework/generation/generateDatabaseFiles'
 import { saveDatabaseFiles, SaveResult } from '@/ui/editor/saveDatabaseFiles'
+import type { DatabaseVersions } from '@/ui/editor/databaseVersions'
 import type { JsonInputState } from '@/ui/editor/forms/JsonField'
 
 type TableName = keyof DatabaseSnapshot
@@ -50,6 +51,7 @@ export interface UseEditorDraft {
   validation: ValidationResult
   saving: boolean
   saveStatus: string
+  hasSaveConflict: boolean
   hasFieldErrors: boolean
   getJsonInput(table: TableName, id: number, field: string): JsonInputState | undefined
   setJsonInput(table: TableName, id: number, field: string, state: JsonInputState): void
@@ -64,13 +66,20 @@ export interface UseEditorDraft {
   save(): Promise<void>
 }
 
-export function useEditorDraft(database: ReadonlyMap<string, unknown[]>, scenarios: ScenarioRefs[]): UseEditorDraft {
+export function useEditorDraft(
+  database: ReadonlyMap<string, unknown[]>,
+  scenarios: ScenarioRefs[],
+  initialVersions: DatabaseVersions = {}
+): UseEditorDraft {
   const [draft, setDraft] = useState<DatabaseSnapshot>(() => snapshotFromDatabase(database))
+  // Как и сам черновик, его исходные версии не меняются при обновлении модулей Vite.
+  const versions = useRef(initialVersions)
   const draftRef = useRef(draft)
   const [jsonInputs, setJsonInputs] = useState<JsonInputs>({})
   const jsonInputsRef = useRef(jsonInputs)
   const [saving, setSaving] = useState(false)
   const [saveStatus, setSaveStatus] = useState('')
+  const [conflict, setConflict] = useState('')
   /**
    * Сохранение в полёте. Флаг состояния для этого не годится: второй клик до
    * перерисовки видит в замыкании ещё false — и второй набор файлов уходил
@@ -157,12 +166,18 @@ export function useEditorDraft(database: ReadonlyMap<string, unknown[]>, scenari
     inFlight.current = true
     const savedRevision = revision.current
     setSaving(true)
+    setConflict('')
     setSaveStatus('Generating & writing…')
 
     try {
       const files = generateDatabaseFiles(currentDraft, scenarios)
-      const result: SaveResult = await saveDatabaseFiles(files)
-      if (revision.current === savedRevision) {
+      const result: SaveResult = await saveDatabaseFiles(files, versions.current)
+      // Пока шёл запрос, пользователь мог продолжить ввод. Следующая запись
+      // всё равно должна опираться на только что сохранённую версию.
+      if (result.ok && result.versions) versions.current = result.versions
+      if (!result.ok && result.conflicts?.length) {
+        setConflict(`Not saved. Changed on disk: ${result.conflicts.join(', ')}. Copy your edits before reloading.`)
+      } else if (revision.current === savedRevision) {
         setSaveStatus(result.ok ? `Saved ${result.written?.length ?? 0} file(s) to database/` : `Failed: ${result.error}`)
       }
     } catch (error) {
@@ -175,5 +190,8 @@ export function useEditorDraft(database: ReadonlyMap<string, unknown[]>, scenari
     }
   }, [scenarios])
 
-  return { draft, validation, saving, saveStatus, hasFieldErrors, getJsonInput, setJsonInput, setTable, upsert, remove, nextId, save }
+  return {
+    draft, validation, saving, saveStatus: conflict || saveStatus, hasSaveConflict: Boolean(conflict),
+    hasFieldErrors, getJsonInput, setJsonInput, setTable, upsert, remove, nextId, save
+  }
 }
