@@ -41,6 +41,21 @@ test('scenario actions remain reachable in narrow windows at full time speed', a
 
   for (const width of [1280, 901, 768, 640, 601, 390, 320]) {
     await page.setViewportSize({ width, height: 480 })
+    // Sample the dates synchronously so the test is independent of the current
+    // month and frame rate. Restore the text before React renders the next tick.
+    const positions = await faster.evaluate(button => {
+      const date = document.querySelector('.simulation-date')!.firstChild!
+      const original = date.nodeValue
+      try {
+        return ['1 Jan, 2027', '28 May, 2027', '28 May, 100000'].map(label => {
+          date.nodeValue = label
+          return button.getBoundingClientRect().x
+        })
+      } finally {
+        date.nodeValue = original
+      }
+    })
+    expect(new Set(positions).size, `Faster moved at ${width}px: ${positions.join(', ')}`).toBe(1)
     const blocked = await page.locator('.titan-topbar button').evaluateAll(buttons => buttons.filter(button => {
       const { x, y, width, height } = button.getBoundingClientRect()
       const hit = document.elementFromPoint(x + width / 2, y + height / 2)

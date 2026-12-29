@@ -150,8 +150,9 @@ body {
     white-space: nowrap;
   }
 
-  // Год может расти при ускорении. Резервируем место, но не обрезаем дату.
-  .simulation-date { min-width: 110px; }
+  // При ускорении даты сменяются каждый кадр. Места хватает на «28 May, 100000»,
+  // чтобы месяц и длина года не сдвигали кнопки под курсором.
+  .simulation-date { min-width: 140px; }
   .simulation-time { min-width: 75px; }
   .time-rate { min-width: 125px; }
 
@@ -175,8 +176,9 @@ body {
     --bar-height: 110px;
     .time-speed {
       display: grid;
+      width: min(100%, 300px);
       grid-template-columns: auto auto auto;
-      gap: 0 10px;
+      gap: 0 8px;
       font-size: 15px;
     }
     .simulation-date, .simulation-time, .time-rate { min-width: 0; }
