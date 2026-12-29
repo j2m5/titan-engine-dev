@@ -169,5 +169,7 @@ export const Actors: IActor[] = [
   { id: 165, categoryId: 8, parentId: 164, name: "WD 0806−661 B", description: "Спутник класса Y планетной массы. Проекция расстояния до белого карлика составляет около 2500 а.е. Круговая орбита и вращение заданы для симуляции.", color: "#a7e4f2" },
   { id: 166, categoryId: 3, parentId: 162, name: "Gliese 758 A", description: "Звезда главной последовательности HD 182488, немного холоднее Солнца.", color: "#ffdfb4" },
   { id: 167, categoryId: 9, parentId: 164, name: "WD 0806−661", description: "Белый карлик с атмосферой, в которой преобладает гелий.", color: "#b8d5ff" },
-  { id: 168, categoryId: 13, parentId: 4, name: "1P/Halley", description: "Периодическая комета Галлея. Движется по вытянутой ретроградной орбите вокруг Солнца.", color: "#9de6ea" }
+  { id: 168, categoryId: 13, parentId: 4, name: "1P/Halley", description: "Периодическая комета Галлея. Движется по вытянутой ретроградной орбите вокруг Солнца.", color: "#9de6ea" },
+  { id: 169, categoryId: 5, parentId: 14, name: "Pluto", description: "", color: "#ffffff" },
+  { id: 170, categoryId: 5, parentId: 36, name: "Triton", description: "", color: "#ffffff" }
 ]

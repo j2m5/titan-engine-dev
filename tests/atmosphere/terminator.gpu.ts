@@ -6,10 +6,13 @@ import { RenderingObjects } from '@storage/database'
 import { createAtmosphereUniforms, type AtmosphereConfig } from '@/core/renderables/Atmosphere/AtmosphereConfig'
 import { AtmosphereLUTGenerator } from '@/core/renderables/Atmosphere/AtmosphereLUTGenerator'
 import { createParametricAtmosphereShader } from '@/core/renderables/Atmosphere/atmosphereParametric'
+import { adjustAtmosphereForTerrainFloor } from '@/core/renderables/Atmosphere/terrainFloorAdjust'
+import { checkIcyLimb } from './icyLimb.gpu'
 
 const atmospheres = {
   giants: [['Neptune', 52], ['Uranus', 51], ['Darkness', 91]],
-  terrestrial: [['Venus', 46], ['Earth', 47]]
+  terrestrial: [['Venus', 46], ['Earth', 47]],
+  icy: [['Pluto', 169], ['Triton', 170]]
 } as const
 export type TerminatorGroup = keyof typeof atmospheres
 
@@ -37,8 +40,11 @@ export function checkAtmosphereTerminator(group?: TerminatorGroup): Array<{ name
   }
   try {
     for (const [name, actorId] of bodies) {
-      const config = RenderingObjects.find(row => row.actorId === actorId)!.data as unknown as AtmosphereConfig
+      const raw = RenderingObjects.find(row => row.actorId === actorId)!.data as unknown as AtmosphereConfig
+      const icy = atmospheres.icy.some(([, id]) => id === actorId)
+      const config = icy ? adjustAtmosphereForTerrainFloor(raw, raw.terrainFloorMeters ?? 0) : raw
       const lut = generator.generate(config)
+      if (icy) checkIcyLimb(renderer, name, raw.bottomRadius, config, lut)
       const material = new RawShaderMaterial({
         glslVersion: GLSL3, depthTest: false, depthWrite: false, blending: NoBlending,
         uniforms: {
@@ -56,7 +62,11 @@ export function checkAtmosphereTerminator(group?: TerminatorGroup): Array<{ name
           void main() {
             AtmosphereParameters atm = buildAtmosphere();
             float muS = mix(-0.1, 0.1, (gl_FragCoord.x - 0.5) / 127.0);
-            if (gl_FragCoord.x < 1.0) muS = -0.8;
+            // С касательной у поверхности виден верх оболочки на угол dip
+            // дальше горизонта, а оттуда Солнце видно ещё на dip дальше.
+            float dip = acos(atm.bottom_radius / atm.top_radius);
+            if (gl_FragCoord.x < 2.0) muS = -0.8;
+            if (gl_FragCoord.x < 1.0) muS = -max(0.8, sin(min(1.5707963, 2.0 * dip + 0.02)));
             if (gl_FragCoord.x > 127.0) muS = 0.8;
             vec3 sun = vec3(sqrt(1.0 - muS * muS), 0.0, muS);
             bool fromSpace = gl_FragCoord.y < 2.0;
@@ -100,6 +110,11 @@ export function checkAtmosphereTerminator(group?: TerminatorGroup): Array<{ name
         if (peak < 1e-3) throw new Error(`${name}: empty LUT or unrendered probe`)
         if (maxRelativeError > 0.02) throw new Error(`${name}: radiance to boundary differs from sky by ${(maxRelativeError * 100).toFixed(2)}% (limit 2%)`)
         if (nightRadiance > 1e-5) throw new Error(`${name}: unlit atmosphere glows: ${nightRadiance}`)
+        // При muS = −0.8 луч над Плутоном выходит из тени на высоте ~147 км.
+        const twilight = 4 * (2 * width + 1)
+        if (name === 'Pluto' && !(pixels[twilight + 2] > Math.max(1e-5, 2 * pixels[twilight]))) {
+          throw new Error('Pluto: missing blue twilight high above the horizon')
+        }
         // Проверяем и короткие сегменты у грунта на закате: здесь вычитаются
         // близкие LUT-сэмплы, а старый hack скрывал весь вклад Ми при mu_s < 0.
         for (const fraction of [0.001, 0.01, 0.25, 0.75]) {

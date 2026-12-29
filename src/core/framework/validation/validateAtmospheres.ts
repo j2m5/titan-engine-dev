@@ -70,6 +70,15 @@ export function checkAtmosphereShapes(
       }
     }
 
+    const spacing = row.data.hazeLayerSpacingKm
+    if (spacing !== undefined) {
+      const { bottomRadius, topRadius } = row.data
+      if (typeof spacing !== 'number' || !Number.isFinite(spacing) || spacing <= 0 ||
+          (typeof topRadius === 'number' && typeof bottomRadius === 'number' && spacing > topRadius - bottomRadius)) {
+        bad('hazeLayerSpacingKm', 'must be positive and fit within the atmosphere')
+      }
+    }
+
     const scat = row.data.mieScattering
     const ext = row.data.mieExtinction
     if (Array.isArray(scat) && Array.isArray(ext) && scat.length === 3 && ext.length === 3) {

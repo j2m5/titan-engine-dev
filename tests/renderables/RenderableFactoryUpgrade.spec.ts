@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LOD, Quaternion, Texture, Vector3 } from 'three'
 import { Actor } from '@/core/models/Actor'
+import { disposeSceneTree } from '@/core/lifecycle/disposeSceneTree'
 import { RenderableFactory } from '@/core/renderables/RenderableFactory'
 import { AtmosphereRegistry } from '@/core/services/AtmosphereRegistry'
 import { DepthVolumeRegistry } from '@/core/services/DepthVolumeRegistry'
@@ -49,11 +50,11 @@ function flatMap(): HeightMapData {
   return { width: 4, height: 2, minMeters: 0, maxMeters: 1000, data: new Uint16Array(8).fill(32768) }
 }
 
-function makeFactory(): RenderableFactory {
+function makeFactory(volumes = new DepthVolumeRegistry()): RenderableFactory {
   const renderer = { domElement: { width: 1920, height: 1080 }, extensions: { has: () => false } }
   const resourceObserver = { textureOf: vi.fn(() => null) }
 
-  return new RenderableFactory(renderer as never, resourceObserver as never, new AtmosphereRegistry(), new DepthVolumeRegistry())
+  return new RenderableFactory(renderer as never, resourceObserver as never, new AtmosphereRegistry(), volumes)
 }
 
 /** Путь ресурса тела по типу — тот же джойн, которым его резолвят материалы. */
@@ -85,6 +86,36 @@ afterEach(() => {
 })
 
 describe('RenderableFactory: затмения', () => {
+  it('сияния четырёх галилеевых лун переживают смену рельефа и уходят вместе со сценой', () => {
+    const volumes = new DepthVolumeRegistry()
+    const builder = makeFactory(volumes)
+    const control = builder.make(moon)
+    expect(volumes.size).toBe(0)
+    const bodies = [20, 21, 22, 23].map(id => {
+      const body = Actor.find(id)!
+      seedTexture(pathOf(body, 'diffuse'))
+      return builder.make(body) as DynamicNode
+    })
+    try {
+      expect(volumes.size).toBe(4)
+      for (const body of bodies) {
+        const volume = volumes.volumes().find(v => v.parent === body.renderable)
+        expect(volume).toBeDefined()
+        heightFieldStorage['maps'].set(heightPathOf(body.model)!, flatMap())
+        expect(builder.upgradePlanetToTerrain(body)).toBe(true)
+        expect(volume!.parent).toBe(body.renderable)
+        expect(builder.downgradeTerrainToPlanet(body)).toBe(true)
+        expect(volume!.parent).toBe(body.renderable)
+        expect(volumes.volumes()).toContain(volume)
+        expect(volumes.size).toBe(4)
+      }
+    } finally {
+      disposeSceneTree(control)
+      bodies.forEach(disposeSceneTree)
+    }
+    expect(volumes.size).toBe(0)
+  })
+
   it('планета регистрируется в EclipseSystem своим узлом', () => {
     const spy = vi.spyOn(factory.eclipses, 'register')
 

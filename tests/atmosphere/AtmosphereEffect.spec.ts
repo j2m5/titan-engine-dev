@@ -55,6 +55,23 @@ const renderer = {} as WebGLRenderer
 const buffer = {} as WebGLRenderTarget
 
 describe('AtmosphereEffect', () => {
+  it('привязывает слои к датуму Плутона и убирает их при смене атмосферы', () => {
+    const registry = new AtmosphereRegistry()
+    const ice = entry(169, new Vector3(0, 0, -4000), 1179, 1528)
+    ice.config.terrainFloorMeters = -9300
+    ice.config.hazeLayerSpacingKm = 12
+    registry.register(ice)
+    const effect = new AtmosphereEffect(cameraAtOrigin(), registry)
+    effect.update(renderer, buffer)
+    const layers = () => effect.uniforms.get(slotUniformName(0, 'hazeLayers'))?.value.toArray()
+    expect(layers()).toEqual([1188.3, 12])
+    registry.unregister(ice.actorId)
+    registry.register(entry(170, new Vector3(0, 0, -5000), 1352, 1492))
+    effect.update(renderer, buffer)
+    expect(layers()).toEqual([0, 0])
+    effect.dispose()
+  })
+
   it('меняет градиент дымки при смене сезона в системе полюса тела', () => {
     const registry = new AtmosphereRegistry()
     const body = entry(53, new Vector3(0, 0, -18000), 2575, 2875)
@@ -298,6 +315,22 @@ describe('AtmosphereEffect', () => {
     expect(effect.uniforms.get('uCount')!.value).toBe(ATMOSPHERE_SLOTS)
     expect(warn).toHaveBeenCalledTimes(1)
     warn.mockRestore()
+  })
+
+  it('с орбиты Тритона далёкие оболочки меньше полупикселя не занимают слоты до увеличения', () => {
+    const registry = new AtmosphereRegistry()
+    registry.register(entry(170, new Vector3(0, 0, -4500), 1352, 1492))
+    registry.register(entry(52, new Vector3(0, 0, -355000), 24622, 25000))
+    registry.register(entry(49, new Vector3(0, 0, -4e9), 69911, 70100))
+    registry.register(entry(50, new Vector3(0, 0, -4.5e9), 58232, 58632))
+    const camera = cameraAtOrigin()
+    const frame = () => captureAtmosphereFrame(camera, registry, 1, 0, 800)
+    expect(frame().slots.map(slot => slot.entry.actorId)).toEqual([52, 170])
+    expect(frame().dropped).toHaveLength(0)
+    camera.zoom = 100
+    camera.updateProjectionMatrix()
+    expect(frame().slots.map(slot => slot.entry.actorId)).toEqual([49, 52, 170])
+    expect(frame().dropped.map(body => body.actorId)).toEqual([50])
   })
 
   it('пустые слоты не держат LUT ушедшего сценария', () => {

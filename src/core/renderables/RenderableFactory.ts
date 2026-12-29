@@ -26,6 +26,8 @@ import { terrainHeightFieldFor } from '@/core/terrain/TerrainHeightField'
 import { midbandParamsOf } from '@/core/terrain/midbandParams'
 import { heightPathOf } from '@/core/terrain/heightPath'
 import { BrunetonAtmosphere } from '@/core/renderables/Atmosphere/BrunetonAtmosphere'
+import { Exosphere } from '@/core/renderables/Atmosphere/Exosphere'
+import { resolveExosphere } from '@/core/renderables/Atmosphere/exosphereProfiles'
 import { Ring } from '@/core/renderables/Ring'
 import { AsteroidRingSystem } from '@/core/renderables/DetailedRingStreamingSystem'
 import { shapeModelStorage } from '@/core/renderables/DetailedRingStreamingSystem/archetypes/ShapeModelStorage'
@@ -421,6 +423,9 @@ class RenderableFactory {
     // наблюдателя — ПОСЛЕ него в том же кадре: без копии новая поверхность
     // кадр рисовалась бы неповёрнутой
     next.quaternion.copy(previous.quaternion)
+    // Сохраняем единственный объём и его регистрацию при смене геометрии.
+    const exosphere = previous.children.find(child => child instanceof Exosphere)
+    if (exosphere) next.add(exosphere)
     lod.remove(previous)
     lod.levels[0].object = next
     lod.add(next)
@@ -583,6 +588,10 @@ class RenderableFactory {
     const paths = new Map<number, string>()
     for (const resource of actor.resources) paths.set(resource.getAttribute('id')!, resource.getAttribute('path')!)
     const data = readRenderingData<IPlanetRenderingObject>(actor)
+    const exosphere = resolveExosphere(data?.exosphere)
+    if (exosphere) {
+      lodl1.add(new Exosphere(actor.physicalObject!.getAttribute('radius')!, exosphere, this.depthVolumeRegistry))
+    }
     const descriptor = resolveSceneClouds(actor.getAttribute('id')!, data?.clouds, new Set(paths.keys()))
     if (
       descriptor.far !== null ||

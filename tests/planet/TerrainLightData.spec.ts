@@ -1,9 +1,7 @@
 import { RenderingObjects } from '@storage/database'
-import { IRenderingObject } from '@/core/models/types'
 
-/** Страж данных арки «Свет»: сегодня вакуумный — ручки глобальные, первая правка БД владельца его разбудит. */
 describe('Данные света суши', () => {
-  it('ручки света и steepTint в БД не проставлены — дефолты живут в резолверах', () => {
+  it('только у Плутона и Тритона ослаблен небесный свет, остальные параметры берутся из пресетов', () => {
     const keys = [
       'terrainOcclusionDirect',
       'skyAmbientStrength',
@@ -12,9 +10,12 @@ describe('Данные света суши', () => {
       'terrainShadowSoftness',
       'iceGlintStrength'
     ]
-    const withLight = RenderingObjects.filter((row: IRenderingObject): boolean =>
-      keys.some((key: string): boolean => (row.data as Record<string, unknown> | undefined)?.[key] !== undefined)
+    const overrides = RenderingObjects.flatMap(({ actorId, data }) =>
+      keys.filter(key => data[key] !== undefined).map(key => [actorId, key, data[key]])
     )
-    expect(withLight).toEqual([])
+    expect(overrides).toEqual([
+      [14, 'skyAmbientStrength', 0.035],
+      [36, 'skyAmbientStrength', 0.018]
+    ])
   })
 })

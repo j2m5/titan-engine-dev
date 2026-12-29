@@ -1,18 +1,55 @@
 import { describe, expect, it } from 'vitest'
-import { Vector3 } from 'three'
+import { PerspectiveCamera, Vector3 } from 'three'
+import { AU } from '@/core/constants'
+import { eclipseLightCpu } from '@/core/eclipse/eclipseMath'
+import { KeplerianModel } from '@/core/libs/KeplerianModel'
 import { Scenarios } from '@/config/scenarios'
 import { Actor } from '@/core/models/Actor'
 import { midbandParamsOf } from '@/core/terrain/midbandParams'
 import { basinBands, sampleBasins } from '@/core/terrain/proceduralBasins'
 import { terrainClassOf } from '@/core/terrain/terrainClass'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
-import { coursePose, flightSurface, routes } from './flightCourse'
+import { atmospherePose, atmosphereViews, coursePose, flightSurface, routes } from './flightCourse'
 
 const meter = toThreeJSUnits(0.001)
 const ground = (dir: Vector3) => (1735970 + 500 * dir.y - 20 * dir.x) * meter
 const altitude = (p: Vector3) => (p.length() - ground(p.clone().normalize())) / meter
 
 describe('Interactive terrain flight', () => {
+  it('frames both haze crescents and the four Galilean auroras in Jupiter’s shadow', () => {
+    expect(atmosphereViews.map(view => view.id)).toEqual([
+      'pluto/haze', 'triton/haze', 'io/aurora', 'europa/aurora', 'ganymede/aurora', 'callisto/aurora'
+    ])
+    const jupiter = Actor.find(10)!
+    const sun = Actor.find(4)!
+    for (const view of atmosphereViews) {
+      const body = Actor.query().where({ name: view.body }).first()!
+      const radius = body.physicalObject!.getAttribute('radius')!
+      const center = new Vector3(1100, 3, 900)
+      for (const aspect of [0.55, 1.6]) {
+        const camera = new PerspectiveCamera(50, aspect)
+        const { eye, up } = atmospherePose(view, center, radius, camera)
+        const offset = eye.sub(center)
+        const phase = offset.angleTo(center.clone().negate()) * 180 / Math.PI
+        expect(phase).toBeCloseTo(view.phase, 6)
+        expect(up.dot(offset)).toBeCloseTo(0, 6)
+        const extent = Math.asin(toThreeJSUnits(radius) / offset.length())
+        expect(extent).toBeLessThan(Math.atan(Math.tan(25 * Math.PI / 180) * Math.min(aspect, 1)))
+      }
+      if (view.id.endsWith('/haze')) {
+        expect(view.phase).toBeGreaterThan(145)
+        continue
+      }
+      const position = (model: Actor) => new KeplerianModel(model).getStateByEpoch(view.epoch).position.multiplyScalar(AU)
+      const moon = position(body)
+      const star = position(sun).sub(position(jupiter)).sub(moon)
+      // Уменьшаем диск Юпитера на радиус спутника, чтобы проверить запас по краю тени.
+      expect(eclipseLightCpu([0, 0, 0], star.toArray(), sun.physicalObject!.getAttribute('radius')!, [{
+        center: moon.negate().toArray(), radius: jupiter.physicalObject!.getAttribute('radius')! - radius
+      }]), view.id).toEqual([0, 0, 0])
+    }
+  })
+
   it.each([
     ['Earth', 'earth', 1], ['Yavin IV', 'yavin-iv', 80], ['Titan', 'titan', 1]
   ] as const)('starts %s flights above the liquid surface in the correct system', (body, key, rootId) => {

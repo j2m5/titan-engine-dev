@@ -1026,6 +1026,17 @@ export const atmosphereShader = /* glsl */ `
   #ifdef COMBINED_SCATTERING_TEXTURES
   vec3 GetExtrapolatedSingleMieScattering(
       IN(AtmosphereParameters) atmosphere, IN(vec4) scattering) {
+    // У Плутона и Тритона вклад Рэлея меньше 1% от Ми. На краю диска
+    // разность слабых RGB-сэмплов теряет каналы вплоть до нуля. Для тонкой
+    // дымки (вертикальная оптическая толщина βH < 0.02) берём спектр
+    // однократного рассеяния в первом приближении. Интенсивность красного
+    // канала Ми LUT хранит напрямую в альфе, в том числе для коротких лучей.
+    Number inverse_height = -atmosphere.mie_density.layers[1].exp_scale;
+    if (all(lessThan(atmosphere.rayleigh_scattering, 0.01 * atmosphere.mie_scattering)) &&
+        all(lessThan(atmosphere.mie_extinction, vec3(0.02 * inverse_height)))) {
+      vec3 spectrum = atmosphere.mie_scattering * atmosphere.solar_irradiance;
+      return scattering.a > 0.0 && spectrum.r > 0.0 ? scattering.a * (spectrum / spectrum.r) : vec3(0.0);
+    }
     // Инвертированное условие ловит и NaN: NaN <= 0.0 == false пропускал бы
     // отравленный сэмпл в деление ниже, !(NaN > 0.0) == true — гасит в ноль.
     if (!(scattering.r > 0.0)) {

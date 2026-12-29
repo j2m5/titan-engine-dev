@@ -28,6 +28,7 @@ const probes: { title: string; path: string; name: string; args?: unknown[]; tim
     timeout: 600_000
   },
   terminatorProbe('terrestrial'),
+  terminatorProbe('icy'),
   { title: 'boulder shadow filtering', path: 'terrain/boulderShadows', name: 'checkBoulderShadowFiltering' },
   { title: 'boulder linear shadow depth', path: 'terrain/boulderShadows', name: 'checkBoulderShadowDepth' },
   { title: 'atmosphere output', path: 'graphic/atmosphereOutput', name: 'checkAtmosphereOutput' },
@@ -155,6 +156,7 @@ const probes: { title: string; path: string; name: string; args?: unknown[]; tim
   { title: 'nebula incremental baking', path: 'nebula/rendering', name: 'checkNebulaIncrementalBaking' },
   { title: 'Titan haze horizon', path: 'atmosphere/terrainHorizon', name: 'checkTerrainHorizon', args: [true] },
   { title: 'atmosphere sky visibility', path: 'atmosphere/skyVisibility', name: 'checkAtmosphereSkyVisibility' },
+  { title: 'Galilean exospheres in eclipse', path: 'atmosphere/exosphere', name: 'checkGalileanExospheres' },
   {
     title: 'black hole depth (0 samples)',
     path: 'blackHole/insideDepth',

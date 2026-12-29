@@ -9,7 +9,10 @@ import { engineStore } from '@/ui/mobx/EngineStore'
 import { settingsStore } from '@/ui/mobx/SettingsStore'
 import { iceGroups, iceNames, iceSites } from './iceSites'
 import { proceduralNames, proceduralSites } from './proceduralSites'
-import { coursePose, flightSurface, routes, slug, worlds, type Route } from './flightCourse'
+import { atmospherePose, atmosphereViews, coursePose, flightSurface, routes as surfaceRoutes, slug, worlds } from './flightCourse'
+
+const routes = [...surfaceRoutes, ...atmosphereViews]
+type Route = typeof routes[number]
 
 const meter = toThreeJSUnits(0.001)
 const frame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve))
@@ -203,12 +206,29 @@ async function start() {
     await frame()
     if (ticket !== generation) return
 
-    // Сначала обычный подлёт, чтобы движок запросил высоты и материалы.
     const matches = (object: Object3D) => object.model?.getAttribute('name') === route.body
     const object = observer.objects.find(matches)
     const radius = object?.model?.physicalObject?.getAttribute('radius')
     if (!object || !radius) throw new Error('Тело не найдено в текущей сцене.')
     const center = object.getWorldPosition(new Vector3())
+    const showView = () => {
+      displayTelemetry(performance.now())
+      node('loading').hidden = true
+      document.title = worlds[route.body] + ' · ' + route.label + ' · Titan Engine'
+    }
+    if ('phase' in route) {
+      // Орбитальный вид не требует загрузки рельефа или подлёта к поверхности.
+      const { eye, up } = atmospherePose(route, center, radius, camera)
+      setPose(eye, center, up)
+      teleport()
+      await frame()
+      if (ticket !== generation) return
+      freeFlight()
+      showView()
+      return
+    }
+
+    // Сначала обычный подлёт, чтобы движок запросил высоты и материалы.
     const eye = center.clone().multiplyScalar(-1).setLength(toThreeJSUnits(radius + 40)).add(center)
     setPose(eye, center, new Vector3(0, 1, 0))
     teleport()
@@ -250,9 +270,7 @@ async function start() {
           node('autopilot').hidden = false
           node('pause').textContent = 'Пауза'
         } else freeFlight()
-        displayTelemetry(performance.now())
-        node('loading').hidden = true
-        document.title = worlds[route.body] + ' · ' + route.label + ' · Titan Engine'
+        showView()
         return
       }
       if (performance.now() - startTime > 90000) throw new Error('Не удалось загрузить рельеф. Проверьте локальные карты высот.')

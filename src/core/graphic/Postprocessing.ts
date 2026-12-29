@@ -343,7 +343,9 @@ class Postprocessing {
     this.scene.updateMatrixWorld(true)
     this.camera.updateMatrixWorld(true)
     if (delta > 0) this.airPhase = (this.airPhase + delta * 0.37) % (2 * Math.PI)
-    return captureAtmosphereFrame(this.camera, this.atmosphereRegistry, ++this.serial, this.airPhase)
+    return captureAtmosphereFrame(
+      this.camera, this.atmosphereRegistry, ++this.serial, this.airPhase, this.renderer.domElement?.height
+    )
   }
 
   public render(delta?: number, cloudSampling: CloudSampling = 'temporal', frame?: AtmosphereFrameSnapshot): void {

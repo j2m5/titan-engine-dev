@@ -1,4 +1,4 @@
-import { volumeFragment, volumeVertex } from './comaShader'
+import { volumeFragment, volumeVertex } from '../utils/volumeShader'
 
 // Перекрывающиеся трёхмерные распределения в касательной системе потока.
 // Можно смотреть вдоль хвоста или пересекать его без поворота геометрии к глазу.
@@ -47,6 +47,7 @@ export const tailVertex = /* glsl */ `
 
 export const tailFragment = /* glsl */ `
   ${volumeFragment}
+  uniform float uActivity;
   ${frame}
 
   // Аппроксимация интеграла нормального распределения.

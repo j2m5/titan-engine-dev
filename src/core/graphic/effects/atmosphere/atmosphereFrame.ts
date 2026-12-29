@@ -37,7 +37,8 @@ export function captureAtmosphereFrame(
   camera: PerspectiveCamera,
   registry: AtmosphereRegistry,
   serial: number,
-  airPhase = 0
+  airPhase = 0,
+  viewportHeight = 0
 ): AtmosphereFrameSnapshot {
   const cameraWorld = new Vector3().setFromMatrixPosition(camera.matrixWorld)
   const frustum = new Frustum().setFromProjectionMatrix(
@@ -73,7 +74,11 @@ export function captureAtmosphereFrame(
         sunDirection: entry.eclipse?.binary ? entry.eclipse.star.clone().normalize() : centerWorld.negate().normalize()
       }
     })
-  const { chosen, dropped } = orderSlots(items, ATMOSPHERE_SLOTS, 1e-5)
+  // Диск меньше полупикселя в диаметре уже отображается точкой. Порог
+  // учитывает увеличение камеры и разрешение в том числе при съёмке.
+  const focalPixels = 0.5 * viewportHeight * camera.projectionMatrix.elements[5]
+  const minAngular = focalPixels > 0 ? 0.25 / focalPixels : 1e-5
+  const { chosen, dropped } = orderSlots(items, ATMOSPHERE_SLOTS, minAngular)
   const slots = chosen.map(({ entry }, index) => {
     const item = items.find((item) => item.entry === entry)!
     return Object.freeze({

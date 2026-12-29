@@ -1,7 +1,7 @@
 import { giantExtinctionPerKm } from '@/core/clouds/giantOptics'
 import type { GiantView } from '@/core/graphic/clouds/giantView'
 import { BlendFunction, Effect, EffectAttribute, EffectPass } from 'postprocessing'
-import { DataTexture, PerspectiveCamera, Uniform, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget } from 'three'
+import { DataTexture, PerspectiveCamera, Uniform, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget } from 'three'
 import { SpaceScale } from '@/core/constants'
 import { MAX_OCCLUDERS } from '@/core/eclipse/eclipseMath'
 import { applyBinarySunUniforms, createBinarySunUniforms } from '@/core/eclipse/eclipseUniforms'
@@ -111,6 +111,7 @@ export class AtmosphereEffect extends Effect {
       uniforms.set(slotUniformName(i, 'center'), new Uniform(new Vector3()))
       uniforms.set(slotUniformName(i, 'figure'), new Uniform(new Vector4(0, 0, 0, 1)))
       uniforms.set(slotUniformName(i, 'hazePole'), new Uniform(new Vector4(0, 0, 0, 0)))
+      uniforms.set(slotUniformName(i, 'hazeLayers'), new Uniform(new Vector2()))
       uniforms.set(slotUniformName(i, 'sunDir'), new Uniform(new Vector3(0, 0, 1)))
       uniforms.set(slotUniformName(i, 'exposure'), new Uniform(1))
       uniforms.set(slotUniformName(i, 'hdrKnee'), new Uniform(1))
@@ -178,7 +179,7 @@ export class AtmosphereEffect extends Effect {
     this.uniforms.get('uProjectionInverse')!.value = camera.projectionMatrixInverse
     this.uniforms.get('uLogFarFactor')!.value = Math.log2(camera.far + 1)
 
-    const snapshot = this.frame ?? captureAtmosphereFrame(camera, this.registry, ++this.standaloneSerial)
+    const snapshot = this.frame ?? captureAtmosphereFrame(camera, this.registry, ++this.standaloneSerial, 0, inputBuffer.height)
     const valid = snapshot.slots.every(
       (slot) =>
         slot.entry.ready &&
@@ -285,6 +286,10 @@ export class AtmosphereEffect extends Effect {
     const hazePole = u('hazePole').value as Vector4
     if (item.hazePole) hazePole.copy(item.hazePole)
     else hazePole.set(0, 0, 0, 0)
+    const layers = u('hazeLayers').value as Vector2
+    // У рельефа bottomRadius уже опущен до дна впадин. Высоты слоёв отсчитываем от среднего радиуса.
+    if (c.hazeLayerSpacingKm) layers.set(c.bottomRadius - Math.min(c.terrainFloorMeters ?? 0, 0) / 1000, c.hazeLayerSpacingKm)
+    else layers.set(0, 0)
     u('exposure').value = c.exposure ?? 10
     // Колено ниже нуля инвертировало бы избыток над 1.0 (потемнение вместо сжатия)
     u('hdrKnee').value = Math.max(0, c.hdrKnee ?? 1)

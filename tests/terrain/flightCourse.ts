@@ -1,4 +1,4 @@
-import { Vector3 } from 'three'
+import { type PerspectiveCamera, Vector3 } from 'three'
 import type { TerrainHeightField } from '@/core/terrain/TerrainHeightField'
 import { waterRegion } from '@/core/terrain/waterRegions'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
@@ -31,6 +31,33 @@ type Camera =
   | { back: number; pitch?: never; duration?: never; approach?: never }
 
 export type Route = Camera & { id: string; label: string; body: Body; rootId?: number; epoch: number; site: Site; height: number }
+
+type AtmosphereView = Pick<Route, 'id' | 'label' | 'body' | 'rootId' | 'epoch'> & {
+  phase: number
+  tilt?: number
+  duration?: never
+}
+
+// Фазы в градусах. Даты затмений рассчитаны по кеплеровым орбитам из каталога движка.
+export const atmosphereViews: AtmosphereView[] = [
+  { body: 'Pluto', id: 'pluto/haze', label: 'Голубая дымка', epoch: 2451545, phase: 160 },
+  { body: 'Triton', id: 'triton/haze', label: 'Дымка', epoch: 2451545, phase: 154 },
+  { body: 'Io', id: 'io/aurora', label: 'Сияние в затмении', epoch: 2451546.70213, phase: 12 },
+  { body: 'Europa', id: 'europa/aurora', label: 'Сияние в затмении', epoch: 2451546.8852, phase: 20 },
+  { body: 'Ganymede', id: 'ganymede/aurora', label: 'Полярные овалы', epoch: 2452139.39648, phase: 34, tilt: 42 },
+  { body: 'Callisto', id: 'callisto/aurora', label: 'Сияние в затмении', epoch: 2452356.91714, phase: 24 }
+]
+
+export function atmospherePose(view: AtmosphereView, center: Vector3, radiusKm: number, camera: PerspectiveCamera) {
+  const sun = center.clone().negate().normalize()
+  const side = sun.clone().cross(new Vector3(0, 1, 0)).normalize().applyAxisAngle(sun, (view.tilt ?? 0) * rad)
+  const up = side.cross(sun).normalize()
+  // Диск занимает две трети меньшего измерения кадра, вокруг остаётся место для дымки.
+  const projection = camera.projectionMatrix.elements
+  const range = toThreeJSUnits(radiusKm) * Math.hypot(1, 1.5 * Math.max(projection[0], projection[5]))
+  const eye = center.clone().addScaledVector(sun.applyAxisAngle(up, -view.phase * rad), range)
+  return { eye, up }
+}
 
 function localViews(body: Body, hills: Site, plain: Site, wall?: Site): Route[] {
   const view = (key: string, label: string, site: Site, height: number, pitch: number) => ({

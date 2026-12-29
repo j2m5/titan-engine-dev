@@ -108,6 +108,7 @@ export function buildSlotGlsl(i: number): string {
   uniform vec3 ${u('center')};
   uniform vec4 ${u('figure')};
   uniform vec4 ${u('hazePole')};
+  uniform vec2 ${u('hazeLayers')};
   uniform vec3 ${u('sunDir')};
   uniform float ${u('exposure')};
   uniform float ${u('hdrKnee')};
@@ -291,6 +292,14 @@ export function buildSlotGlsl(i: number): string {
       float contrast = haze.w * mix(zone, latitude, 0.47) * opaque;
       scatter *= 1.0 + vec3(0.65, 1.0, 1.44) * contrast;
     }
+    vec2 layers = ${u('hazeLayers')};
+    if (layers.y > 0.0) {
+      // У касательного луча длинный путь в одном слое. На лучах к грунту
+      // под большим углом соседние максимумы и минимумы усредняются.
+      float reach = min(b - t0, t1 - b);
+      float pixelKm = 2.0 * b * uProjectionInverse[1][1] / float(textureSize(depthBuffer, 0).y);
+      scatter *= hazeStrata(layers, sqrt(miss2), reach, pixelKm);
+    }
     vec3 excess = max(scatter - vec3(1.0), vec3(0.0));
     scatter = min(scatter, vec3(1.0)) + excess * ${u('hdrKnee')};
     scatter = min(scatter, vec3(64.0));
@@ -317,6 +326,21 @@ export function buildSlotGlsl(i: number): string {
  * (они зовут).
  */
 const SLOT_HELPERS_GLSL = /* glsl */ `
+  // На общем плане оставляем плавный профиль LUT. Обе волны проявляются
+  // вместе при приближении, иначе длинная волна рисует отдельные кольца.
+  float hazeStrata(vec2 layers, float impact, float reach, float pixelKm) {
+    float spacing = max(layers.y, 0.001);
+    float altitude = impact - layers.x;
+    float pixelsPerLayer = spacing / max(pixelKm, 1e-5);
+    if (pixelsPerLayer <= 5.0 || reach <= 0.0 || altitude <= 0.0) return 1.0;
+    float resolved = smoothstep(5.0, 12.0, pixelsPerLayer);
+    float tangent = smoothstep(0.0, sqrt(layers.x * spacing), reach);
+    float contrast = resolved * tangent * smoothstep(0.0, spacing, altitude);
+    float phase = 2.0 * PI * altitude / spacing;
+    vec2 waves = sin(vec2(phase + 0.6, phase / 1.71 - 1.0));
+    return 1.0 + contrast * dot(waves, vec2(0.02, 0.01));
+  }
+
   // MSAA усредняет цвет, но оставляет глубину одной пробы. На силуэте
   // яркая доля неба может получить короткий путь до ближнего склона.
   // Вдоль проекции зенита оцениваем её по соседним чистым цветам.

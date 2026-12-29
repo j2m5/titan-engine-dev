@@ -31,15 +31,19 @@ describe('terrainClassOf', () => {
       counts.set(cls, (counts.get(cls) ?? 0) + 1)
     }
     expect(Object.fromEntries(counts)).toEqual({
-      'rocky-airless': 23, 'rocky-atmosphere': 5, 'ice-airless': 30, 'ice-atmosphere': 1, 'sand-atmosphere': 3,
+      'rocky-airless': 23, 'rocky-atmosphere': 5, 'ice-airless': 28, 'ice-atmosphere': 3, 'sand-atmosphere': 3,
       'sand-airless': 2, 'volcanic-atmosphere': 1, 'volcanic-airless': 2
     })
   })
 
   it('опорные тела', () => {
+    expect(terrainClassOf(Actor.find(14)!)).toBe('ice-atmosphere')   // Плутон
+    expect(terrainClassOf(Actor.find(36)!)).toBe('ice-atmosphere')   // Тритон
     expect(terrainClassOf(Actor.find(19)!)).toBe('rocky-airless')     // Луна
     expect(terrainClassOf(Actor.find(7)!)).toBe('rocky-atmosphere')   // Земля
     expect(terrainClassOf(Actor.find(21)!)).toBe('ice-airless')       // Европа
+    expect(terrainClassOf(Actor.find(22)!)).toBe('ice-airless')       // Ганимед
+    expect(terrainClassOf(Actor.find(23)!)).toBe('ice-airless')       // Каллисто
     expect(terrainClassOf(Actor.find(8)!)).toBe('sand-atmosphere')    // Марс
     expect(terrainClassOf(Actor.find(66)!)).toBe('sand-airless')      // Гуэрмесса
     expect(terrainClassOf(Actor.find(6)!)).toBe('volcanic-atmosphere')// Венера

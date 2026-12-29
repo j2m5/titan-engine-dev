@@ -10,6 +10,7 @@ import type {
   Wrapping
 } from 'three'
 import { AtmosphereConfig } from '@/core/renderables/Atmosphere/AtmosphereConfig'
+import type { ExosphereProfile } from '@/core/renderables/Atmosphere/exosphereProfiles'
 import { NebulaRenderingData } from '@/core/renderables/Nebula/NebulaRenderingData'
 import type { Landform } from '@/core/terrain/landformProfiles'
 import type { ProceduralSurfaceParams } from '@/core/terrain/proceduralSurfaceParams'
@@ -184,6 +185,8 @@ export interface IActorBoundResource extends IResource {
 
 export interface IPlanetRenderingObject {
   clouds?: CloudConfig
+  /** Профиль оптически тонкого свечения разреженной атмосферы. */
+  exosphere?: ExosphereProfile
   emission: number
   /** Множитель наклона нормали из slope-карты (чанк SlopeNormal, USE_SLOPE): 1 = физически честно. Отсутствие поля = 0 → плоско. */
   bumpScale?: number

@@ -1,3 +1,4 @@
+import { resolveExosphere } from '@/core/renderables/Atmosphere/exosphereProfiles'
 import { resolveBoulderDensity } from '@/core/terrain/boulderScatter'
 import { resolveFrostParams } from '@/core/terrain/frostParams'
 import { resolveMacroSlopeStructureParams } from '@/core/terrain/macroSlopeStructureParams'
@@ -42,6 +43,7 @@ export function validatePlanetSurface(
   }
 
   if (data.terrainClass !== undefined) validateTerrainClass(data.terrainClass, 'data')
+  resolveExosphere(data.exosphere)
   if (data.cliffMaterial !== undefined) validateCliffMaterial(data.cliffMaterial)
   // Средняя полоса уже проверяет proceduralSurface и waterRegions.
   resolveMidbandParams(data, 'data')
