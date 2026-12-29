@@ -7,6 +7,12 @@ import { createAtmosphereUniforms, type AtmosphereConfig } from '@/core/renderab
 import { AtmosphereLUTGenerator } from '@/core/renderables/Atmosphere/AtmosphereLUTGenerator'
 import { createParametricAtmosphereShader } from '@/core/renderables/Atmosphere/atmosphereParametric'
 
+const atmospheres = {
+  giants: [['Neptune', 52], ['Uranus', 51], ['Darkness', 91]],
+  terrestrial: [['Venus', 46], ['Earth', 47]]
+} as const
+export type TerminatorGroup = keyof typeof atmospheres
+
 /**
  * GPU-регрессия, запускается через Vite в браузере:
  * await import('/tests/atmosphere/terminator.gpu.ts').then(m => m.checkAtmosphereTerminator())
@@ -16,7 +22,8 @@ import { createParametricAtmosphereShader } from '@/core/renderables/Atmosphere/
  * выключала освещённый участок луча при mu_s <= 0 и рисовала второй терминатор.
  * Проверяем реальные LUT, с орбиты до грунта и с грунта в небо на закате.
  */
-export function checkAtmosphereTerminator(): Array<{ name: string; maxRelativeError: number; nightRadiance: number }> {
+export function checkAtmosphereTerminator(group?: TerminatorGroup): Array<{ name: string; maxRelativeError: number; nightRadiance: number }> {
+  const bodies = group === undefined ? Object.values(atmospheres).flat() : atmospheres[group]
   const renderer = new WebGLRenderer()
   const width = 128, height = 4
   const target = new WebGLRenderTarget(width, height, { type: FloatType, depthBuffer: false })
@@ -29,7 +36,7 @@ export function checkAtmosphereTerminator(): Array<{ name: string; maxRelativeEr
     shaderErrors.push(gl.getProgramInfoLog(program) ?? '', gl.getShaderInfoLog(vertex) ?? '', gl.getShaderInfoLog(fragment) ?? '')
   }
   try {
-    for (const [name, actorId] of [['Neptune', 52], ['Uranus', 51], ['Darkness', 91], ['Venus', 46], ['Earth', 47]] as const) {
+    for (const [name, actorId] of bodies) {
       const config = RenderingObjects.find(row => row.actorId === actorId)!.data as unknown as AtmosphereConfig
       const lut = generator.generate(config)
       const material = new RawShaderMaterial({

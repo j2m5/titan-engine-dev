@@ -142,7 +142,11 @@ try {
 }
 ```
 
-The default browser checks use SwiftShader so CI does not need a physical GPU. Atmosphere LUT generation can take several minutes in software and has its own 15-minute timeout; numerical tolerances are unchanged. To compare the checks on installed Chrome and its native GPU in PowerShell:
+The default browser checks use SwiftShader so CI does not need a physical GPU. Playwright splits `@slow-gpu` tests in declaration order. The ice terrain catalog runs with Neptune, Uranus and Darkness. The larger rocky catalog runs with Venus and Earth. Each atmosphere group has a 15-minute timeout. The manual `checkAtmosphereTerminator()` call still checks all five planets.
+
+To check the split after changing GPU probes, add `--list` to the command above, replace `--grep-invert` with `--grep` and run once with `--shard=1/2` and once with `--shard=2/2`.
+
+To compare the checks on installed Chrome and its native GPU in PowerShell:
 
 ```powershell
 $env:TITAN_BROWSER_CHANNEL = 'chrome'

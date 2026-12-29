@@ -1,19 +1,33 @@
 import { test, runProbe } from './probe'
+import type { TerminatorGroup } from '../atmosphere/terminator.gpu'
+
+function terminatorProbe(group: TerminatorGroup) {
+  return {
+    title: `atmosphere terminator (${group})`,
+    path: 'atmosphere/terminator',
+    name: 'checkAtmosphereTerminator',
+    args: [group],
+    timeout: 900_000
+  }
+}
 
 const probes: { title: string; path: string; name: string; args?: unknown[]; timeout?: number }[] = [
-  // Both depth modes compile the full catalog, including near and far cloud receivers, on a cold driver.
+  // Playwright splits @slow-gpu in declaration order. Pair the cheaper ice catalog
+  // with three LUT bakes and the larger rocky catalog with the remaining two.
   {
     title: 'ice catalog terrain and boulder shaders',
     path: 'terrain/rockyTerrainRollout',
     name: 'checkIceTerrainRollout',
     timeout: 600_000
   },
+  terminatorProbe('giants'),
   {
     title: 'rocky catalog terrain and boulder shaders',
     path: 'terrain/rockyTerrainRollout',
     name: 'checkRockyTerrainRollout',
     timeout: 600_000
   },
+  terminatorProbe('terrestrial'),
   { title: 'boulder shadow filtering', path: 'terrain/boulderShadows', name: 'checkBoulderShadowFiltering' },
   { title: 'boulder linear shadow depth', path: 'terrain/boulderShadows', name: 'checkBoulderShadowDepth' },
   { title: 'atmosphere output', path: 'graphic/atmosphereOutput', name: 'checkAtmosphereOutput' },
@@ -85,6 +99,8 @@ const probes: { title: string; path: string; name: string; args?: unknown[]; tim
   { title: 'terrain detail-only variants', path: 'terrain/terrainDetailVariants', name: 'checkTerrainDetailVariants' },
   { title: 'terrain skirt depth at low altitude', path: 'terrain/skirtDepth', name: 'checkTerrainSkirtDepth' },
   { title: 'terrain boulder variants', path: 'terrain/boulders', name: 'checkBoulders' },
+  // Keep the Venus and Titan horizon LUT bakes on different development shards.
+  { title: 'terrain horizon transmittance', path: 'atmosphere/terrainHorizon', name: 'checkTerrainHorizon' },
   { title: 'nebula seed', path: 'nebula/rendering', name: 'checkNebulaSeed' },
   { title: 'nebula world precision', path: 'nebula/rendering', name: 'checkNebulaWorldPrecision' },
   { title: 'nebula bake state', path: 'nebula/rendering', name: 'checkNebulaBakeState' },
@@ -133,9 +149,6 @@ const probes: { title: string; path: string; name: string; args?: unknown[]; tim
   { title: 'pulsar beam integration', path: 'pulsar/beams', name: 'checkPulsarBeams' },
   { title: 'crab far plane', path: 'crab/farPlane', name: 'checkCrabFarPlane' },
   { title: 'nebula incremental baking', path: 'nebula/rendering', name: 'checkNebulaIncrementalBaking' },
-  // Five full atmosphere LUT bakes take ~162s on local SwiftShader; leave CI CPU headroom.
-  { title: 'atmosphere terminator', path: 'atmosphere/terminator', name: 'checkAtmosphereTerminator', timeout: 900_000 },
-  { title: 'terrain horizon transmittance', path: 'atmosphere/terrainHorizon', name: 'checkTerrainHorizon' },
   { title: 'Titan haze horizon', path: 'atmosphere/terrainHorizon', name: 'checkTerrainHorizon', args: [true] },
   { title: 'atmosphere sky visibility', path: 'atmosphere/skyVisibility', name: 'checkAtmosphereSkyVisibility' },
   {
