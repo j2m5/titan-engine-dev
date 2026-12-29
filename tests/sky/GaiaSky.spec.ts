@@ -105,6 +105,7 @@ const idOf = (call: Call): number => (call.bound as { id: number }).id
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
@@ -130,6 +131,52 @@ describe('gaiaSkyUniforms', () => {
 })
 
 describe('GaiaSky', () => {
+  it.each(['headers', 'body'])('retries a stalled %s read and completes the missing face only once', async phase => {
+    vi.useFakeTimers()
+    const { renderer, calls } = fakeRenderer()
+    const uniforms = createGaiaSkyUniforms()
+    let release!: () => void
+    const blocked = new Promise<void>(resolve => { release = resolve })
+    const requests: { url: string; signal: AbortSignal }[] = []
+    const stalledFace = 'neg-x-4-0-0.dat'
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      const first = url.endsWith(stalledFace) && !requests.some(request => request.url === url)
+      requests.push({ url, signal: init.signal! })
+      // A late response may still resolve after the request was cancelled.
+      if (first && phase === 'headers') await blocked
+      return {
+        ok: true,
+        arrayBuffer: async () => {
+          if (first && phase === 'body') await blocked
+          return new ArrayBuffer(174760)
+        }
+      }
+    })
+    const sky = new GaiaSky(renderer, uniforms, undefined, tails)
+    try {
+      const loading = sky.start()
+      await vi.advanceTimersByTimeAsync(29_999)
+      expect(requests).toHaveLength(6)
+      const stalled = requests.find(request => request.url.endsWith(stalledFace))!
+      expect(stalled.signal.aborted).toBe(false)
+      expect(uniforms.uGaiaMinLod.value).toBe(12)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(stalled.signal.aborted).toBe(true)
+      expect(requests.filter(request => request.url.endsWith(stalledFace))).toHaveLength(2)
+      expect(requests.filter(request => request.signal.aborted)).toHaveLength(1)
+      expect(await loading).toEqual({ loaded: 6, failed: [], aborted: false, cancelled: false })
+      expect(uniforms.uGaiaMinLod.value).toBe(4)
+      const uploads = of(calls, 'texSubImage2D').length
+      release()
+      await vi.runAllTimersAsync()
+      expect(of(calls, 'texSubImage2D')).toHaveLength(uploads)
+      expect(requests).toHaveLength(7)
+    } finally {
+      sky.dispose()
+      release()
+    }
+  })
+
   it('start: три кубмапы RGB9_E5 — галактика 12 ур. 2048², звёзды 7 ур. 2048², грубые 5 ур. 16²', () => {
     const { renderer, calls } = fakeRenderer()
     void new GaiaSky(renderer, createGaiaSkyUniforms(), ok, []).start()

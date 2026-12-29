@@ -16,10 +16,33 @@ import {
 
 export type GaiaSkyRenderer = Pick<WebGLRenderer, 'domElement' | 'getContext' | 'state' | 'properties' | 'extensions' | 'capabilities'>
 
+const TILE_TIMEOUT_MS = 30_000
+
 export const fetchGaiaTile: GaiaTileFetcher = async (tile, signal) => {
-  const response = await fetch(Storage.url(gaiaTilePath(tile)), { signal })
-  if (!response.ok) throw new Error(`${tile.name}: HTTP ${response.status}`)
-  return response.arrayBuffer()
+  signal?.throwIfAborted()
+  // A timeout ends this attempt only. The owner signal cancels the entire queue.
+  const request = new AbortController()
+  let interrupt!: (reason: unknown) => void
+  const interrupted = new Promise<never>((_, reject) => {
+    interrupt = reason => {
+      request.abort(reason)
+      reject(request.signal.reason)
+    }
+  })
+  const onAbort = () => interrupt(signal?.reason)
+  signal?.addEventListener('abort', onAbort, { once: true })
+  const timer = setTimeout(() => interrupt(new DOMException(`${tile.name} timed out`, 'TimeoutError')), TILE_TIMEOUT_MS)
+  try {
+    const download = fetch(Storage.url(gaiaTilePath(tile)), { signal: request.signal }).then(response => {
+      request.signal.throwIfAborted()
+      if (!response.ok) throw new Error(`${tile.name}: HTTP ${response.status}`)
+      return response.arrayBuffer()
+    })
+    return await Promise.race([download, interrupted])
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
+  }
 }
 
 const TEXTURE_KEYS: readonly GaiaTextureKey[] = ['galaxy', 'stars', 'starsCoarse']
