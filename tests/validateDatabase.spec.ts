@@ -680,6 +680,20 @@ describe('validateDatabase — физика', () => {
     } finally { tables.forEach((table, index) => database.set(table, saved[index])) }
   })
 
+  it('rejects all four L4/L5 placements on a stationary Thalorn, but allows fixed coordinates', async () => {
+    const snapshot = await shippedSnapshot()
+    const db = { ...snapshot, orbits: snapshot.orbits.map(orbit =>
+      orbit.id === 75 ? { ...orbit, semiMajorAxis: 0, eccentricity: 0 } : orbit
+    ) }
+    const result = validateDatabase(db)
+    expect(result.errors).toEqual([1, 2, 3, 4].map(entity => expect.objectContaining({
+      collection: 'placements', entity, message: expect.stringMatching(/lagrange [45].*orbits#75/i)
+    })))
+
+    const fixed = db.placements.map(({ id, actorId }) => ({ id, actorId, x: 1, y: 0, z: 0 }))
+    expect(validateDatabase({ ...db, placements: fixed }).errors).toEqual([])
+  })
+
   it('preserves the zero-gravity default when physical models are absent', () => {
     const db = orbitSnapshot(0, 0)
     db.physicalObjects = []

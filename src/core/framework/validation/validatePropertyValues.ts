@@ -98,10 +98,15 @@ function checkOrbitDomain(db: DatabaseSnapshot, aliasByActor: Map<number, string
 function checkOrbitGravity(db: DatabaseSnapshot, issues: ValidationIssue[]): void {
   const actors = new Map(db.actors.map(actor => [actor.id, actor]))
   const physical = new Map(db.physicalObjects.map(row => [row.actorId, row]))
+  const stationary = new Map<number, string>()
   for (const orbit of db.orbits) {
     const a = Math.abs(orbit.semiMajorAxis)
     // NullOrbit returns a zero state without evaluating gravity or mean motion.
-    if (!Number.isFinite(a) || a === 0 || !Number.isFinite(orbit.period)) continue
+    if (!Number.isFinite(a) || !Number.isFinite(orbit.period)) continue
+    if (a === 0) {
+      if (orbit.eccentricity === 0) stationary.set(orbit.actorId, `orbits#${orbit.id} has zero semiMajorAxis`)
+      continue
+    }
     const actor = actors.get(orbit.actorId)
     const parentId = actor?.parentId
     const parent = parentId === null || parentId === undefined ? undefined : physical.get(parentId)
@@ -120,8 +125,23 @@ function checkOrbitGravity(db: DatabaseSnapshot, issues: ValidationIssue[]): voi
       bad('requires a finite non-negative gravitational parameter from actor and parent masses')
       continue
     }
+    if (mu === 0) stationary.set(orbit.actorId, `orbits#${orbit.id} has zero velocity (check both masses)`)
     const meanMotion = orbit.period > 0 ? CIRCLE / orbit.period : Math.sqrt(mu / (a * a * a))
     if (!Number.isFinite(meanMotion)) bad('requires finite mean motion from period, masses and semiMajorAxis')
+  }
+
+  // PlacedNode needs both position and velocity to compute the orbital plane.
+  // Either zero vector is valid for an ordinary node, but leaves L4/L5 at its origin.
+  for (const placement of db.placements) {
+    if (placement.lagrange !== 4 && placement.lagrange !== 5) continue
+    const parentId = actors.get(placement.actorId)?.parentId
+    const reason = parentId == null ? undefined : stationary.get(parentId)
+    if (reason) {
+      issues.push({
+        level: 'error', collection: 'placements', entity: placement.id,
+        message: `placements#${placement.id} (actor ${placement.actorId}) lagrange ${placement.lagrange} needs a moving parent: ${reason}`
+      })
+    }
   }
 }
 

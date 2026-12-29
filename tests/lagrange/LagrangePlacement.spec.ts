@@ -31,7 +31,9 @@ function snapshot(placement: Record<string, unknown>, parentHasOrbit = true): Da
         ]
       : [],
     rotationObjects: [],
-    physicalObjects: [],
+    physicalObjects: [1, 2].map(actorId => ({
+      id: actorId, actorId, parentId: null, mass: 1e24, radius: 1, axialTilt: 0, rotationPeriod: 1, temperature: 0
+    })),
     renderingObjects: [],
     placements: [{ id: 1, actorId: 3, x: 0, y: 0, z: 0, ...placement } as DatabaseSnapshot['placements'][number]],
     resources: [],
@@ -45,6 +47,13 @@ const lagrangeErrors = (db: DatabaseSnapshot) =>
 describe('validateDatabase — размещение в точке Лагранжа родителя', () => {
   it('lagrange 4 у ребёнка планеты с орбитой — ошибок нет', () => {
     expect(lagrangeErrors(snapshot({ lagrange: 4 }))).toEqual([])
+  })
+
+  it.each([4, 5])('lagrange %i требует ненулевой скорости даже с явным периодом', (lagrange) => {
+    const db = snapshot({ lagrange })
+    db.orbits[0].period = 10
+    db.physicalObjects = []
+    expect(lagrangeErrors(db)).toHaveLength(1)
   })
 
   it('lagrange у ребёнка без орбиты у родителя — ошибка: узел остался бы в нуле', () => {

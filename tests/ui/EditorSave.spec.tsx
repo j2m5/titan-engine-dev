@@ -46,6 +46,16 @@ function Probe(): null {
   return null
 }
 
+async function renderShippedEditor(): Promise<void> {
+  const database = new Map<string, unknown[]>(Object.entries(await shippedSnapshot()))
+  function ShippedEditor(): null {
+    editor = useEditorDraft(database, [])
+    return null
+  }
+  act(() => root.render(<ShippedEditor />))
+  saveSpy.mockResolvedValue({ ok: true, written: [] })
+}
+
 beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   container = document.createElement('div')
@@ -61,14 +71,28 @@ afterEach(() => {
 })
 
 describe('Редактор данных: сохранение', () => {
+  it('blocks a stationary L4/L5 parent in the current draft and accepts the corrected orbit', async () => {
+    await renderShippedEditor()
+    const orbit = editor.draft.orbits.find(row => row.id === 75)!
+    const save = editor.save
+    await act(async () => {
+      editor.upsert('orbits', { ...orbit, semiMajorAxis: 0, eccentricity: 0 })
+      await save()
+    })
+    expect(saveSpy).not.toHaveBeenCalled()
+    expect(editor.validation.errors.filter(issue => issue.collection === 'placements')).toHaveLength(4)
+    expect(editor.saveStatus).toContain('Cannot save:')
+
+    await act(async () => {
+      editor.upsert('orbits', orbit)
+      await save()
+    })
+    expect(saveSpy).toHaveBeenCalledOnce()
+    expect(editor.validation.ok).toBe(true)
+  })
+
   it('blocks same-tick saving of negative orbital gravity and saves corrected masses', async () => {
-    const database = new Map<string, unknown[]>(Object.entries(await shippedSnapshot()))
-    function GravityEditor(): null {
-      editor = useEditorDraft(database, [])
-      return null
-    }
-    act(() => root.render(<GravityEditor />))
-    saveSpy.mockResolvedValue({ ok: true, written: [] })
+    await renderShippedEditor()
     const physical = editor.draft.physicalObjects.find(row => row.actorId === 55)!
     const save = editor.save
     await act(async () => {
