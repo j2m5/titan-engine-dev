@@ -24,7 +24,7 @@ const SimulationUI = observer(() => {
   }, [audioWindowVisible])
 
   const whenAppIsLoaded = (
-    <>
+    <div className="simulation-ui">
       <MainAppBar />
       <ObjectList />
       <BodyInfoPanel />
@@ -60,7 +60,7 @@ const SimulationUI = observer(() => {
       >
         <SettingsContent />
       </ModalWindow>
-    </>
+    </div>
   )
 
   return engineStore.scenario && !engineStore.appLoadingStatus ? whenAppIsLoaded : null

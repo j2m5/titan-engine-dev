@@ -23,3 +23,54 @@ test('brown dwarf scenarios show the spectral type and temperature in the object
 
   expect(errors).toEqual([])
 })
+
+test('scenario actions remain reachable in narrow windows at full time speed', async ({ page }) => {
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const run = button('Run Luhman 16 system')
+  const back = button('Back to scenarios')
+  const search = page.getByRole('textbox', { name: 'Search objects' })
+  // Missing textures otherwise produce a stack of transient alerts above the controls.
+  await page.route('**/images/browser-test/**/*.{png,jpg,webp}', route =>
+    route.fulfill({ path: 'public/images/logo_white.png', contentType: 'image/png' }))
+  await page.goto('/')
+  await run.click()
+  await expect(back).toBeVisible({ timeout: 45_000 })
+  const faster = button('Faster')
+  for (let i = 0; i < 15 && await faster.isEnabled(); i++) await faster.click()
+  await expect(page.getByText('10000000x', { exact: true })).toBeVisible()
+
+  for (const width of [1280, 901, 768, 640, 601, 390, 320]) {
+    await page.setViewportSize({ width, height: 480 })
+    const blocked = await page.locator('.titan-topbar button').evaluateAll(buttons => buttons.filter(button => {
+      const { x, y, width, height } = button.getBoundingClientRect()
+      const hit = document.elementFromPoint(x + width / 2, y + height / 2)
+      return x < 0 || x + width > innerWidth || !button.contains(hit)
+    }).map(button => button.getAttribute('title')))
+    expect(blocked, `Off-screen or covered at ${width}px`).toEqual([])
+    const box = (await back.boundingBox())!
+    expect(box.x + box.width).toBeLessThanOrEqual(width)
+    const panel = (await page.locator('.titan-topbar').boundingBox())!
+    expect((await search.boundingBox())!.y).toBeGreaterThanOrEqual(panel.y + panel.height)
+    await expect(search).toBeInViewport({ ratio: 1 })
+    await expect(page.getByText('10000000x', { exact: true })).toBeInViewport({ ratio: 1 })
+  }
+
+  await button('Pause').click()
+  await button('Resume').press('Enter')
+  await expect(button('Pause')).toBeVisible()
+  await button('Settings').click()
+  await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await search.fill('Luhman')
+  await button('Info').first().click()
+  await expect(search).toBeHidden()
+  await button('Close object info').click()
+  await expect(search).toBeVisible()
+  await button('Info').first().click()
+  await page.keyboard.press('/')
+  await expect(search).toBeFocused()
+  await expect(search).toHaveValue('Luhman')
+  await expect(button('Close object info')).toBeHidden()
+  await back.click()
+  await expect(run).toBeVisible()
+})

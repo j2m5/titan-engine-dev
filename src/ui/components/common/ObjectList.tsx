@@ -1,4 +1,5 @@
 import { JSX, KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { observer } from 'mobx-react-lite'
 import type { Object3D } from 'three'
 import { useInjection } from '@/ui/hooks/useInjection'
@@ -59,6 +60,10 @@ const ObjectList = observer(() => {
       if (event.defaultPrevented || hasOpenModal() || isEditable(event.target) || !isSearchHotkey(event)) return
 
       event.preventDefault()
+      // На узком экране сначала вернуть скрытый за карточкой поиск в раскладку.
+      if (bodyInfoStore.reference && !searchRef.current?.getClientRects().length) {
+        flushSync(() => bodyInfoStore.close())
+      }
       searchRef.current?.focus()
     }
 
@@ -139,7 +144,13 @@ const ObjectList = observer(() => {
 
   return (
     <TitanList
-      style={{ position: 'fixed', right: '10px', top: '80px', zIndex: 9999 }}
+      style={{
+        position: 'fixed',
+        right: '10px',
+        top: 'var(--panel-top)',
+        zIndex: 9999,
+        display: bodyInfoStore.reference ? 'var(--list-with-info, block)' : undefined
+      }}
       header={
         <TitanInput
           value={query}

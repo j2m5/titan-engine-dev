@@ -108,6 +108,86 @@ body {
   z-index: 999 !important;
 }
 
+// Высоту верхней панели и положение обоих окон меняем вместе.
+.simulation-ui {
+  --bar-height: 65px;
+  --panel-top: calc(var(--bar-height) + 15px);
+
+  .titan-topbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+    height: var(--bar-height);
+    inset: 0 0 auto;
+    position: fixed;
+    z-index: 999999;
+  }
+
+  .titan-list-header ~ .titan-list {
+    max-height: min(684px, calc(100vh - var(--panel-top) - 80px));
+  }
+
+  .scenario-title, .scenario-actions, .time-speed, .time-actions, .time-rate {
+    display: flex;
+    align-items: center;
+  }
+
+  .scenario-title {
+    min-width: 0;
+    margin-right: 8px;
+    img { flex: none; }
+    span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+  }
+
+  .scenario-actions { justify-self: end; }
+  .time-speed, .time-actions, .time-rate { gap: 5px; }
+  .time-speed {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  // Год может расти при ускорении. Резервируем место, но не обрезаем дату.
+  .simulation-date { min-width: 110px; }
+  .simulation-time { min-width: 75px; }
+  .time-rate { min-width: 125px; }
+
+  @media (max-width: 900px) {
+    --bar-height: 88px;
+    .titan-topbar { grid-template-columns: minmax(0, 1fr) auto; }
+    .scenario-title img { height: 40px; width: 40px; }
+    .time-speed {
+      grid-row: 2;
+      grid-column: 1 / -1;
+      justify-self: center;
+    }
+  }
+
+  // Карточка и поиск занимают одно место. Сам список остаётся смонтированным.
+  @media (max-width: 620px) {
+    --list-with-info: none;
+  }
+
+  @media (max-width: 600px) {
+    --bar-height: 110px;
+    .time-speed {
+      display: grid;
+      grid-template-columns: auto auto auto;
+      gap: 0 10px;
+      font-size: 15px;
+    }
+    .simulation-date, .simulation-time, .time-rate { min-width: 0; }
+    .time-actions {
+      grid-row: 2;
+      grid-column: 1 / -1;
+      justify-self: center;
+    }
+  }
+}
+
 .camera-speed {
   position: fixed;
   bottom: 24px;

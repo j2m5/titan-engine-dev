@@ -178,9 +178,9 @@ const BodyInfoPanel = observer(() => {
       style={{
         position: 'fixed',
         left: '10px',
-        top: '80px',
+        top: 'var(--panel-top)',
         width: PANEL_WIDTH,
-        maxHeight: 'calc(100vh - 100px)',
+        maxHeight: 'calc(100vh - var(--panel-top) - 20px)',
         overflowY: 'auto',
         zIndex: 9999
       }}
