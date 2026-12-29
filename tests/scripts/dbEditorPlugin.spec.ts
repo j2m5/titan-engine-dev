@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -58,6 +59,106 @@ function post(headers: IncomingHttpHeaders, body: unknown, splitAt?: number): Pr
 
 const file = (name: string): string => path.join(root, name)
 const read = (name: string): string => fs.readFileSync(file(name), 'utf8')
+const version = (source: string | Buffer): string => createHash('sha256').update(source).digest('hex')
+
+function batch(files: { path: string; content: string }[]) {
+  const versions = Object.fromEntries(files.map(({ path }) => [
+    path, fs.existsSync(path) ? version(fs.readFileSync(path)) : null
+  ]))
+  return { files, versions }
+}
+
+describe('dbEditorPlugin: versions of loaded sources', () => {
+  it('uses the original TypeScript, including comments and line endings, for table and index versions', () => {
+    const sources = import.meta.glob<{ __editorVersion: string }>('/storage/database/*.ts', { eager: true })
+    for (const name of ['actors.ts', 'index.ts']) {
+      const source = `storage/database/${name}`
+      expect(sources[`/${source}`].__editorVersion).toBe(version(fs.readFileSync(source)))
+    }
+  })
+
+  it('protects the first save when another tab edits a different table from the same snapshot', async () => {
+    fs.writeFileSync(file('actors.ts'), 'original')
+    fs.writeFileSync(file('categories.ts'), 'other')
+    const first = batch([
+      { path: file('actors.ts'), content: 'first' },
+      { path: file('categories.ts'), content: 'other' }
+    ])
+    const second = batch([
+      { path: file('actors.ts'), content: 'original' },
+      { path: file('categories.ts'), content: 'second' }
+    ])
+    expect((await post(SAME_ORIGIN, first)).status).toBe(200)
+    const stale = await post(SAME_ORIGIN, second)
+    expect(stale.status).toBe(409)
+    expect(JSON.parse(stale.body)).toMatchObject({ ok: false, conflicts: ['actors.ts'] })
+    expect(read('actors.ts')).toBe('first')
+    expect(read('categories.ts')).toBe('other')
+    expect(fs.readdirSync(root).sort()).toEqual(['actors.ts', 'categories.ts'])
+  })
+
+  it('reports all external changes, including a comment, a deleted file and a newly created file', async () => {
+    fs.writeFileSync(file('actors.ts'), 'original')
+    fs.writeFileSync(file('orbits.ts'), 'orbits')
+    fs.writeFileSync(file('index.ts'), '// old\r\n')
+    const request = batch(['actors.ts', 'orbits.ts', 'resources.ts', 'index.ts'].map(name => ({
+      path: file(name), content: 'replacement'
+    })))
+    fs.unlinkSync(file('orbits.ts'))
+    fs.writeFileSync(file('resources.ts'), 'added')
+    fs.writeFileSync(file('index.ts'), '// new\r\n')
+    const result = await post(SAME_ORIGIN, request)
+    expect(result.status).toBe(409)
+    expect(JSON.parse(result.body).conflicts).toEqual(['orbits.ts', 'resources.ts', 'index.ts'])
+    expect(read('actors.ts')).toBe('original')
+    expect(fs.existsSync(file('orbits.ts'))).toBe(false)
+    expect(read('resources.ts')).toBe('added')
+    expect(read('index.ts')).toBe('// new\r\n')
+  })
+
+  it('preserves an external edit made while the replacement files are being staged', async () => {
+    fs.writeFileSync(file('actors.ts'), 'old A')
+    fs.writeFileSync(file('orbits.ts'), 'old B')
+    const request = batch([
+      { path: file('actors.ts'), content: 'new A' },
+      { path: file('orbits.ts'), content: 'new B' }
+    ])
+    const write = fs.writeFileSync
+    vi.spyOn(fs, 'writeFileSync').mockImplementationOnce((target, content, options) => {
+      write(target, content, options)
+      write(file('actors.ts'), 'external')
+    })
+    const result = await post(SAME_ORIGIN, request)
+    expect(result.status).toBe(409)
+    expect(JSON.parse(result.body).conflicts).toEqual(['actors.ts'])
+    expect(read('actors.ts')).toBe('external')
+    expect(read('orbits.ts')).toBe('old B')
+    expect(fs.readdirSync(root).sort()).toEqual(['actors.ts', 'orbits.ts'])
+  })
+
+  it('gives the saving tab the new versions for its next edit', async () => {
+    const files = [{ path: file('actors.ts'), content: 'Земля 🪐\n' }]
+    const saved = await post(SAME_ORIGIN, batch(files))
+    expect(saved.status).toBe(200)
+    const { versions } = JSON.parse(saved.body)
+    expect(versions).toEqual({ [file('actors.ts')]: version('Земля 🪐\n') })
+    const next = await post(SAME_ORIGIN, { files: [{ path: file('actors.ts'), content: 'next' }], versions })
+    expect(next.status).toBe(200)
+    expect(read('actors.ts')).toBe('next')
+  })
+
+  it.each(['missing', 'partial', 'malformed'])('rejects a %s version map without touching the batch', async kind => {
+    fs.writeFileSync(file('actors.ts'), 'old')
+    const files = [{ path: file('actors.ts'), content: 'new' }, { path: file('index.ts'), content: 'index' }]
+    const versions = kind === 'missing' ? undefined : {
+      [file('actors.ts')]: version('old'), [file('index.ts')]: kind === 'partial' ? undefined : 123
+    }
+    const missing = await post(SAME_ORIGIN, { files, versions })
+    expect(missing.status).toBe(428)
+    expect(read('actors.ts')).toBe('old')
+    expect(fs.existsSync(file('index.ts'))).toBe(false)
+  })
+})
 
 describe('dbEditorPlugin: batch recovery', () => {
   it.each([false, true])('rolls back a successful first replacement after the second rename fails (new=%s)', async (newTarget) => {
@@ -70,10 +171,10 @@ describe('dbEditorPlugin: batch recovery', () => {
       rename(source, destination)
     })
 
-    const result = await post(SAME_ORIGIN, { files: [
+    const result = await post(SAME_ORIGIN, batch([
       { path: file('actors.ts'), content: 'new A' },
       { path: file('orbits.ts'), content: 'new B' }
-    ] })
+    ]))
 
     expect(result.status).toBe(500)
     expect(result.body).toContain('injected second rename failure')
@@ -90,7 +191,7 @@ describe('dbEditorPlugin: batch recovery', () => {
       write(target, content, options)
       throw new Error('injected partial write failure')
     })
-    const result = await post(SAME_ORIGIN, { files: [{ path: file('actors.ts'), content: 'new' }] })
+    const result = await post(SAME_ORIGIN, batch([{ path: file('actors.ts'), content: 'new' }]))
     expect(result.status).toBe(500)
     expect(read('actors.ts')).toBe('old')
     expect(fs.readdirSync(root)).toEqual(['actors.ts'])
@@ -136,9 +237,9 @@ describe('dbEditorPlugin: batch recovery', () => {
         remove(target, options)
       })
     }
-    const result = await post(SAME_ORIGIN, { files: [
+    const result = await post(SAME_ORIGIN, batch([
       { path: file('actors.ts'), content: 'new A' }, { path: file('orbits.ts'), content: 'new B' }
-    ] })
+    ]))
     expect(result.status).toBe(500)
     expect(result.body).toMatch(/recover/i)
     const recovery = fs.readdirSync(root).find((name) => fs.statSync(file(name)).isDirectory())
@@ -151,7 +252,7 @@ describe('dbEditorPlugin: batch recovery', () => {
   it('leaves another request recovery data intact on success', async () => {
     fs.mkdirSync(file('.db-save-existing'))
     fs.writeFileSync(file('.db-save-existing/0.bak'), 'other request original')
-    const result = await post(SAME_ORIGIN, { files: [{ path: file('actors.ts'), content: 'new' }] })
+    const result = await post(SAME_ORIGIN, batch([{ path: file('actors.ts'), content: 'new' }]))
     expect(result.status).toBe(200)
     expect(read('.db-save-existing/0.bak')).toBe('other request original')
     expect(fs.readdirSync(root).sort()).toEqual(['.db-save-existing', 'actors.ts'])
@@ -160,7 +261,7 @@ describe('dbEditorPlugin: batch recovery', () => {
 
 describe('dbEditorPlugin: запись только от своей страницы', () => {
   it.each(['Земля', '🪐'])('сохраняет UTF-8 при разрыве сетевого чанка внутри символа %s', async (content) => {
-    const body = { files: [{ path: file('actors.ts'), content }] }
+    const body = batch([{ path: file('actors.ts'), content }])
     const splitAt = Buffer.from(JSON.stringify(body)).indexOf(Buffer.from(content)) + 1
 
     const result = await post(SAME_ORIGIN, body, splitAt)
@@ -170,7 +271,7 @@ describe('dbEditorPlugin: запись только от своей страни
   })
 
   it('JSON со своего origin — пишет файлы', async () => {
-    const result = await post(SAME_ORIGIN, { files: [{ path: file('actors.ts'), content: 'A' }] })
+    const result = await post(SAME_ORIGIN, batch([{ path: file('actors.ts'), content: 'A' }]))
 
     expect(result.status).toBe(200)
     expect(read('actors.ts')).toBe('A')
@@ -199,7 +300,7 @@ describe('dbEditorPlugin: запись только от своей страни
   it('без Origin (скрипт, не браузер) — JSON принимается', async () => {
     const result = await post(
       { host: HOST, 'content-type': 'application/json' },
-      { files: [{ path: file('actors.ts'), content: 'S' }] }
+      batch([{ path: file('actors.ts'), content: 'S' }])
     )
 
     expect(result.status).toBe(200)
@@ -227,12 +328,10 @@ describe('dbEditorPlugin: запись — всё или ничего', () => {
     // родитель второго пути — файл, mkdir упадёт
     fs.writeFileSync(file('blocker'), '')
 
-    const result = await post(SAME_ORIGIN, {
-      files: [
-        { path: file('actors.ts'), content: 'new' },
-        { path: path.join(root, 'blocker', 'orbits.ts'), content: 'X' }
-      ]
-    })
+    const result = await post(SAME_ORIGIN, batch([
+      { path: file('actors.ts'), content: 'new' },
+      { path: path.join(root, 'blocker', 'orbits.ts'), content: 'X' }
+    ]))
 
     expect(result.status).toBe(500)
     expect(read('actors.ts')).toBe('old')
@@ -243,14 +342,15 @@ describe('dbEditorPlugin: запись — всё или ничего', () => {
     fs.writeFileSync(file('actors.ts'), 'old A')
     fs.writeFileSync(file('orbits.ts'), 'old B')
 
-    const result = await post(SAME_ORIGIN, {
-      files: [
-        { path: file('actors.ts'), content: 'new A' },
-        { path: file('orbits.ts'), content: 'new B' }
-      ]
-    })
+    const result = await post(SAME_ORIGIN, batch([
+      { path: file('actors.ts'), content: 'new A' },
+      { path: file('orbits.ts'), content: 'new B' }
+    ]))
 
-    expect(JSON.parse(result.body)).toEqual({ ok: true, written: [file('actors.ts'), file('orbits.ts')] })
+    expect(JSON.parse(result.body)).toEqual({
+      ok: true, written: [file('actors.ts'), file('orbits.ts')],
+      versions: { [file('actors.ts')]: version('new A'), [file('orbits.ts')]: version('new B') }
+    })
     expect(read('actors.ts')).toBe('new A')
     expect(read('orbits.ts')).toBe('new B')
     expect(fs.readdirSync(root).sort()).toEqual(['actors.ts', 'orbits.ts'])
