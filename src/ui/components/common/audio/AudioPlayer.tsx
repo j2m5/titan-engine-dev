@@ -41,7 +41,13 @@ const AudioPlayer = observer((props: AudioPlayerProps) => {
   const [currentProgress, setCurrentProgress] = useState(0)
   const [buffered, setBuffered] = useState(0)
   const [volume, setVolume] = useState(() => {
-    const cachedVolume: string | null = sessionStorage.getItem('volume')
+    let cachedVolume: string | null
+    try {
+      cachedVolume = sessionStorage.getItem('volume')
+    } catch {
+      // Even reading window.sessionStorage can be denied by the browser.
+      cachedVolume = null
+    }
     const parsedVolume: number = cachedVolume?.trim() ? Number(cachedVolume) : NaN
 
     return Number.isFinite(parsedVolume) ? Math.min(1, Math.max(0, parsedVolume)) : 0.1
@@ -140,7 +146,11 @@ const AudioPlayer = observer((props: AudioPlayerProps) => {
 
     audioRef.current.volume = value
     setVolume(value)
-    sessionStorage.setItem('volume', `${value}`)
+    try {
+      sessionStorage.setItem('volume', `${value}`)
+    } catch {
+      // The player still owns the current volume if storage is blocked or full.
+    }
   }
 
   const handleAddTrack = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {

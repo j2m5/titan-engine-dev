@@ -22,8 +22,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
-  sessionStorage.clear()
   vi.restoreAllMocks()
+  sessionStorage.clear()
 })
 
 function mountPlayer(): HTMLAudioElement {
@@ -38,6 +38,34 @@ function mountPlayer(): HTMLAudioElement {
 }
 
 describe('AudioPlayer cached volume', () => {
+  it.each(['storage', 'getItem'])('uses the default when access to %s is denied', (target) => {
+    const deny = (): never => { throw new DOMException('Storage denied', 'SecurityError') }
+    if (target === 'storage') vi.spyOn(globalThis, 'sessionStorage', 'get').mockImplementation(deny)
+    else vi.spyOn(Storage.prototype, 'getItem').mockImplementation(deny)
+
+    expect(mountPlayer().volume).toBe(0.1)
+  })
+
+  it('keeps mute usable without an uncaught error when the write quota is exhausted', () => {
+    sessionStorage.setItem('volume', '0.6')
+    const audio = mountPlayer()
+    expect(audio.volume).toBe(0.6)
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('No space', 'QuotaExceededError')
+    })
+    const errors: unknown[] = []
+    const capture = (event: ErrorEvent) => { errors.push(event.error); event.preventDefault() }
+    window.addEventListener('error', capture)
+    try {
+      act(() => container.querySelector<HTMLButtonElement>('button[title="Mute"]')!.click())
+      expect(errors).toEqual([])
+      expect(audio.volume).toBe(0)
+      expect(container.querySelector<HTMLInputElement>('input[type="range"][max="1"]')!.valueAsNumber).toBe(0)
+    } finally {
+      window.removeEventListener('error', capture)
+    }
+  })
+
   it('keeps mute after the player is unmounted and mounted again', () => {
     mountPlayer()
     const mute = container.querySelector<HTMLButtonElement>('button[title="Mute"]')!
