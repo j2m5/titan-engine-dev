@@ -4,11 +4,9 @@ export function getJD(date: Date): number {
   return +date / 1000 / DAY + UNIX_EPOCH_JULIAN_DATE
 }
 
-export function getDateFromJD(jd: number) {
-  const date: Date = new Date()
-  const t: number = (jd - UNIX_EPOCH_JULIAN_DATE) * DAY * 1000
-  date.setTime(t)
-  return date
+export function getDateFromJD(jd: number): Date {
+  const milliseconds = (jd - UNIX_EPOCH_JULIAN_DATE) * DAY * 1000
+  return new Date(Math.round(milliseconds))
 }
 
 export function getJ2000SecondsFromJD(jd: number): number {

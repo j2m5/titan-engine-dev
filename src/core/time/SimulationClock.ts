@@ -10,6 +10,7 @@ import { getJD } from '@/core/helpers/jd'
 class SimulationClock extends EventEmitter<{ change: [] }> {
   private _epoch: number
   private _speedOfTime: number = 1
+  private roundingErrorDays = 0
 
   public constructor(initialEpoch: number = getJD(new Date())) {
     super()
@@ -24,14 +25,22 @@ class SimulationClock extends EventEmitter<{ change: [] }> {
     return this._speedOfTime
   }
 
-  /** Продвигает эпоху на прошедшие секунды кадра (формула перенесена из Engine 1:1) */
+  /** Продвигает эпоху на прошедшие секунды кадра с учётом скорости симуляции. */
   public advance(delta: number): void {
-    this._epoch += (delta * this._speedOfTime) / DAY
+    const days = (delta * this._speedOfTime) / DAY
+    if (days !== 0) {
+      // Суммирование Кэхэна сохраняет доли шага, теряемые при сложении с большой юлианской датой.
+      const step = days - this.roundingErrorDays
+      const next = this._epoch + step
+      this.roundingErrorDays = (next - this._epoch) - step
+      this._epoch = next
+    }
     this.emit('change')
   }
 
   public setEpoch(value: number): void {
     this._epoch = value
+    this.roundingErrorDays = 0
     this.emit('change')
   }
 
