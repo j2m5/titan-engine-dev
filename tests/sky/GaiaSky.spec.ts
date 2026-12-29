@@ -103,7 +103,10 @@ const ok = (tile: GaiaTile): Promise<ArrayBuffer> => Promise.resolve(new ArrayBu
 const of = (calls: Call[], name: string): Call[] => calls.filter((call) => call.name === name)
 const idOf = (call: Call): number => (call.bound as { id: number }).id
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
 
 describe('gaiaSkyUniforms', () => {
   it('приглушает звёзды до 70% при исходной экспозиции галактики', () => {
@@ -212,13 +215,103 @@ describe('GaiaSky', () => {
     expect(flip).toBeLessThan(firstUpload)
   })
 
-  it('тайлов нет — одно предупреждение с командой скачивания', async () => {
+  it('недоступный архив проверяет только первым файлом через 2 и 10 секунд, затем ждёт нового сценария', async () => {
+    vi.useFakeTimers()
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const { renderer } = fakeRenderer()
-    await new GaiaSky(renderer, createGaiaSkyUniforms(), () => Promise.reject(new Error('404')), tails).start()
+    const { renderer, calls } = fakeRenderer()
+    const uniforms = createGaiaSkyUniforms()
+    const fetchTile = vi.fn(ok).mockRejectedValue(new Error('404'))
+    const sky = new GaiaSky(renderer, uniforms, fetchTile, tails)
+    expect((await sky.start())?.aborted).toBe(true)
+    expect(fetchTile).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(fetchTile).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(fetchTile).toHaveBeenCalledTimes(4)
+    await vi.advanceTimersByTimeAsync(9999)
+    expect(fetchTile).toHaveBeenCalledTimes(4)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(fetchTile).toHaveBeenCalledTimes(5)
+    await vi.advanceTimersByTimeAsync(60000)
+    expect(fetchTile.mock.calls.map(([tile]) => tile)).toEqual(Array(5).fill(tails[0]))
 
     expect(warn).toHaveBeenCalledTimes(1)
     expect(String(warn.mock.calls[0][0])).toContain('npm run fetch:gaia-sky')
+    fetchTile.mockImplementation(ok)
+    expect((await sky.start())?.loaded).toBe(6)
+    expect(uniforms.uGaiaMinLod.value).toBe(4)
+    expect(of(calls, 'texStorage2D')).toHaveLength(3)
+    expect(sky.start()).toBeNull()
+    sky.dispose()
+  })
+
+  it('догружает пропущенную базовую грань и только потом детали в те же текстуры', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { renderer, calls } = fakeRenderer()
+    const uniforms = createGaiaSkyUniforms()
+    const fetchTile = vi.fn((tile: GaiaTile) => tile === tails[1] ? Promise.reject(new Error('offline')) : ok(tile))
+    const sky = new GaiaSky(renderer, uniforms, fetchTile, [...tails, ...level3])
+    expect((await sky.start())?.loaded).toBe(5)
+    expect(uniforms.uGaiaMinLod.value).toBe(GAIA_LEVELS)
+    expect(fetchTile.mock.calls.every(([tile]) => tile.level === 4)).toBe(true)
+    fetchTile.mockClear().mockImplementation(ok)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(fetchTile.mock.calls.map(([tile]) => tile)).toEqual([tails[1], ...level3])
+    expect(uniforms.uGaiaMinLod.value).toBe(3)
+    expect(of(calls, 'texStorage2D')).toHaveLength(3)
+    expect(sky.start()).toBeNull()
+    expect(vi.getTimerCount()).toBe(0)
+    sky.dispose()
+  })
+
+  it('отказ первого из недостающих тайлов не блокирует остальные, start не дублирует очередь', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { renderer } = fakeRenderer()
+    const uniforms = createGaiaSkyUniforms()
+    const missing = new Set(level3.slice(0, 2))
+    const fetchTile = vi.fn((tile: GaiaTile) => missing.has(tile) ? Promise.reject(new Error('offline')) : ok(tile))
+    const sky = new GaiaSky(renderer, uniforms, fetchTile, [...tails, ...level3])
+    await sky.start()
+    expect(uniforms.uGaiaMinLod.value).toBe(4)
+    fetchTile.mockClear()
+    missing.delete(level3[1])
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(fetchTile.mock.calls.map(([tile]) => tile)).toEqual(level3.slice(0, 2))
+    expect(uniforms.uGaiaMinLod.value).toBe(4)
+
+    missing.clear()
+    const retry = sky.start()
+    expect(sky.start()).toBeNull()
+    expect((await retry)?.loaded).toBe(1)
+    expect(uniforms.uGaiaMinLod.value).toBe(3)
+    expect(vi.getTimerCount()).toBe(0)
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(fetchTile).toHaveBeenCalledTimes(3)
+    sky.dispose()
+  })
+
+  it('потеря контекста и dispose отменяют таймер, новое небо получает свой лимит повторов', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { renderer, loseContext, restoreContext } = fakeRenderer()
+    const fetchTile = vi.fn(ok).mockRejectedValue(new Error('offline'))
+    const sky = new GaiaSky(renderer, createGaiaSkyUniforms(), fetchTile, tails)
+    await sky.start()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(fetchTile).toHaveBeenCalledTimes(4)
+    loseContext()
+    expect(vi.getTimerCount()).toBe(0)
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(fetchTile).toHaveBeenCalledTimes(4)
+    restoreContext()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(fetchTile).toHaveBeenCalledTimes(8)
+    sky.dispose()
+    expect(vi.getTimerCount()).toBe(0)
+    await vi.advanceTimersByTimeAsync(60000)
+    expect(fetchTile).toHaveBeenCalledTimes(8)
   })
 
   it('dispose: текстуры удалены, юниформы пусты, уровень — «ничего»; start создаёт заново', async () => {
@@ -281,6 +374,19 @@ describe('GaiaSky', () => {
     expect(of(calls, 'texStorage2D')).toHaveLength(9)
     sky.dispose()
     expect(of(calls, 'deleteTexture')).toHaveLength(3)
+  })
+
+  it('останавливает очередь, если GL уже потерян, а событие ещё не доставлено', async () => {
+    const { renderer, calls } = fakeRenderer()
+    const fetchTile = vi.fn(ok)
+    const sky = new GaiaSky(renderer, createGaiaSkyUniforms(), fetchTile, [...tails, ...level3])
+    const loading = sky.start()
+    vi.spyOn(renderer.getContext(), 'isContextLost').mockReturnValue(true)
+
+    expect(await loading).toEqual({ loaded: 0, failed: [], aborted: false, cancelled: true })
+    expect(fetchTile).toHaveBeenCalledTimes(1)
+    expect(of(calls, 'texSubImage2D')).toHaveLength(0)
+    sky.dispose()
   })
 
   it('поздний тайл потерянного контекста не меняет новое небо и не вызывает предупреждение', async () => {

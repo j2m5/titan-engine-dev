@@ -110,7 +110,7 @@ class Application {
     if (generation !== this.runGeneration) return
 
     if (config('background.source') === 'gaia') {
-      // Повторный start() ничего не делает: небо уже грузится или загружено
+      // Небо общее для всех сценариев. Если остались пропуски, пробуем их дозагрузить.
       void this.gaiaSky?.start()
       this.scene.add(new SkyboxBackground(null))
     } else if (!this.resourceObserver.sceneBackground) {

@@ -67,6 +67,27 @@ describe('loadGaiaTiles', () => {
     expect(result).toEqual({ loaded: 6, failed: [], aborted: false, cancelled: false })
   })
 
+  it('ждёт все базовые грани перед деталями и отделяет отложенные файлы от ошибок', async () => {
+    const detail = gaiaTiles().find(tile => tile.level === 3)!
+    const requested: GaiaTile[] = []
+    let release!: () => void
+    const slowFace = new Promise<void>(resolve => { release = resolve })
+    const loading = loadGaiaTiles([...tails, detail], async tile => {
+      requested.push(tile)
+      if (tile === tails[1]) {
+        await slowFace
+        throw new Error('offline')
+      }
+      return ok(tile)
+    }, () => {}, { retries: 0 })
+
+    await vi.waitFor(() => expect(requested.length).toBeGreaterThanOrEqual(6))
+    release()
+    const result = await loading
+    expect(requested).toEqual(tails)
+    expect(result).toEqual({ loaded: 5, failed: [tails[1]], aborted: false, cancelled: false })
+  })
+
   it('не больше concurrency запросов одновременно', async () => {
     let active = 0
     let peak = 0

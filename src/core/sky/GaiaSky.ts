@@ -23,9 +23,9 @@ export const fetchGaiaTile: GaiaTileFetcher = async (tile, signal) => {
 }
 
 const TEXTURE_KEYS: readonly GaiaTextureKey[] = ['galaxy', 'stars', 'starsCoarse']
+const RETRY_DELAYS_MS = [2000, 10000] as const
 
-function reportGaiaLoad(result: GaiaLoadResult): GaiaLoadResult {
-  if (result.cancelled) return result
+function reportGaiaLoad(result: GaiaLoadResult): void {
   if (result.aborted) {
     console.warn('[GaiaSky] Тайлы неба не найдены — скачать: npm run fetch:gaia-sky')
   } else if (result.failed.length > 0) {
@@ -35,7 +35,6 @@ function reportGaiaLoad(result: GaiaLoadResult): GaiaLoadResult {
       .join(', ')
     console.warn(`[GaiaSky] Не загружено тайлов: ${result.failed.length} (${names})`)
   }
-  return result
 }
 
 /**
@@ -63,8 +62,10 @@ export class GaiaSky {
   private galaxyMinLod = GAIA_LEVELS - 1
   private started = false
   private loadController: AbortController | null = null
-  /** Тайлы прошлой загрузки (до dispose или потери контекста) в новые текстуры не пишутся */
-  private generation = 0
+  /** Включает и отложенные детали. Данные загруженных тайлов остаются только на GPU. */
+  private readonly pending = new Set<GaiaTile>()
+  private retryTimer?: ReturnType<typeof setTimeout>
+  private retryCount = 0
 
   public constructor(
     private readonly renderer: GaiaSkyRenderer,
@@ -73,12 +74,13 @@ export class GaiaSky {
     private readonly tiles: readonly GaiaTile[] = gaiaTiles()
   ) {}
 
-  /** Повторный вызов до dispose — null; при потерянном контексте ждём восстановления */
+  /** Смена сценария даёт ещё одну попытку, если прошлый проход завершился с пропусками. */
   public start(): Promise<GaiaLoadResult> | null {
-    if (this.started) return null
-    this.started = true
-    this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost)
-    this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestored)
+    if (!this.started) {
+      this.started = true
+      this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost)
+      this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestored)
+    }
     return this.load()
   }
 
@@ -99,11 +101,38 @@ export class GaiaSky {
   }
 
   private load(): Promise<GaiaLoadResult> | null {
-    if (this.textures) return null
+    if (this.loadController || (this.textures && !this.pending.size)) return null
     const gl = this.renderer.getContext() as WebGL2RenderingContext
     if (gl.isContextLost()) return null
+    const initial = !this.textures
+    if (initial) this.initializeTextures(gl)
+    this.cancelRetry()
+    this.loadController = new AbortController()
+    const { signal } = this.loadController
+    return loadGaiaTiles([...this.pending], this.fetchTile, (tile, data) => this.upload(tile, data), {
+      signal,
+      probeFirst: this.pending.size === this.tiles.length,
+      retries: initial ? undefined : 0
+    }).then(result => {
+      // После потери контекста уже может идти новая загрузка со своим контроллером.
+      if (signal.aborted) return result
+      this.loadController = null
+      if (initial) reportGaiaLoad(result)
+      const delay = RETRY_DELAYS_MS[this.retryCount]
+      if (this.pending.size && delay !== undefined && !gl.isContextLost()) {
+        this.retryTimer = setTimeout(() => {
+          this.retryCount++
+          void this.load()
+        }, delay)
+      }
+      return result
+    })
+  }
+
+  private initializeTextures(gl: WebGL2RenderingContext): void {
     this.gl = gl
     this.tracker = new GaiaLevelTracker()
+    for (const tile of this.tiles) this.pending.add(tile)
     this.textures = {
       galaxy: this.createCube(GAIA_LEVELS, GAIA_CUBE_SIZE, true),
       stars: this.createCube(GAIA_MAX_FINE_STAR_LEVEL + 1, GAIA_CUBE_SIZE, false),
@@ -122,18 +151,17 @@ export class GaiaSky {
     this.uniforms.uGaiaGalaxy.value = this.wrappers.galaxy
     this.uniforms.uGaiaStars.value = this.wrappers.stars
     this.uniforms.uGaiaStarsCoarse.value = this.wrappers.starsCoarse
+  }
 
-    const generation = ++this.generation
-    this.loadController = new AbortController()
-    return loadGaiaTiles(this.tiles, this.fetchTile, (tile, data) => {
-      if (generation === this.generation) this.upload(tile, data)
-    }, { signal: this.loadController.signal }).then(result =>
-      generation === this.generation ? reportGaiaLoad(result) : result
-    )
+  private cancelRetry(): void {
+    clearTimeout(this.retryTimer)
+    this.retryTimer = undefined
   }
 
   private releaseTextures(): void {
-    this.generation++
+    this.cancelRetry()
+    this.retryCount = 0
+    this.pending.clear()
     this.loadController?.abort()
     this.loadController = null
     const gl = this.gl
@@ -180,7 +208,10 @@ export class GaiaSky {
     const gl = this.gl
     const textures = this.textures
     // isContextLost становится true ещё до доставки webglcontextlost.
-    if (!gl || !textures || gl.isContextLost()) return
+    if (!gl || !textures || gl.isContextLost()) {
+      this.loadController?.abort()
+      return
+    }
     // three оставляет флаги распаковки своих текстур (flipY) — сброс до своих
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
@@ -200,6 +231,7 @@ export class GaiaSky {
       )
     }
     this.tracker.markLoaded(tile)
+    this.pending.delete(tile)
     // Читаются только полные уровни: незалитое чёрное, а не дыра в небе
     const complete = this.tracker.completeLevel()
     this.uniforms.uGaiaMinLod.value = Math.min(complete, GAIA_LEVELS)

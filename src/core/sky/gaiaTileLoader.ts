@@ -1,19 +1,20 @@
-import { gaiaTileByteLength, type GaiaTile } from '@/core/sky/gaiaTiles'
+import { GAIA_LAST_FILE_LEVEL, gaiaTileByteLength, type GaiaTile } from '@/core/sky/gaiaTiles'
 
 export type GaiaTileFetcher = (tile: GaiaTile, signal?: AbortSignal) => Promise<ArrayBuffer>
 
 export interface GaiaLoadResult {
   loaded: number
   failed: GaiaTile[]
-  /** Первый тайл не пришёл — тайлов нет вовсе, остальные не запрашивались */
+  /** Пробный запрос не прошёл, остальные тайлы не запрашивались */
   aborted: boolean
   /** Владелец отменил загрузку; это не ошибка доступности тайлов */
   cancelled: boolean
 }
 
 /**
- * Загрузка тайлов: первый — отдельно, затем до `concurrency` запросов разом в
- * порядке списка. Тайл неверной длины (HTML-заглушка dev-сервера) — отказ.
+ * Сначала проба доступности архива, затем базовые грани и только после них детали.
+ * При дозагрузке известного архива проба не нужна — проверяем все пропуски.
+ * Тайл неверной длины (HTML-заглушка dev-сервера) — отказ.
  * Разбор — без копии: платформы WebGL little-endian, как и данные.
  * Отмена останавливает запросы, повторы и очередь; поздние ответы отбрасываются.
  */
@@ -21,7 +22,12 @@ export async function loadGaiaTiles(
   tiles: readonly GaiaTile[],
   fetchTile: GaiaTileFetcher,
   onTile: (tile: GaiaTile, data: Uint32Array) => void,
-  { concurrency = 6, retries = 2, signal }: { concurrency?: number; retries?: number; signal?: AbortSignal } = {}
+  { concurrency = 6, retries = 2, probeFirst = true, signal }: {
+    concurrency?: number
+    retries?: number
+    probeFirst?: boolean
+    signal?: AbortSignal
+  } = {}
 ): Promise<GaiaLoadResult> {
   const failed: GaiaTile[] = []
   let loaded = 0
@@ -37,6 +43,7 @@ export async function loadGaiaTiles(
           throw new Error(`${tile.name}: ${buffer.byteLength} байт`)
         }
         onTile(tile, new Uint32Array(buffer))
+        if (signal?.aborted) return false
         loaded++
         return true
       } catch {
@@ -48,18 +55,25 @@ export async function loadGaiaTiles(
     return false
   }
 
-  if (tiles.length === 0) return result()
-  if (!(await attempt(tiles[0]))) {
-    return signal?.aborted ? result() : { ...result(), failed: [...tiles], aborted: true }
-  }
-
-  let next = 1
-  const worker = async (): Promise<void> => {
-    while (next < tiles.length && !signal?.aborted) {
-      const tile = tiles[next++]
-      await attempt(tile)
+  const base = tiles.filter(tile => tile.level === GAIA_LAST_FILE_LEVEL)
+  const details = tiles.filter(tile => tile.level !== GAIA_LAST_FILE_LEVEL)
+  if (probeFirst) {
+    const probe = (base.length ? base : details).shift()
+    if (probe && !(await attempt(probe))) {
+      return signal?.aborted ? result() : { ...result(), failed: [...tiles], aborted: true }
     }
   }
-  await Promise.all(Array.from({ length: Math.min(concurrency, tiles.length - 1) }, worker))
+
+  const loadGroup = async (group: GaiaTile[]): Promise<void> => {
+    let next = 0
+    const worker = async (): Promise<void> => {
+      while (next < group.length && !signal?.aborted) {
+        await attempt(group[next++])
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(concurrency, group.length) }, worker))
+  }
+  await loadGroup(base)
+  if (!failed.length && !signal?.aborted) await loadGroup(details)
   return result()
 }
