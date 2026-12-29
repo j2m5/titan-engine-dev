@@ -9,7 +9,8 @@ const App = observer(() => {
 
   return (
     <>
-      {!engineStore.scenario ? <HomePage /> : engineStore.appLoadingStatus ? <LoadingScreen /> : null}
+      <HomePage />
+      {engineStore.scenario && engineStore.appLoadingStatus && <LoadingScreen />}
       {/* Keep session UI state (including the selected audio track) across menu returns. */}
       {SimulationUI && <SimulationUI />}
       <NotificationMessage />

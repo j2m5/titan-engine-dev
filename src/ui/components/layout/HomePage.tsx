@@ -13,12 +13,9 @@ import { getFullURL } from '@/core/helpers'
 
 const DataEditorModal = import.meta.env.DEV ? lazy(() => import('@/ui/editor/DataEditorModal')) : null
 
-const HomePage = observer(() => {
-  const [editorOpen, setEditorOpen] = useState(false)
-  const [editorRequested, setEditorRequested] = useState(false)
-
+function ScenarioMenu({ onOpenEditor }: { onOpenEditor: () => void }) {
   return (
-    <div className="home-page">
+    <>
       <TitanTopbar>
         <TitanFlex align="center">
           <TitanFlex>
@@ -29,7 +26,7 @@ const HomePage = observer(() => {
 
         {DataEditorModal && (
           <TitanFlex align="center">
-            <TitanButton onClick={() => { setEditorRequested(true); setEditorOpen(true) }}>Data Editor</TitanButton>
+            <TitanButton onClick={onOpenEditor}>Data Editor</TitanButton>
           </TitanFlex>
         )}
       </TitanTopbar>
@@ -50,10 +47,24 @@ const HomePage = observer(() => {
           />
         ))}
       </TitanGrid>
+    </>
+  )
+}
 
+const HomePage = observer(() => {
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [editorRequested, setEditorRequested] = useState(false)
+  const inMenu = !engineStore.scenario
+
+  // Keep the draft and in-flight save together, but release the cards and previews during a scenario.
+  if (!inMenu && !editorRequested) return null
+
+  return (
+    <div className="home-page" hidden={!inMenu}>
+      {inMenu && <ScenarioMenu onOpenEditor={() => { setEditorRequested(true); setEditorOpen(true) }} />}
       {DataEditorModal && editorRequested && (
         <Suspense fallback={null}>
-          <DataEditorModal visible={editorOpen} onClose={() => setEditorOpen(false)} />
+          <DataEditorModal visible={inMenu && editorOpen} onClose={() => setEditorOpen(false)} />
         </Suspense>
       )}
     </div>
