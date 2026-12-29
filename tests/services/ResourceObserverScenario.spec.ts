@@ -24,7 +24,7 @@ type StreamingInternals = {
   loaded: Set<string>
   loadedAt: Map<string, number>
   inFlight: Set<string>
-  attempted: Map<string, number>
+  attempted: ResourceObserver['attempted']
   pathActors: Map<string, Set<number>>
   pathLoads: Map<string, { controller: AbortController; promise: Promise<LoadResult | null> }>
 }
@@ -55,7 +55,7 @@ describe('ResourceObserver — смена сценария сбрасывает 
     state.loaded.add('planets/a.jpg')
     state.loadedAt.set('planets/a.jpg', Date.now())
     state.inFlight.add('planets/b.jpg')
-    state.attempted.set('planets/c.jpg', Date.now())
+    state.attempted.set('planets/c.jpg', { failures: 1, retryAt: Date.now() + 1000 })
     state.pathActors.set('planets/a.jpg', new Set([1, 2]))
     const cancelled = new AbortController()
     state.pathLoads.set('planets/d.jpg', { controller: cancelled, promise: Promise.resolve(null) })

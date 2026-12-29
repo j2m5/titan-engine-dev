@@ -95,12 +95,14 @@ function makeTexture(): Texture {
  * Учёт стриминга наблюдателя ключуется путём (задача 2) — приведение типа,
  * тот же приём, что и в соседних спеках.
  */
-function streamingState(observer: ResourceObserver): {
+type StreamingInternals = {
   loaded: Set<string>
   loadedAt: Map<string, number>
-  attempted: Map<string, number>
-} {
-  return observer as unknown as { loaded: Set<string>; loadedAt: Map<string, number>; attempted: Map<string, number> }
+  attempted: ResourceObserver['attempted']
+}
+
+function streamingState(observer: ResourceObserver): StreamingInternals {
+  return observer as unknown as StreamingInternals
 }
 
 function makeClosestChangeObserver(

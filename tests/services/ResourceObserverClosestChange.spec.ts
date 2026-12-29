@@ -61,15 +61,13 @@ function makeBigTexture(): Texture {
  * `evictPath`) не отличают «гварда сработала» от «гварда сломана, но
  * дедупликация путей замаскировала последствия».
  *
- * Задача 2 переехала с учёта по актору на учёт по пути: `loaded`/`inFlight`
- * теперь `Set<string>`, `attempted` — `Map<string, number>` (путь → момент
- * провала, нужен для бэкоффа части 3), а `actorPaths` (actorId → пути)
- * заменён на `pathActors` (путь → id акторов-владельцев).
+ * Бронь и повторы учитываются по пути. Один путь может быть общим
+ * для нескольких акторов из `pathActors`.
  */
 type StreamingInternals = {
   loaded: Set<string>
   inFlight: Set<string>
-  attempted: Map<string, number>
+  attempted: ResourceObserver['attempted']
   pathActors: Map<string, Set<number>>
   pathLoads: Map<string, { controller: AbortController; promise: Promise<LoadResult | null> }>
 }

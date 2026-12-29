@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LoadingManager } from 'three'
 import { streaming } from '@/config/streaming'
-import { BitmapTransport } from '@/core/textures/BitmapTransport'
+import { BitmapTransport, TransientTextureError } from '@/core/textures/BitmapTransport'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -64,6 +64,7 @@ describe('BitmapTransport request deadline', () => {
     expect(result.settled).toBe(false)
     await vi.advanceTimersByTimeAsync(1)
     expect(result.error?.name).toBe('TimeoutError')
+    expect(result.error).toBeInstanceOf(TransientTextureError)
     await done
     expect(result.error?.message).toContain('/resolved.png')
     expect(signals[0].aborted).toBe(true)
@@ -89,6 +90,7 @@ describe('BitmapTransport request deadline', () => {
     try {
       await vi.advanceTimersByTimeAsync(40)
       expect(result.error?.name).toBe('TimeoutError')
+      expect(result.error).not.toBeInstanceOf(TransientTextureError)
       expect(completed).toHaveBeenCalledOnce()
     } finally {
       decode.resolve(decoded)

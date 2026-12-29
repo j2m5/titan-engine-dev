@@ -6,9 +6,9 @@ import { ResourceObserver } from '@/core/services/ResourceObserver'
 import { resourceStorage } from '@/core/services/ResourceStorage'
 import { TextureProvider } from '@/core/textures/TextureProvider'
 import { TextureBudget } from '@/core/streaming/TextureBudget'
-import type { MapCandidate } from '@/core/streaming/types'
 import type { IResource } from '@/core/models/types'
 import type { SceneObserver } from '@/core/services/SceneObserver'
+import { observedRecord } from './observedActor'
 
 const resource = (path: string, resourceType: IResource['resourceType'] = 'diffuse'): IResource => ({
   id: -1, path, resourceType, lifecycle: 'resident'
@@ -18,8 +18,14 @@ function fixture() {
   const progress = { setTotal: vi.fn(), setProgress: vi.fn(), setAsset: vi.fn() }
   const notifications = { dispatch: vi.fn() }
   const renderer = { initTexture: vi.fn(), capabilities: { getMaxAnisotropy: () => 1 } }
+  const saturn = observedRecord('Saturn', 300)
+  let refresh!: () => Promise<void>
+  const sceneObserver = {
+    data: new Map([[saturn.actorId, saturn]]),
+    subscribe(_event: string, callback: () => Promise<void>) { refresh = callback }
+  } as unknown as SceneObserver
   const observer = new ResourceObserver(
-    { subscribe: vi.fn() } as unknown as SceneObserver,
+    sceneObserver,
     new TextureProvider(renderer as unknown as WebGLRenderer),
     progress, notifications, new Scene(), new TextureBudget(1024 ** 3)
   )
@@ -36,7 +42,7 @@ function fixture() {
     } }))
   }))
   vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 2, height: 2, close: vi.fn() })))
-  return { observer, progress, notifications, signals, renderer }
+  return { observer, progress, notifications, signals, renderer, refresh }
 }
 
 describe('ResourceObserver transport timeout integration', () => {
@@ -81,25 +87,29 @@ describe('ResourceObserver transport timeout integration', () => {
     observer.scenario = null
   })
 
-  it('releases a stalled streaming reservation into the existing failure backoff', async () => {
-    const { observer, notifications } = fixture()
+  it('releases a stalled download and retries the wanted path after one second', async () => {
+    const { observer, notifications, refresh } = fixture()
     const state = observer as unknown as {
-      loadPath(candidate: MapCandidate): Promise<void>
       inFlight: Set<string>
       loaded: Set<string>
       pathLoads: Map<string, unknown>
-      attempted: Map<string, number>
     }
-    const path = 'planets/mercury/mercury.jpg'
-    const pending = state.loadPath({ actorId: 1, name: 'Mercury', path, typeRank: 0, actorPriority: 1 })
+    const path = 'planets/saturn/saturn.jpg'
+    const pending = refresh()
     expect(state.inFlight.has(path)).toBe(true)
     await vi.advanceTimersByTimeAsync(100)
     expect(state.inFlight.has(path)).toBe(false)
     await pending
     expect(state.pathLoads.has(path)).toBe(false)
     expect(state.loaded.has(path)).toBe(false)
-    expect(state.attempted.get(path)).toBe(Date.now())
     expect(resourceStorage.getTexture(path)).toBeUndefined()
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(new Blob()))
+    await vi.advanceTimersByTimeAsync(999)
+    await refresh()
+    expect(fetch).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1)
+    await refresh()
+    expect(resourceStorage.getTexture(path)).toBeDefined()
     expect(notifications.dispatch).toHaveBeenCalledOnce()
     observer.scenario = null
   })

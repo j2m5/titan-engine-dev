@@ -90,6 +90,8 @@ When replacing a resource, start from the complete local archive. Run `npm run c
 
 With `VITE_FS_DRIVER=local`, the production build copies the linked archive into `dist/images/textures` for local preview. With `VITE_FS_DRIVER=s3`, the [Vite plugin](vite/cloudPublicAssetsPlugin.ts) skips that directory even when the link points to a disconnected drive. Both builds include the scenario images and license notices. Files imported directly by application modules, including the optional generated cloud coverage maps, still follow Vite's normal asset pipeline.
 
+During a flight, the streamer retries a texture only while the scene still needs it. After a network failure, download timeout or HTTP 408, 429 or 5xx response, the [default delays](src/config/streaming.ts) are 1 second, then 3 seconds, then 30 seconds after each further failure. A visible `Retry-After` header can extend the wait. The next streaming update checks the memory budget before retrying. Missing files, decode failures and heightmaps keep their 30-second delay.
+
 `npm run fetch:gaia-sky` downloads only the Gaia sky files into `public/images/textures/sky/gaia`; it does not fetch planetary resources. The Gaia sky map is by Eric Bruneton and is built from ESA Gaia DR2 and Tycho-2 catalogues; it is used with the author's permission for non-commercial purposes. For S3 mode, configure a readable endpoint and bucket with CORS that permits requests from the app.
 
 ## Terrain flights

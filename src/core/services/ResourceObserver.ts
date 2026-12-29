@@ -10,6 +10,7 @@ import {
 } from '@/core/renderables/DetailedRingStreamingSystem/AsteroidProfiles'
 import { SceneObserver } from '@/core/services/SceneObserver'
 import { TextureProvider } from '@/core/textures/TextureProvider'
+import { TransientTextureError } from '@/core/textures/BitmapTransport'
 import type { LoadResult, TextureRequest } from '@/core/textures/types'
 import { cubeTextureRequest, textureRequestFrom } from '@/core/textures/textureRequest'
 import { CubeTexture, Scene, type Object3D } from 'three'
@@ -109,12 +110,8 @@ class ResourceObserver {
   private readonly loadedAt: Map<string, number> = new Map()
   /** Пути с загрузкой в полёте: их нельзя ни запрашивать повторно, ни вытеснять. */
   private readonly inFlight: Set<string> = new Set()
-  /**
-   * Пути, чья загрузка провалилась, и когда именно. Время нужно ради бэкоффа:
-   * путь в зоне пола не покидает `wantedPaths` никогда, и без истечения одна
-   * сетевая икота держала бы его исключённым до конца сессии.
-   */
-  private readonly attempted: Map<string, number> = new Map()
+  /** Счётчик живёт до успеха или потери спроса, в том числе во время повторной загрузки. */
+  private readonly attempted = new Map<string, { failures: number; retryAt: number }>()
   /**
    * Путь → id акторов, которые на него ссылаются в ТЕКУЩЕМ пересчёте.
    * Перестраивается каждым `collectCandidates` с нуля — отвечает на вопрос
@@ -416,10 +413,11 @@ class ResourceObserver {
   /**
    * Уведомление принадлежит запросу, а не глобальному LoadingManager:
    * его onError мог быть заменён новым сценарием до ошибки старого запроса.
-   * Сетевые и конфигурационные ошибки дают одно уведомление на запрос.
+   * Повторные запросы одного пути дают одно уведомление до восстановления
+   * загрузки или потери спроса на этот путь.
    */
   private reportLoadError(request: TextureRequest, cause: unknown, epoch: number): void {
-    if (this.epoch !== epoch) return
+    if (this.epoch !== epoch || this.attempted.has(request.name)) return
     const error: Error = cause instanceof Error ? cause : new Error(String(cause))
     this.notifications.dispatch({
       type: 'error',
@@ -434,15 +432,12 @@ class ResourceObserver {
   private closestChange = async (): Promise<void> => {
     const { candidates, cutoffCount } = this.collectCandidates()
 
-    // Бэкофф: истёкшие провалы прощаются и снова становятся кандидатами,
-    // остальные исключаются из предложения на этот такт.
+    // Повтор снова проходит через бюджет. Ожидание не резервирует память.
     const now: number = Date.now()
-    const backoffMs: number = config('streaming.retryBackoffMs')
     const excluded: Set<string> = new Set()
 
-    for (const [path, failedAt] of this.attempted) {
-      if (now - failedAt >= backoffMs) this.attempted.delete(path)
-      else excluded.add(path)
+    for (const [path, { retryAt }] of this.attempted) {
+      if (now < retryAt) excluded.add(path)
     }
 
     const decision: StreamDecision = decideStreaming(
@@ -463,8 +458,7 @@ class ResourceObserver {
 
     // Провал снимается по `wantedPaths`, а не по `load`: исключённый путь в
     // `load` не появится никогда, и битый путь ретраился бы бесконечно.
-    // Второе правило прощения — истечение бэкоффа выше.
-    for (const path of [...this.attempted.keys()]) {
+    for (const path of this.attempted.keys()) {
       if (!decision.wantedPaths.has(path)) this.attempted.delete(path)
     }
 
@@ -831,7 +825,6 @@ class ResourceObserver {
     this.inFlight.add(path)
     this.loaded.add(path)
     try {
-      let ok = true
       if (!resourceStorage.getTexture(path)) {
         if (!reservation) {
           const resource = Resource.where({ path }).first()
@@ -851,18 +844,18 @@ class ResourceObserver {
             if (owner && result?.ok) result.texture.dispose()
             return
           }
-          if (!result?.ok) ok = false
-          else if (!resourceStorage.getTexture(path)) {
+          if (!result?.ok) {
+            this.handleLoadFailure(candidate, result?.error)
+            return
+          }
+          if (!resourceStorage.getTexture(path)) {
             this.budget.measure(path, result.texture)
             resourceStorage.addTexture(result.texture)
           }
         }
       }
       if (!current()) return
-      if (!ok) {
-        this.handleLoadFailure(candidate)
-        return
-      }
+      this.attempted.delete(path)
       this.loadedAt.set(path, Date.now())
       for (const actorId of this.materialOwners(path, candidate.actorId)) {
         this.withActorMaterial(actorId, (material: AbstractShaderMaterial): void => material.updateMaterial())
@@ -870,6 +863,7 @@ class ResourceObserver {
     } catch (cause) {
       if (current()) {
         if (isAbortError(cause)) {
+          this.attempted.delete(path)
           this.loaded.delete(path)
           this.loadedAt.delete(path)
           this.boundOwners.delete(path)
@@ -901,8 +895,13 @@ class ResourceObserver {
    * из `loadPath` и не даёт одному сломанному материалу оборвать откат
    * остальных совладельцев пути.
    */
-  private handleLoadFailure(candidate: MapCandidate): void {
-    this.attempted.set(candidate.path, Date.now())
+  private handleLoadFailure(candidate: MapCandidate, error?: Error): void {
+    const failures = this.attempted.get(candidate.path)?.failures ?? 0
+    const backoff = config('streaming.retryBackoffMs')
+    const delay = error instanceof TransientTextureError
+      ? Math.max(config('streaming.textureRetryDelaysMs')[failures] ?? backoff, error.retryAfterMs)
+      : backoff
+    this.attempted.set(candidate.path, { failures: failures + 1, retryAt: Date.now() + delay })
     this.loaded.delete(candidate.path)
     // Провал МОГ случиться уже после регистрации текстуры (updateMaterial
     // бросил): без симметричного с `evictPath` отката байты остались бы в
