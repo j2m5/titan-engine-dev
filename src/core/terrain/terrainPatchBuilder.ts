@@ -6,6 +6,8 @@ import { buildShadowHeightBits, type ShadowHeightBits } from './terrainShadowBit
 
 /** Задание на сборку одного патча — всё, что нужно ядру мешера (см. buildTerrainPatchArrays). */
 export interface PatchBuildJob {
+  /** Метка группы только на главном потоке. В сообщения воркера не входит. */
+  readonly owner?: symbol
   field: TerrainHeightField
   face: number
   i: number
@@ -30,7 +32,7 @@ export interface PatchBuildResult {
 /**
  * Строитель патчей: синхронный (тесты, вода, фолбэк без Worker) или
  * воркерный. На запрос ровно один раз зовётся либо `onDone`, либо `onError`
- * (исключение постройки), кроме отменённых через releaseAll/dispose; вызывающий сам решает,
+ * (исключение постройки), кроме отменённых через release с меткой, releaseAll или dispose. Вызывающий сам решает,
  * нужен ли результат ещё (узел мог выйти из желаемого набора, группа —
  * освободиться).
  *
@@ -56,7 +58,8 @@ export interface TerrainPatchBuilder {
     onDone: (heights: Float32Array) => void,
     onError: (error: unknown) => void
   ): void
-  release(field: TerrainHeightField): void
+  /** Снимает одну ссылку на поле. С меткой отменяет также незавершённые патчи этой группы. */
+  release(field: TerrainHeightField, owner?: symbol): void
   /**
    * Отменяет незавершённые задания без callbacks и снимает все регистрации полей.
    * Строитель остаётся пригодным для нового сценария. Звать только после разборки всех групп:

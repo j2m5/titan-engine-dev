@@ -168,6 +168,7 @@ abstract class TerrainPatchGroup extends Group {
   private readonly pool: TerrainPatchPool
   private readonly morphEnabled: boolean
   private readonly live = new Map<number, LiveEntry>()
+  private readonly patchOwner = Symbol('TerrainPatchGroup')
   private readonly pending = new Map<number, PendingEntry>()
   /** Узлы, чья постройка упала: больше не запрашиваются (см. onPatchFailed). */
   private readonly failed = new Set<number>()
@@ -529,7 +530,7 @@ abstract class TerrainPatchGroup extends Group {
     for (const child of [...this.children]) disposeSceneTree(child)
     this.pool.dispose()
     this.patchMaterial.dispose()
-    this.builder.release(this.field)
+    this.builder.release(this.field, this.patchOwner)
   }
 
   /**
@@ -554,6 +555,7 @@ abstract class TerrainPatchGroup extends Group {
 
     this.builder.request(
       {
+        owner: this.patchOwner,
         field: this.field,
         face: address.face,
         i: address.i,

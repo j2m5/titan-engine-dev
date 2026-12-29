@@ -246,8 +246,15 @@ export class WorkerTerrainPatchBuilder implements TerrainPatchBuilder {
     this.worker!.postMessage({ type: 'buildNearTile', requestId, fieldId: id, params }, [])
   }
 
-  public release(field: TerrainHeightField): void {
-    // после отказа fields пуст — выход здесь
+  public release(field: TerrainHeightField, owner?: symbol): void {
+    // До проверки fields: при отказе воркера реестр уже пуст, а обработчик
+    // предыдущего результата ещё может разобрать соседнюю группу.
+    if (owner !== undefined) {
+      for (const [id, { job }] of this.outstanding) {
+        if (job.field === field && job.owner === owner) this.outstanding.delete(id)
+      }
+    }
+
     const entry = this.fields.get(field)
     if (!entry) return
 
@@ -352,10 +359,10 @@ export class WorkerTerrainPatchBuilder implements TerrainPatchBuilder {
     this.stopWorker()
     this.fields.clear()
 
-    // очистка до реплея: onDone может сразу позвать request — тот уйдёт в fallback
-    const stranded = [...this.outstanding.values()]
-    this.outstanding.clear()
-    for (const { job, onDone, onError } of stranded) {
+    // Удаляем по одному: release из onDone может отменить следующие задания.
+    // Новые запросы сразу идут в fallback и в эту Map уже не попадают.
+    for (const [id, { job, onDone, onError }] of this.outstanding) {
+      this.outstanding.delete(id)
       // сбой постройки строитель отдаёт в onError; здесь ловится только исключение потребителя
       try {
         fallback.request(job, onDone, onError)
