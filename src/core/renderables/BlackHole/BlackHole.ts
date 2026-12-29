@@ -12,6 +12,7 @@ import {
   WebGLRenderer
 } from 'three'
 import { Actor } from '@/core/models/Actor'
+import { MESH_MARGIN } from './blackHoleRadii'
 import { BlackHoleParameters } from '@/core/renderables/BlackHole/BlackHoleParameters'
 import { BlackHoleMaterial } from '@/core/renderables/BlackHole/BlackHoleMaterial'
 import { UpdateContext } from '@/core/UpdateContext'
@@ -19,6 +20,8 @@ import { ResourceObserver } from '@/core/services/ResourceObserver'
 import type { LensEntry, LensRegistry } from '@/core/services/LensRegistry'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { BLACK_HOLE_LAYER, type SceneFrameConsumer } from '@/core/graphic/passes/DepthVolume'
+
+export { MESH_MARGIN }
 
 /**
  * Чёрная дыра (уровень L0): bounding-сфера зоны симуляции лензирования
@@ -32,14 +35,6 @@ import { BLACK_HOLE_LAYER, type SceneFrameConsumer } from '@/core/graphic/passes
  * scene.background: собственный фоновый проход (SkyboxBackground) снял
  * присвоение scene.background, и оно теперь всегда null
  */
-/**
- * Меш описан вокруг аналитической сферы зоны: многогранник 64×32 лежит внутри
- * неё до 0.5 % радиуса, и без запаса между гранями и сферой оставалась бы
- * полоска фона без сдвига (снаружи проход сдвигает только при b > R).
- * Лишнее фрагментник режет discard по b > simulationRs
- */
-export const MESH_MARGIN: number = 1.008
-
 class BlackHole extends Mesh implements SceneFrameConsumer {
   public model: Actor
   declare public geometry: BufferGeometry

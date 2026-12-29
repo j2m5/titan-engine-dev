@@ -91,6 +91,27 @@ describe('Редактор данных: сохранение', () => {
     expect(editor.validation.ok).toBe(true)
   })
 
+  it('blocks invalid black hole masses before writing files and saves the restored draft', async () => {
+    await renderShippedEditor()
+    const physical = editor.draft.physicalObjects.find(row => row.id === 40)!
+    const save = editor.save
+    for (const mass of [0, -1, Number.MIN_VALUE, 1e-10, Number.MAX_VALUE]) {
+      await act(async () => {
+        editor.upsert('physicalObjects', { ...physical, mass })
+        await save()
+      })
+      expect(saveSpy).not.toHaveBeenCalled()
+      expect(editor.saveStatus).toContain('Cannot save:')
+    }
+
+    await act(async () => {
+      editor.upsert('physicalObjects', physical)
+      await save()
+    })
+    expect(editor.validation.ok).toBe(true)
+    expect(saveSpy).toHaveBeenCalledOnce()
+  })
+
   it('blocks same-tick saving of negative orbital gravity and saves corrected masses', async () => {
     await renderShippedEditor()
     const physical = editor.draft.physicalObjects.find(row => row.actorId === 55)!

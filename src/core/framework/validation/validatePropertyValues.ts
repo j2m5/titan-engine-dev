@@ -1,5 +1,6 @@
 import { LinearSRGBColorSpace, NoColorSpace, SRGBColorSpace } from 'three'
 import { CIRCLE, G, SolarMass } from '@/core/constants'
+import { hasUsableBlackHoleRadii } from '@/core/renderables/BlackHole/blackHoleRadii'
 import type { DatabaseSnapshot, ValidationIssue } from './validationTypes'
 
 /**
@@ -169,16 +170,29 @@ export function checkPropertyValues(db: DatabaseSnapshot, aliasByActor: Map<numb
     }
   }
 
-  // Для комет некорректная масса или радиус блокируют сохранение.
+  // У чёрной дыры радиус горизонта выводится из массы, а не из хранимого radius.
   for (const phys of db.physicalObjects) {
-    const isComet = aliasByActor.get(phys.actorId) === 'comet'
+    const alias = aliasByActor.get(phys.actorId)
+    const isComet = alias === 'comet'
     if (phys.mass <= 0) {
       issues.push({
-        level: isComet ? 'error' : 'warning',
+        level: isComet || alias === 'blackHole' ? 'error' : 'warning',
         collection: 'physicalObjects',
         entity: phys.id,
         message: `physicalObjects#${phys.id} (actor ${phys.actorId}) has non-positive mass: ${phys.mass}`
       })
+    } else if (alias === 'blackHole' && Number.isFinite(phys.mass)) {
+      const rendering = db.renderingObjects.find(row => row.actorId === phys.actorId)
+      if (!hasUsableBlackHoleRadii(phys.mass, rendering?.data ?? {})) {
+        const override = rendering && hasUsableBlackHoleRadii(phys.mass)
+        const collection = override ? 'renderingObjects' : 'physicalObjects'
+        const entity = override ? rendering.id : phys.id
+        issues.push({
+          level: 'error', collection, entity,
+          message: `${collection}#${entity} (actor ${phys.actorId}) black hole radius or inverse scale is outside the positive WebGL range. ` +
+            (override ? 'Check visualScale and disk and simulation radii.' : 'Check mass.')
+        })
+      }
     }
     if (phys.radius <= 0) {
       issues.push({

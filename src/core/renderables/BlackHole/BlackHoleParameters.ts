@@ -1,21 +1,19 @@
-import { Actor } from '@/core/models/Actor'
+import type { Actor } from '@/core/models/Actor'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { readRenderingData } from '@/core/helpers/renderingData'
+import {
+  type BlackHoleRadiusOptions,
+  resolveBlackHoleRadii,
+  schwarzschildRadiusKm,
+  SIMULATION_DISK_MARGIN
+} from './blackHoleRadii'
 
 /**
  * Параметры рендеринга чёрной дыры (слой renderingObject.data)
  * Все поля опциональны: минимальная дыра в базе — physicalObject (mass, temperature) + data: {}
  * Радиусы — в километрах, как у остальных объектов проекта
  */
-export interface IBlackHoleRenderingObject {
-  /** Художественный множитель визуального размера, не влияет на массу. По умолчанию 1 */
-  visualScale?: number
-  /** Внутренний радиус аккреционного диска, км. По умолчанию вычисляется: 3·rsVisual (ISCO) */
-  diskInnerRadius?: number
-  /** Внешний радиус аккреционного диска, км. По умолчанию вычисляется: 14·rsVisual */
-  diskOuterRadius?: number
-  /** Радиус зоны симуляции лензирования (bounding-сфера), км. По умолчанию: max(27·rsVisual, 2·diskOuterRadius) */
-  simulationRadius?: number
+export interface IBlackHoleRenderingObject extends BlackHoleRadiusOptions {
   /** Базовый HDR-множитель эмиссии вблизи диска. По умолчанию 6 */
   diskIntensity?: number
   /** Предельное усиление эмиссии вдали от диска; 1 — без усиления. По умолчанию 48 */
@@ -30,23 +28,6 @@ export interface IBlackHoleRenderingObject {
   photonRingIntensity?: number
 }
 
-/** Гравитационная постоянная в СИ, м³/(кг·с²). Проектная G — гауссова и для метрики не годится */
-const GRAVITATIONAL_CONSTANT_SI: number = 6.6743e-11
-/** Скорость света в СИ, м/с */
-const LIGHT_SPEED_SI: number = 2.99792458e8
-
-/** Внутренний радиус диска по умолчанию: ISCO = 3·rs */
-const DISK_INNER_FACTOR: number = 3.0
-/** Внешний радиус диска по умолчанию: 14·rs */
-const DISK_OUTER_FACTOR: number = 14.0
-/** Радиус зоны симуляции по умолчанию: 27·rs */
-const SIMULATION_FACTOR: number = 27.0
-/** Запас зоны симуляции относительно внешнего радиуса диска (касательные лучи изгибаются по дуге) */
-const SIMULATION_DISK_MARGIN: number = 2.0
-/** Нижний кламп внутреннего радиуса диска: ниже фотонной сферы (1.5·rs) диск не живёт */
-const DISK_INNER_MIN_FACTOR: number = 1.6
-/** Радиус тени Шварцшильда: √27/2 ≈ 2.598·rs */
-const SHADOW_FACTOR: number = Math.sqrt(27) / 2
 /** Допустимое относительное расхождение хранимого radius и вычисленного rs */
 const STORED_RADIUS_TOLERANCE: number = 0.01
 
@@ -113,10 +94,14 @@ class BlackHoleParameters {
     const data: IBlackHoleRenderingObject = readRenderingData<IBlackHoleRenderingObject>(model) ?? {}
 
     const mass: number = physical.getAttribute('mass')!
-    this.schwarzschildRadius = BlackHoleParameters.schwarzschildRadiusKm(mass)
-    this.visualScale = data.visualScale ?? 1
-    this.rsVisual = this.schwarzschildRadius * this.visualScale
-    this.shadowRadius = SHADOW_FACTOR * this.rsVisual
+    const radii = resolveBlackHoleRadii(mass, data, message => this.warn(message))
+    this.schwarzschildRadius = radii.schwarzschildRadius
+    this.visualScale = radii.visualScale
+    this.rsVisual = radii.rsVisual
+    this.shadowRadius = radii.shadowRadius
+    this.diskInnerRadius = radii.diskInnerRadius
+    this.diskOuterRadius = radii.diskOuterRadius
+    this.simulationRadius = radii.simulationRadius
 
     this.temperature = physical.getAttribute('temperature', 0)
     this.hasDisk = this.temperature > 0
@@ -124,29 +109,10 @@ class BlackHoleParameters {
     this.axialTilt = physical.getAttribute('axialTilt', 0)
     this.rotationPeriod = physical.getAttribute('rotationPeriod', 1)
 
-    const innerMin: number = DISK_INNER_MIN_FACTOR * this.rsVisual
-    let inner: number = data.diskInnerRadius ?? DISK_INNER_FACTOR * this.rsVisual
-    if (inner < innerMin) {
-      this.warn(`diskInnerRadius ${inner} км ниже фотонной сферы, кламп до ${innerMin} км`)
-      inner = innerMin
-    }
-
-    let outer: number = data.diskOuterRadius ?? DISK_OUTER_FACTOR * this.rsVisual
-    if (outer <= inner) {
-      const fixed: number = inner * 2
-      this.warn(`diskOuterRadius ${outer} км не превышает внутренний радиус, кламп до ${fixed} км`)
-      outer = fixed
-    }
-
-    this.diskInnerRadius = inner
-    this.diskOuterRadius = outer
-
-    const simulationDefault: number = Math.max(SIMULATION_FACTOR * this.rsVisual, SIMULATION_DISK_MARGIN * outer)
-    this.simulationRadius = data.simulationRadius ?? simulationDefault
-    if (this.hasDisk && this.simulationRadius < SIMULATION_DISK_MARGIN * outer) {
+    if (this.hasDisk && this.simulationRadius < SIMULATION_DISK_MARGIN * this.diskOuterRadius) {
       this.warn(
         `simulationRadius ${this.simulationRadius} км не вмещает диск с запасом ` +
-          `(рекомендуется ≥ ${SIMULATION_DISK_MARGIN * outer} км): внешний край диска ` +
+          `(рекомендуется ≥ ${SIMULATION_DISK_MARGIN * this.diskOuterRadius} км): внешний край диска ` +
           `будет обрезаться на скользящих ракурсах`
       )
     }
@@ -172,7 +138,7 @@ class BlackHoleParameters {
 
   /** Радиус Шварцшильда rs = 2GM/c² в километрах из массы в килограммах */
   public static schwarzschildRadiusKm(massKg: number): number {
-    return (2 * GRAVITATIONAL_CONSTANT_SI * massKg) / (LIGHT_SPEED_SI * LIGHT_SPEED_SI) / 1000
+    return schwarzschildRadiusKm(massKg)
   }
 
   // ── Единицы Three.js (для геометрии и LOD) ─────────────────────

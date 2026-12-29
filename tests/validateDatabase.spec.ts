@@ -747,6 +747,35 @@ describe('validateDatabase — физика', () => {
   })
 })
 
+describe('validateDatabase — black hole scale', () => {
+  it.each([0, -1, Number.MIN_VALUE, 1e-10, 2e70, Number.MAX_VALUE])(
+    'blocks an unusable mass for Sgr A*: %s', async mass => {
+      const db = await shippedSnapshot()
+      const physicalObjects = db.physicalObjects.map(row => row.id === 40 ? { ...row, mass } : row)
+      expect(validateDatabase({ ...db, physicalObjects }).errors).toContainEqual(expect.objectContaining({
+        collection: 'physicalObjects', entity: 40, message: expect.stringMatching(/mass/i)
+      }))
+    }
+  )
+
+  it.each([{ visualScale: 0 }, { visualScale: 'invalid' }, { visualScale: 1e36 }, { simulationRadius: 1e46 }])(
+    'reports an invalid radius override on its rendering row: %j', async data => {
+      const db = await shippedSnapshot()
+      const renderingObjects = [...db.renderingObjects, { id: 1000, actorId: 43, data }]
+      expect(validateDatabase({ ...db, renderingObjects }).errors).toContainEqual(expect.objectContaining({
+        collection: 'renderingObjects', entity: 1000, message: expect.stringMatching(/radius|visualScale/i)
+      }))
+    }
+  )
+
+  it('accepts a usable scale, including a clamped disk radius', async () => {
+    const db = await shippedSnapshot()
+    const data = { visualScale: 2, diskInnerRadius: 1, diskOuterRadius: 2 }
+    const renderingObjects = [...db.renderingObjects, { id: 1000, actorId: 43, data }]
+    expect(validateDatabase({ ...db, renderingObjects }).errors).toEqual([])
+  })
+})
+
 describe('validateDatabase — дерево акторов', () => {
   it('ловит самоссылку parentId === id', () => {
     const db = baseSnapshot()
