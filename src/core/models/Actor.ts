@@ -10,6 +10,7 @@ import { Resource } from '@/core/models/Resource'
 import { ModelCollection } from '@/core/framework/Memoquent/ModelCollection'
 import { ScenarioScope } from '@/core/models/scopes/ScenarioScope'
 import { ActorResource } from '@/core/models/ActorResource'
+import { resourceRowsForActor } from '@/core/models/actorResourceIndex'
 
 class Actor extends Model<IActor> {
   protected table: string = 'actors'
@@ -47,7 +48,11 @@ class Actor extends Model<IActor> {
   }
 
   public get resources(): ModelCollection<Resource> {
-    return this.belongsToMany(Resource, ActorResource, { foreignKey: 'actorId', relatedKey: 'resourceId' })
+    const id = this.attributes.id
+    // У прежнего поиска ownerKey сравнивался через ===, поэтому NaN не совпадает с NaN.
+    if (id === undefined || Number.isNaN(id)) return new ModelCollection<Resource>()
+    const rows = resourceRowsForActor(id, new ActorResource().source(), new Resource().source())
+    return new ModelCollection(rows.map(row => new Resource(row)))
   }
 
   public get children(): ModelCollection<Actor> {
