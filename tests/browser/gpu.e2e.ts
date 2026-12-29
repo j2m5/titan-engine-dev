@@ -108,6 +108,20 @@ const probes: { title: string; path: string; name: string; args?: unknown[]; tim
   { title: 'nebula absorption', path: 'nebula/rendering', name: 'checkNebulaAbsorption' },
   { title: 'nebula gas dust optics', path: 'nebula/gasDust', name: 'checkNebulaGasDustOptics' },
   { title: 'nebula gas dust fields', path: 'nebula/gasDust', name: 'checkNebulaGasDustFields' },
+  // Run the LOD variants separately from the base composition and Crab far-plane probes.
+  {
+    title: 'nebula emission LOD',
+    path: 'nebula/rendering',
+    name: 'checkNebulaLodComposition',
+    args: [{ gas: { absorption: 0 }, dust: { strength: 0 } }]
+  },
+  {
+    // At matching perspective, low-frequency dust yields almost identical
+    // endpoints. Fine lanes keep a missing or doubled blend detectable.
+    title: 'nebula dust LOD', path: 'nebula/rendering', name: 'checkNebulaLodComposition',
+    args: [{ density: 0, dust: { strength: 1.75, frequency: 4.5, contrast: 1.5 } }]
+  },
+  { title: 'nebula lighting LOD', path: 'nebula/lightTransport', name: 'checkNebulaLightingLod' },
   { title: 'nebula morphology', path: 'nebula/morphology', name: 'checkNebulaMorphology' },
   { title: 'nebula directed structure', path: 'nebula/directedStructure', name: 'checkNebulaDirectedStructure' },
   { title: 'nebula light transport', path: 'nebula/lightTransport', name: 'checkNebulaLightTransport' },
@@ -131,19 +145,6 @@ const probes: { title: string; path: string; name: string; args?: unknown[]; tim
   { title: 'nebula deferred light', path: 'nebula/rendering', name: 'checkNebulaDeferredLight' },
   { title: 'nebula camera turn', path: 'nebula/rendering', name: 'checkNebulaCameraTurn' },
   { title: 'nebula distant views', path: 'nebula/rendering', name: 'checkNebulaDistantViews' },
-  {
-    title: 'nebula emission LOD',
-    path: 'nebula/rendering',
-    name: 'checkNebulaLodComposition',
-    args: [{ gas: { absorption: 0 }, dust: { strength: 0 } }]
-  },
-  {
-    // At matching perspective, low-frequency dust yields almost identical
-    // endpoints. Fine lanes keep a missing or doubled blend detectable.
-    title: 'nebula dust LOD', path: 'nebula/rendering', name: 'checkNebulaLodComposition',
-    args: [{ density: 0, dust: { strength: 1.75, frequency: 4.5, contrast: 1.5 } }]
-  },
-  { title: 'nebula lighting LOD', path: 'nebula/lightTransport', name: 'checkNebulaLightingLod' },
   { title: 'nebula diagonal bake', path: 'nebula/rendering', name: 'checkNebulaDiagonalBake' },
   { title: 'pulsar thermal surface', path: 'pulsar/surface', name: 'checkPulsarSurface' },
   { title: 'pulsar beam integration', path: 'pulsar/beams', name: 'checkPulsarBeams' },
