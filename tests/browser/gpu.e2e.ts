@@ -41,6 +41,7 @@ const probes: { title: string; path: string; name: string; args?: unknown[]; tim
   { title: 'star LOD photometry', path: 'star/lodPhotometry', name: 'checkStarLodPhotometry' },
   { title: 'star granulation photometry', path: 'star/granulationPhotometry', name: 'checkStarGranulationPhotometry' },
   { title: 'terminal HDR output', path: 'graphic/terminalEffects', name: 'checkTerminalEffects' },
+  { title: 'terrain silhouette antialiasing', path: 'graphic/terrainSilhouette', name: 'checkTerrainSilhouette' },
   { title: 'frame grading', path: 'graphic/grading', name: 'checkGrading' },
   { title: 'volume MSAA batch', path: 'graphic/volumeBatch', name: 'checkVolumeBatch' },
   { title: 'front volume MSAA batch', path: 'graphic/volumeBatch', name: 'checkVolumeBatch', args: [true] },

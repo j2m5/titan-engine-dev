@@ -1,4 +1,5 @@
 import { skySampleFunctions, skySampleUniforms } from '@/core/materials/shaders/lib/chunks/SkySample'
+import { terrainHorizonGLSL } from '../terrainHorizon'
 
 /** Слотов линз в одном проходе: сцены с двумя дырами — уже двойная система */
 export const LENS_SLOTS = 2
@@ -35,6 +36,7 @@ export function buildGravitationalLensFragment(): string {
   uniform sampler2D uSkyLayer;
   ${skySampleUniforms}
   ${skySampleFunctions}
+  ${terrainHorizonGLSL}
 
   // Ряд дальнего поля Шварцшильда, b в rs (зеркало deflectionLut.farFieldDeflection)
   float lensFarField(float b) {
@@ -43,7 +45,9 @@ export function buildGravitationalLensFragment(): string {
   }
 
   void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
-    if (uCount == 0) { outputColor = inputColor; return; }
+    // Первый полноэкранный проход после MSAA. EffectPass ограничит альфу до [0,1].
+    vec4 scene = resolveTerrainHorizon(inputColor);
+    if (uCount == 0) { outputColor = scene; return; }
 
     // Луч через пиксель в пространстве вида (clip.z = 0: см. AtmosphereEffect)
     vec4 clip = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
@@ -80,7 +84,7 @@ export function buildGravitationalLensFragment(): string {
     vec3 dPixDx = dFdx(pixWorld);
     vec3 dPixDy = dFdy(pixWorld);
 
-    vec3 color = inputColor.rgb;
+    vec3 color = scene.rgb;
     for (int i = 0; i < ${LENS_SLOTS}; i++) {
       if (i >= uCount) break;
       vec3 c = uCenterView[i];
@@ -121,7 +125,7 @@ export function buildGravitationalLensFragment(): string {
       break;                                     // одна линза на пиксель
     }
 
-    outputColor = vec4(color, inputColor.a);
+    outputColor = vec4(color, scene.a);
   }
   `
 }

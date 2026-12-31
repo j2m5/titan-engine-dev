@@ -1,4 +1,5 @@
-import { PerspectiveCamera } from 'three'
+import { HalfFloatType, PerspectiveCamera, UnsignedByteType, WebGLRenderTarget } from 'three'
+import { terrainCoverage } from '@/core/graphic/effects/terrainHorizon'
 import {
   BLOOM_OPTIONS,
   Postprocessing,
@@ -86,6 +87,43 @@ describe('Postprocessing: пасс атмосферы', () => {
     // composer.addPass → pass.initialize, здесь — явный recompile
     pass.recompile()
     expect(pass.needsDepthTexture).toBe(true)
+  })
+
+  it('передаёт покрытие только в MSAA HDR сцены и восстанавливает его при ошибке отрисовки', () => {
+    const renderer = { domElement: document.createElement('canvas') } as never
+    const passes = new Postprocessing(
+      renderer, null as never, new PerspectiveCamera(), new AtmosphereRegistry(), new DepthVolumeRegistry()
+    ).buildPasses()
+    const pass = passes[1]
+    const target = new WebGLRenderTarget(8, 8, { type: HalfFloatType, samples: 4 })
+    const observed: number[] = []
+    const draw = vi.spyOn(RenderPass.prototype, 'render').mockImplementation(() => {
+      observed.push(terrainCoverage.value)
+    })
+    try {
+      pass.render(renderer, target, null)
+      expect(observed[0]).toBeGreaterThan(0)
+      expect(terrainCoverage.value).toBe(0)
+      for (const samples of [0, 1]) {
+        target.samples = samples
+        pass.render(renderer, target, null)
+      }
+      target.samples = 8
+      target.texture.type = UnsignedByteType
+      pass.render(renderer, target, null)
+      target.texture.type = HalfFloatType
+      pass.renderToScreen = true
+      pass.render(renderer, target, null)
+      pass.renderToScreen = false
+      expect(observed.slice(1)).toEqual([0, 0, 0, 0])
+      draw.mockImplementationOnce(() => { throw new Error('interrupted') })
+      expect(() => pass.render(renderer, target, null)).toThrow('interrupted')
+      expect(terrainCoverage.value).toBe(0)
+    } finally {
+      draw.mockRestore()
+      target.dispose()
+      for (const stage of passes) stage.dispose()
+    }
   })
 
   it('порядок пассов: пыль колец сразу за RenderPass, атмосфера перед HDR-проходом', () => {

@@ -1,5 +1,6 @@
 import { Actor } from '@/core/models/Actor'
 import { TerrainShader } from '@/core/materials/shaders/TerrainShader'
+import { terrainCoverage } from '@/core/graphic/effects/terrainHorizon'
 import { PlanetSurfaceMaterial } from '@/core/materials/PlanetSurfaceMaterial'
 import type { IPlanetRenderingObject } from '@/core/models/types'
 import { Color, NearestFilter, Texture, Uniform, Vector2, Vector3, Vector4 } from 'three'
@@ -56,6 +57,7 @@ class TerrainMaterial extends PlanetSurfaceMaterial {
 
   public constructor(model: Actor, atmosphereRegistry?: AtmosphereRegistry) {
     super(model, atmosphereRegistry, new TerrainShader(model))
+    this.uniforms.uTerrainCoverage = terrainCoverage
 
     // Страховка атрибутов патча: без явного дефолта three не биндит ничего, и
     // значение приходит из общего generic-слота GL. Нули — своя форма патча:

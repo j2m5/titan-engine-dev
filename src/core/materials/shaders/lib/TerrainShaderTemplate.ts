@@ -162,6 +162,7 @@ export const TerrainShaderTemplate: ShaderProps = {
   `,
   fragmentShader: `
     ${planetSurfaceFragmentPars}
+    uniform float uTerrainCoverage;
     #if defined(USE_LOGARITHMIC_DEPTH_BUFFER) && !defined(USE_TERRAIN_BOULDER)
       varying float vPatchSkirt;
     #endif
@@ -593,6 +594,15 @@ export const TerrainShaderTemplate: ShaderProps = {
       #endif
 
       ${planetSurfaceFragmentOutput}
+      #ifndef USE_TERRAIN_BOULDER
+        // Если касательный луч теряет большую часть света, яркость границы
+        // задаёт следующий проход атмосферы. Поправка до него дала бы тёмный ободок.
+        #ifdef USE_SUN_TINT
+          gl_FragColor.a += uTerrainCoverage * step(0.5, atmoTransmittanceToTop(uAtmoDatumRadius, 0.0).g);
+        #else
+          gl_FragColor.a += uTerrainCoverage;
+        #endif
+      #endif
     }
   `
 }

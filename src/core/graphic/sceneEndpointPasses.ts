@@ -1,5 +1,6 @@
 import { EffectPass, RenderPass, type Pass } from 'postprocessing'
-import type { Scene, PerspectiveCamera } from 'three'
+import { HalfFloatType, type Scene, type PerspectiveCamera } from 'three'
+import { TERRAIN_COVERAGE_SCALE, terrainCoverage } from './effects/terrainHorizon'
 import type { AtmosphereRegistry } from '@/core/services/AtmosphereRegistry'
 import type { DepthVolumeRegistry } from '@/core/services/DepthVolumeRegistry'
 import type { LensRegistry } from '@/core/services/LensRegistry'
@@ -12,6 +13,21 @@ import { OverlayPass, type PrepareOrbitLines } from '@/core/graphic/passes/Overl
 import { LensFrontSorter } from '@/core/graphic/passes/LensFrontSorter'
 import { LensFrontSplitPass } from '@/core/graphic/passes/LensFrontSplitPass'
 import { LensFrontPass } from '@/core/graphic/passes/LensFrontPass'
+
+/** Только композитор сцены передаёт покрытие рельефа первому полноэкранному проходу. */
+class SceneRenderPass extends RenderPass {
+  public override render(...args: Parameters<RenderPass['render']>): void {
+    const target = args[1]
+    const previous = terrainCoverage.value
+    terrainCoverage.value = !this.renderToScreen && target && target.samples > 1 && target.texture.type === HalfFloatType
+      ? TERRAIN_COVERAGE_SCALE : 0
+    try {
+      super.render(...args)
+    } finally {
+      terrainCoverage.value = previous
+    }
+  }
+}
 
 export interface SceneEndpointContext {
   scene: Scene
@@ -44,7 +60,7 @@ export function createSceneEndpointPasses(
 
   const passes = [
     new LensFrontSplitPass(lensFront),
-    new RenderPass(context.scene, context.camera),
+    new SceneRenderPass(context.scene, context.camera),
     new DepthVolumePass(context.camera, context.depthVolumeRegistry, lensFront),
     new BlackHolePass(context.camera, context.lensRegistry, skyLayer),
     createGravitationalLensPass(context.camera, context.lensRegistry, skyLayer),

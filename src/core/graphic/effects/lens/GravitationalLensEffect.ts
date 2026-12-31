@@ -10,6 +10,8 @@ import type { SkyLayer } from '@/core/graphic/passes/SkyLayer'
  * снаружи меша сильной зоны чёрной дыры (см. gravitationalLensShader.ts).
  * Свой EffectPass сразу за DepthVolumePass: читает соседние пиксели
  * (CONVOLUTION) и глубину, а лензировать должен уже и объёмы.
+ * Здесь же восстанавливается покрытие кромки рельефа после MSAA,
+ * пока в исходном буфере доступны пробы соседей и глубина сцены.
  */
 export class GravitationalLensEffect extends Effect {
   private readonly camera: PerspectiveCamera
@@ -24,6 +26,7 @@ export class GravitationalLensEffect extends Effect {
   public constructor(camera: PerspectiveCamera, registry: LensRegistry, skyLayer: SkyLayer | null = null) {
     const uniforms = new Map<string, Uniform>([
       ['uCount', new Uniform(0)],
+      ['uTerrainMsaa4', new Uniform(false)],
       ['uCenterView', new Uniform(Array.from({ length: LENS_SLOTS }, () => new Vector3()))],
       ['uRs', new Uniform(new Array<number>(LENS_SLOTS).fill(1))],
       ['uSimRadius', new Uniform(new Array<number>(LENS_SLOTS).fill(0))],
@@ -54,8 +57,10 @@ export class GravitationalLensEffect extends Effect {
     return this.filled
   }
 
-  public override update(_renderer: WebGLRenderer, _inputBuffer: WebGLRenderTarget, _deltaTime?: number): void {
+  public override update(renderer: WebGLRenderer, inputBuffer: WebGLRenderTarget, _deltaTime?: number): void {
     const camera = this.camera
+    // Three.js ограничивает запрошенное число проб возможностями контекста.
+    this.uniforms.get('uTerrainMsaa4')!.value = Math.min(inputBuffer.samples, renderer.capabilities.maxSamples) === 4
     this.uniforms.get('uProjection')!.value = camera.projectionMatrix
     this.uniforms.get('uProjectionInverse')!.value = camera.projectionMatrixInverse
     this.uniforms.get('uCameraWorldMatrix')!.value = camera.matrixWorld

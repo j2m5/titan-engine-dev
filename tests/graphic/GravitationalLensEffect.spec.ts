@@ -8,8 +8,8 @@ import { farFieldDeflection } from '@/core/renderables/BlackHole/deflectionLut'
 import { gaiaSkyUniforms } from '@/core/sky/gaiaSkyUniforms'
 import { SkyLayer, type SkyLayerRenderer } from '@/core/graphic/passes/SkyLayer'
 
-const noRenderer = null as unknown as WebGLRenderer
-const noBuffer = null as unknown as WebGLRenderTarget
+const renderer = { capabilities: { maxSamples: 8 } } as WebGLRenderer
+const inputBuffer = { samples: 8 } as WebGLRenderTarget
 
 function lensAt(position: Vector3, over: Partial<LensEntry> = {}): LensEntry {
   const object = new Object3D()
@@ -35,12 +35,27 @@ describe('GravitationalLensEffect: экранный проход дальнег�
     expect(createGravitationalLensPass(cameraAtOrigin(), new LensRegistry())).toBeInstanceOf(EffectPass)
   })
 
+  it('расширяет выборку на кромке только при четырёх пробах с учётом лимита GPU', () => {
+    const effect = new GravitationalLensEffect(cameraAtOrigin(), new LensRegistry())
+    const limited = { capabilities: { maxSamples: 4 } } as WebGLRenderer
+    const wide = () => effect.uniforms.get('uTerrainMsaa4')?.value
+    effect.update(limited, inputBuffer)
+    expect(wide()).toBe(true)
+    effect.update(renderer, inputBuffer)
+    expect(wide()).toBe(false)
+    effect.update(renderer, { samples: 4 } as WebGLRenderTarget)
+    expect(wide()).toBe(true)
+    effect.update(limited, { samples: 0 } as WebGLRenderTarget)
+    expect(wide()).toBe(false)
+    effect.dispose()
+  })
+
   it('update: центр линзы в пространстве вида относительно камеры, rs и радиус зоны в слоте 0, uCount = 1', () => {
     const registry = new LensRegistry()
     registry.register(lensAt(new Vector3(0, 0, -1000), { rsUnits: 2, simulationRadiusUnits: 54 }))
     const effect = new GravitationalLensEffect(cameraAtOrigin(), registry)
 
-    effect.update(noRenderer, noBuffer)
+    effect.update(renderer, inputBuffer)
 
     expect(effect.uniforms.get('uCount')!.value).toBe(1)
     const center = (effect.uniforms.get('uCenterView')!.value as Vector3[])[0]
@@ -60,7 +75,7 @@ describe('GravitationalLensEffect: экранный проход дальнег�
     registry.register(inside)
     const effect = new GravitationalLensEffect(cameraAtOrigin(), registry)
 
-    effect.update(noRenderer, noBuffer)
+    effect.update(renderer, inputBuffer)
 
     expect(effect.uniforms.get('uCount')!.value).toBe(0)
   })
@@ -72,11 +87,11 @@ describe('GravitationalLensEffect: экранный проход дальнег�
     registry.register(lens)
     const effect = new GravitationalLensEffect(cameraAtOrigin(), registry)
 
-    effect.update(noRenderer, noBuffer)
+    effect.update(renderer, inputBuffer)
     expect(effect.uniforms.get('skybox')!.value).toBe(marker)
 
     registry.unregister(lens)
-    effect.update(noRenderer, noBuffer)
+    effect.update(renderer, inputBuffer)
     expect(effect.uniforms.get('skybox')!.value).toBeNull()
   })
 
@@ -95,7 +110,7 @@ describe('GravitationalLensEffect: экранный проход дальнег�
     }
     const effect = new GravitationalLensEffect(cameraAtOrigin(), registry)
 
-    effect.update(noRenderer, noBuffer)
+    effect.update(renderer, inputBuffer)
 
     expect(effect.uniforms.get('uCount')!.value).toBe(LENS_SLOTS)
     expect(effect.uniforms.get('skybox')!.value).toBe(marker)
@@ -158,11 +173,11 @@ describe('GravitationalLensEffect: экранный проход дальнег�
     registry.register(lens)
     const effect = new GravitationalLensEffect(cameraAtOrigin(), registry, skyLayer)
 
-    effect.update(noRenderer, noBuffer)
+    effect.update(renderer, inputBuffer)
     expect(effect.uniforms.get('uSkyLayer')!.value).toBe(skyLayer.target.texture)
 
     registry.unregister(lens)
-    effect.update(noRenderer, noBuffer)
+    effect.update(renderer, inputBuffer)
     expect(effect.uniforms.get('uSkyLayer')!.value).toBeNull()
   })
 })
