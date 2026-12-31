@@ -42,12 +42,16 @@ export const waterCoastReflection = /* glsl */ `
                               float depth, float roughness, float viewDistance) {
       float rise = dot(up, ray);
       float reach = (1.0 - smoothstep(0.65, 0.9, rise)) * (1.0 - smoothstep(7500.0, ${WATER_REFLECTION_VIEW_METERS.toFixed(1)}, viewDistance));
-      if (uWaterReflectionCeiling <= 0.0 || uFoamRadiusMeters <= 0.0 || reach <= 0.0) return 0.0;
+      float high = min(uWaterReflectionCeiling, 65535.0 * uWaterHeightDecode.y - uWaterHeightDecode.x);
+      #ifdef USE_SHORE_RELIEF
+        // Both limits describe the DEM. A shoal can rise above either one.
+        high += uShoreRelief.y;
+      #endif
+      if (high <= 0.0 || uFoamRadiusMeters <= 0.0 || reach <= 0.0) return 0.0;
       // Reflected rays bent below the mean surface see the horizon between swells.
       ray += up * max(0.0, 0.001 - rise);
       rise = max(rise, 0.001);
       float curvature = max(0.0, 1.0 - rise * rise) / (2.0 * uFoamRadiusMeters);
-      float high = min(uWaterReflectionCeiling, 65535.0 * uWaterHeightDecode.y - uWaterHeightDecode.x);
       float blur = clamp(0.55 * roughness, 0.003, 0.09);
       vec3 start = uWaterGrid.w > 0.0 ? vDetailPos * WATER_METERS_PER_UNIT
                                       : (up - uWaterGrid.xyz) * uFoamRadiusMeters;

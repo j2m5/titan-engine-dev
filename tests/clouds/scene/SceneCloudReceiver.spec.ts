@@ -393,6 +393,37 @@ describe('scene cloud receiver endpoints', () => {
     }
   )
 
+  it.each(['terrain', 'water', 'sphere'] as const)(
+    'fades the orbital projection off %s below the cloud deck while the volume loads',
+    (kind) => {
+      const f = fixture(kind)
+      try {
+        const texture = new Texture()
+        f.receiver.setFarMap(map, texture)
+        const version = f.material.version
+        const opacity = (altitude: number, withLayer = true) => {
+          f.frame.camera.position.set(0, f.frame.datumRadiusMeters + altitude, 0)
+          f.receiver.setEndpoint(withLayer ? { ...f.frame, cloudLayerMeters: 1200, cloudShadowHeightMeters: 3000 } : f.frame, null)
+          return f.material.uniforms.sceneCloudFarOpacity.value
+        }
+        expect(opacity(600000)).toBe(1)
+        expect(opacity(4500)).toBeCloseTo(0.5)
+        expect(opacity(3000)).toBe(0)
+        expect(opacity(22)).toBe(0)
+        expect(opacity(-100)).toBe(0)
+        expect(opacity(22, false)).toBe(1)
+        f.receiver.setEndpoint({ ...f.frame, cloudLayerMeters: 1200 }, null)
+        expect(f.material.uniforms.sceneCloudFarOpacity.value).toBe(0)
+        f.receiver.setEndpoint(null, null)
+        expect(f.material.uniforms.sceneCloudFarOpacity.value).toBe(1)
+        expect(f.material.uniforms.sceneCloudMap.value).toBe(texture)
+        expect(f.material.version).toBe(version)
+      } finally {
+        f.receiver.dispose()
+      }
+    }
+  )
+
   it('only water borrows the active cloud image and releases stale frames without destroying it', () => {
     const f = fixture('water')
     const sphere = fixture()

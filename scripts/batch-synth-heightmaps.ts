@@ -4,17 +4,22 @@ import { Buffer } from 'node:buffer'
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { gunzipSync } from 'node:zlib'
 import sharp from 'sharp'
+import { Actor } from '@/core/models/Actor'
+import { heightPathOf } from '@/core/terrain/heightPath'
+import { buildTerrainAux } from '@/core/terrain/terrainAuxBuilder'
+import { terrainAuxPathFor } from '@/core/terrain/terrainAuxFormat'
+import { encodeTerrainAux } from './lib/terrainAuxEncode'
 import type { HeightMapData } from '@/core/terrain/heightMapFormat'
 import { encodeHeightMap } from './lib/heightMapEncode'
 import { buildSlopeMap } from './lib/slopeMapEncode'
-import { assembleSlope, synthesizeElevationHeightAndSlope, synthesizeHeightAndSlope } from './lib/synthesizeSlope'
+import { assembleSlope, synthesizeHeightAndSlope } from './lib/synthesizeSlope'
 import { buildElevationHeightField, rangeOf } from './lib/synthHeightMap'
 import { combinePlutoHeights, decodePlutoStereo, PLUTO_DEM_NAME } from './lib/plutoTerrain'
 import { loadDownsampledGreyscale } from './lib/greyscaleRaster'
 import { calibrateRelativeTerrain, reliefProfiles } from './lib/relativeTerrain'
 import { taperPolarRows } from './lib/sphericalBandFilter'
 import { autoCalibrateAmplitude, type CalibrationSample } from './lib/autoCalibrate'
-import { argument } from './lib/cliArguments'
+import { heightmapBatchArguments } from './lib/cliArguments'
 import {
   bandLowKmFor,
   elevationHighPassSigmaTexels,
@@ -25,22 +30,14 @@ import {
 } from './lib/batchBodyRules'
 import { slopeRangeForPath } from './lib/slopeRangeFromDb'
 import { dbPathFor } from './lib/dbPathFor'
+import { buildProceduralRelief } from './lib/proceduralRelief'
 import { assertProceduralBodyKnobs, proceduralLuminance } from './lib/proceduralHeightInput'
-import { Resources } from '@storage/database/resources'
+import { RenderingObjects, Resources } from '@storage/database'
 
 /**
- * Батч-оркестратор перевода тел без DEM на конвейер «тел без DEM» (арка
- * synth-heightmap): один прогон генерит height+slope для всех записей
- * `BODIES` — ВСЕ твёрдые тела без DEM, включая планеты (спутники, карликовые
- * планеты пояса Койпера/рассеянного диска, тела Звёздных Войн и безымянные
- * планеты; фикс-раунд 1 реального прогона развёл Коррибан I-VII на семь
- * ПЕР-ТЕЛО генераций, общий только вход-текстура, см. ниже; арка
- * terrain-standardization добавила финальные 19 — луны Сатурна/Урана и
- * оставшиеся тела Звёздных Войн/безымянные, см. докблок ниже). Математика
- * синтеза НЕ дублируется: `synthesizeHeightAndSlope` (`scripts/lib/synthesizeSlope.ts`)
- * вызывает тот же библиотечный конвейер, что и одиночный
- * `build:synth-heightmap` (`buildSynthHeightField`, `buildSlopeMap`,
- * писатель TEHM `encodeHeightMap`).
+ * Пакетный синтез карт рельефа. Файловые источники перечислены в BODIES,
+ * процедурные обрабатываются по данным самого движка. Для них один запуск
+ * строит готовый комплект height.raw, slope.webp и height.aux.
  *
  * Автокалибровка амплитуды (`autoCalibrateAmplitude`) подгоняет
  * `bumpAmplitudeMeters` под целевой RMS(tan) итоговой slope-карты вместо
@@ -63,7 +60,11 @@ import { Resources } from '@storage/database/resources'
  * вынесены в `reliefProfiles`. Они используют весь диапазон без отсечения,
  * затем `calibrateRelativeTerrain` уточняет локальную форму и привязку.
  * На Плутоне относительные высоты дополняют стереосъёмку New Horizons.
- * Карты `height.aux` строятся отдельным запуском `build:terrain-aux`.
+ * Для файловых источников `height.aux` строится отдельным запуском `build:terrain-aux`.
+ *
+ * Для `procedural` берём непрерывное поле материала и профиль из proceduralRelief.
+ * После моделирования рельефа калибруем подложку крупных кратеров и сглаживаем
+ * полярные строки. Все три карты строятся по одной итоговой сетке высот.
  *
  * Даунсемпл входа — до потолка по радиусу тела (или явного `ceilingWidth`), area-average (box) для
  * 8-бит растра (`boxDownsampleGreyscale`, тонкая самостоятельная реализация:
@@ -72,12 +73,9 @@ import { Resources } from '@storage/database/resources'
  *
  * Пути вывода — `<живой каталог входа>/<имя>_height.raw` и `<имя>_slope.webp`
  * (имя — колонка «Генерация» списка ниже; вход из `storage/local` пишет в тот
- * же относительный каталог под `storage/images`, см. `liveDirFor`); у Коррибана каталог входного
- * файла общий на семь генераций (входная текстура одна), но КАЖДАЯ из
- * korriban1..korriban7 пишет СВОИ height/slope — общий физический ресурс
- * Коррибана в БД был ошибкой (радиус I откалиброван на VII дал 577% его
- * бюджета высоты), поэтому этот батч больше не производит общую карту.
- *
+ * же относительный каталог под `storage/images`, см. `liveDirFor`).
+ * Только процедурные миры, без входных изображений:
+ *   npm run build:moon-heightmaps -- --only procedural
  * Запуск (все генерации списка):
  *   npm run build:moon-heightmaps
  * Перегенерировать одно тело:
@@ -124,13 +122,14 @@ interface BodyGeneration {
   highPassKm?: number
   /** Квантиль |h| нормировки пика входа `elevation` (0.9..1) — ручка владельца на тело; без неё 1 (максимум, см. `elevationPeakPercentile`). */
   peakPercentile?: number
-  /** Каталог вывода height/slope для входа `procedural` (нет `inputPath`, дирректорию определять неоткуда) — обязателен для procedural, для прочих видов входа выводится из `inputPath`. */
+  /** Для процедурных миров каталог берётся из базы. Для прочих его определяет inputPath. */
   outputDir?: string
 }
 
-/** Вид входа: bump/diffuse — синтез рельефа, elevation — честная карта высот (яркость = высота), procedural — растр сид-поля облика тела (Task 6/7 арки procedural-surface). */
+/** bump/diffuse даёт основу для синтеза, elevation хранит высоты, procedural строит растр по seed и профилю тела. */
 type BodyInputKind = 'bump' | 'diffuse' | 'elevation' | 'procedural'
 
+const options = heightmapBatchArguments()
 const TEXTURES_ROOT = 'storage/images/textures/planets'
 /** Входы конвейера вне манифеста бакета; вывод — в тот же относительный каталог под `TEXTURES_ROOT`. */
 const LOCAL_TEXTURES_ROOT = 'storage/local/textures/planets'
@@ -142,18 +141,38 @@ function relativeBody(name: keyof typeof reliefProfiles, actor: number, file: st
     inputPath: `${LOCAL_TEXTURES_ROOT}/${name}/${name}_${file}`,
     inputKind: 'elevation',
     seedActorId: actor,
-    actorIds: name === 'mimas' ? [actor, 161] : [actor], // Надир также использует карту Мимаса.
+    actorIds: [actor],
     ...reliefProfiles[name]
   }
 }
 
+/** У процедурной карты нет файла-источника. Имя, каталог и радиус берём
+ * из тех же записей, которые использует движок при загрузке поверхности. */
+function proceduralBodies(): BodyGeneration[] {
+  const names = new Set<string>()
+  return RenderingObjects.filter(row => row.data?.proceduralSurface).map(({ actorId }) => {
+    const actor = Actor.find(actorId)
+    const radiusKm = actor?.physicalObject?.getAttribute('radius')
+    const file = actor && heightPathOf(actor)
+    const match = file?.match(/^planets\/([\w/-]+)\/([\w-]+)_height\.raw$/)
+    if (!match || !radiusKm || radiusKm <= 0) throw new Error(`actorId ${actorId}: проверьте карту высот и радиус`)
+    const [, directory, name] = match
+    if (names.has(name)) throw new Error(`Повтор имени процедурной карты: ${name}`)
+    names.add(name)
+    return {
+      name,
+      outputDir: `${TEXTURES_ROOT}/${directory}`,
+      inputKind: 'procedural',
+      seedActorId: actorId,
+      actorIds: [actorId],
+      radiusMeters: radiusKm * 1000,
+      // Мелкие разломы и крутые стенки этих трёх лун требуют исходных 4k.
+      ceilingWidth: [153, 160, 161].includes(actorId) ? 4096 : undefined
+    }
+  })
+}
+
 /**
- * Список генераций — изначально см. «Список генераций (12 уникальных карт →
- * 18 тел)» в плане арки (`docs/superpowers/plans/2026-08-16-terrain-moons-batch.md`);
- * фикс-раунд 1 (находка 2, рулинг контроллера) развёл общую карту Коррибана
- * на семь ПЕР-ТЕЛО генераций — общий бюджет 0.7% радиуса I (1740 км),
- * откалиброванный под неё height/slope, давал VII (175 км) 577% ЕЁ бюджета.
- * Пути и радиусы зафиксированы здесь, диапазон уклонов берётся из Resources.
  * Земля и Явин IV собирают глобальную глубину в канале A через build:slopemaps-all.
  * У Титана локальные озёра. Им достаточно исходной карты высот и обычных RGB-уклонов.
  */
@@ -223,77 +242,6 @@ const BODIES: readonly BodyGeneration[] = [
     radiusMeters: 2_256_760,
     seedActorId: 73,
     actorIds: [73]
-  },
-  {
-    name: 'ohann3',
-    inputKind: 'procedural',
-    radiusMeters: 347_190,
-    seedActorId: 70,
-    actorIds: [70],
-    outputDir: `${TEXTURES_ROOT}/unnamed`
-  },
-  // Korriban I-VII: вход `procedural` (арка procedural-surface, Task 7) —
-  // растр берётся из сид-поля тела (`proceduralLuminance`, ручки
-  // `proceduralSurface` из RenderingObjects по actorId), общего физического
-  // файла-источника больше нет (диффуз снят в Task 6). `outputDir` общий
-  // (тот же каталог, где раньше лежал общий bump-вход) — КАЖДОЕ тело всё
-  // равно пишет СВОИ height/slope под своим именем, общий бюджет высоты не
-  // делится (см. докблок модуля, находка 2). Радиусы — инвентаризация.
-  {
-    name: 'korriban1',
-    outputDir: `${TEXTURES_ROOT}/StarWars/korriban/i`,
-    inputKind: 'procedural',
-    radiusMeters: 1_740_000,
-    seedActorId: 93,
-    actorIds: [93]
-  },
-  {
-    name: 'korriban2',
-    outputDir: `${TEXTURES_ROOT}/StarWars/korriban/i`,
-    inputKind: 'procedural',
-    radiusMeters: 980_000,
-    seedActorId: 94,
-    actorIds: [94]
-  },
-  {
-    name: 'korriban3',
-    outputDir: `${TEXTURES_ROOT}/StarWars/korriban/i`,
-    inputKind: 'procedural',
-    radiusMeters: 1_290_000,
-    seedActorId: 95,
-    actorIds: [95]
-  },
-  {
-    name: 'korriban4',
-    outputDir: `${TEXTURES_ROOT}/StarWars/korriban/i`,
-    inputKind: 'procedural',
-    radiusMeters: 640_000,
-    seedActorId: 96,
-    actorIds: [96]
-  },
-  {
-    name: 'korriban5',
-    outputDir: `${TEXTURES_ROOT}/StarWars/korriban/i`,
-    inputKind: 'procedural',
-    radiusMeters: 410_000,
-    seedActorId: 97,
-    actorIds: [97]
-  },
-  {
-    name: 'korriban6',
-    outputDir: `${TEXTURES_ROOT}/StarWars/korriban/i`,
-    inputKind: 'procedural',
-    radiusMeters: 240_000,
-    seedActorId: 98,
-    actorIds: [98]
-  },
-  {
-    name: 'korriban7',
-    outputDir: `${TEXTURES_ROOT}/StarWars/korriban/i`,
-    inputKind: 'procedural',
-    radiusMeters: 175_000,
-    seedActorId: 99,
-    actorIds: [99]
   },
   // Карликовые планеты пояса Койпера и рассеянного диска.
   {
@@ -438,77 +386,6 @@ const BODIES: readonly BodyGeneration[] = [
     actorIds: [62]
   },
   {
-    name: 'ghomrassen',
-    inputKind: 'procedural',
-    radiusMeters: 520_790,
-    seedActorId: 65,
-    actorIds: [65],
-    outputDir: `${TEXTURES_ROOT}/StarWars/ghomrassen`
-  },
-  {
-    name: 'guermessa',
-    inputKind: 'procedural',
-    radiusMeters: 468_712,
-    seedActorId: 66,
-    actorIds: [66],
-    outputDir: `${TEXTURES_ROOT}/StarWars/guermessa`
-  },
-  {
-    name: 'chenini',
-    inputKind: 'procedural',
-    radiusMeters: 364_554,
-    seedActorId: 67,
-    actorIds: [67],
-    outputDir: `${TEXTURES_ROOT}/StarWars/chenini`
-  },
-  // Ohann I и Adriana IV делят один физический вход (unnamed_planet_5.png),
-  // но КАЖДЫЙ — своя генерация со своим сидом (та же причина, что у Коррибана
-  // выше): общие выходы пишутся под разными именами (`dirname(input)` один,
-  // `<ключ>_height.raw`/`_slope.webp` — разные).
-  {
-    name: 'ohann1',
-    inputKind: 'procedural',
-    radiusMeters: 1_215_179,
-    seedActorId: 68,
-    actorIds: [68],
-    outputDir: `${TEXTURES_ROOT}/unnamed`
-  },
-  {
-    name: 'ohann2',
-    inputKind: 'procedural',
-    radiusMeters: 867_985,
-    seedActorId: 69,
-    actorIds: [69],
-    outputDir: `${TEXTURES_ROOT}/unnamed`
-  },
-  {
-    name: 'adriana1',
-    inputKind: 'procedural',
-    radiusMeters: 1_388_776,
-    seedActorId: 71,
-    actorIds: [71],
-    outputDir: `${TEXTURES_ROOT}/unnamed`
-  },
-  {
-    name: 'adriana2',
-    inputKind: 'procedural',
-    radiusMeters: 1_041_582,
-    seedActorId: 72,
-    actorIds: [72],
-    outputDir: `${TEXTURES_ROOT}/unnamed`
-  },
-  {
-    // Тот же вход, что у Ohann I (unnamed_planet_5.png) — источник 3072×1536
-    // меньше потолка 8192, разрешение ограничится исходным (штатно, потолок
-    // не форсируется), см. докблок выше.
-    name: 'adriana4',
-    inputKind: 'procedural',
-    radiusMeters: 1_701_251,
-    seedActorId: 74,
-    actorIds: [74],
-    outputDir: `${TEXTURES_ROOT}/unnamed`
-  },
-  {
     // Источник 4096×2048 меньше потолка 8192 — разрешение ограничится
     // исходным (штатно, потолок не форсируется).
     name: 'korriban',
@@ -518,12 +395,7 @@ const BODIES: readonly BodyGeneration[] = [
     seedActorId: 88,
     actorIds: [88]
   },
-  // Система W26: вход `procedural`, у каждого тела свои height/slope
-  { name: 'emberon', outputDir: `${TEXTURES_ROOT}/unnamed/w26`, inputKind: 'procedural', radiusMeters: 5_200_000, seedActorId: 119, actorIds: [119] },
-  { name: 'halcyra1', outputDir: `${TEXTURES_ROOT}/unnamed/w26`, inputKind: 'procedural', radiusMeters: 1_400_000, seedActorId: 121, actorIds: [121] },
-  { name: 'halcyra2', outputDir: `${TEXTURES_ROOT}/unnamed/w26`, inputKind: 'procedural', radiusMeters: 2_100_000, seedActorId: 122, actorIds: [122] },
-  { name: 'nivalis', outputDir: `${TEXTURES_ROOT}/unnamed/w26`, inputKind: 'procedural', radiusMeters: 4_100_000, seedActorId: 123, actorIds: [123] },
-  { name: 'isvara', outputDir: `${TEXTURES_ROOT}/unnamed/alkaid`, inputKind: 'procedural', radiusMeters: 3_800_000, seedActorId: 133, actorIds: [133] }
+  ...proceduralBodies()
 ]
 
 interface ReportRow {
@@ -559,7 +431,7 @@ function peakMetersOf(map: HeightMapData): number {
 }
 
 function plutoDemPath(): string {
-  return argument('pluto-dem') ?? `${LOCAL_TEXTURES_ROOT}/pluto/${PLUTO_DEM_NAME}.gz`
+  return options['pluto-dem'] ?? `${LOCAL_TEXTURES_ROOT}/pluto/${PLUTO_DEM_NAME}.gz`
 }
 
 /** Источники растра или ключ процедурного генератора для отчёта. */
@@ -650,22 +522,8 @@ async function elevationField(
   }
 }
 
-/**
- * Вход `procedural`: тот же конвейер `buildElevationHeightField`
- * (`synthesizeElevationHeightAndSlope`), что и `elevation`, но σ сглаживания
- * ЖЁСТКО 0 (не `ELEVATION_SMOOTH_SIGMA_TEXELS` и не ручка тела) — поле
- * аналитическое (`proceduralLuminance`, сид-fBM), 8-битных ступенек, которые
- * режет сглаживание честных растровых карт, тут нет: сглаживать нечего.
- * Высокочастотный фильтр не применяется — в аналитическом поле нет широких
- * «альбедных» пятен растровой карты, которые он вычитает у `elevation`. Пик —
- * бюджет 0.7% радиуса по умолчанию либо явная ручка `body.peakMeters`, тот же
- * механизм `elevationPeakMeters`, что и у `elevation`.
- *
- * `assertProceduralBodyKnobs` — громкий отказ ДО синтеза, если запись несёт
- * `smoothSigmaTexels`/`highPassKm`/`peakPercentile`: эти поля здесь не
- * читаются вовсе (см. параметры вызова ниже), тихая потеря ручки — ловушка
- * для записи, дополненной по шаблону соседней `elevation`-записи.
- */
+/** Собственное поле тела без фильтров растрового входа. Амплитуда здесь
+ * относится к подложке до скульпта, а пик измеряем по готовой карте. */
 function proceduralHeightField(
   body: BodyGeneration,
   luminance: Float64Array,
@@ -677,17 +535,10 @@ function proceduralHeightField(
 
   // { cavity: false }: полость B пересчитывается единственным финальным
   // проходом ниже, здесь она была бы чистой потерей времени (как и в калибровке).
-  const result = synthesizeElevationHeightAndSlope(
-    luminance,
-    width,
-    height,
-    body.radiusMeters,
-    peakMeters,
-    0,
-    undefined,
-    undefined,
-    { cavity: false }
-  )
+  const { heights, minMeters, maxMeters } = buildProceduralRelief(luminance, {
+    actorId: body.seedActorId, width, height, radiusMeters: body.radiusMeters, peakMeters
+  })
+  const result = assembleSlope(heights, minMeters, maxMeters, width, height, body.radiusMeters, { cavity: false })
 
   return {
     map: result.map,
@@ -853,7 +704,7 @@ async function generateBody(body: BodyGeneration, outDir: string | undefined): P
   // --out-dir: запись в сторонний каталог (сверка без замены живых карт), slopeRange — по живому пути
   const heightPath = path.join(outDir ?? dir, `${body.name}_height.raw`)
   const slopePath = path.join(outDir ?? dir, `${body.name}_slope.webp`)
-  if (outDir !== undefined) await mkdir(outDir, { recursive: true })
+  if (outDir !== undefined || body.inputKind === 'procedural') await mkdir(outDir ?? dir, { recursive: true })
 
   // финальная карта кодируется диапазоном своей строки ресурса — иначе байты
   // на диске разойдутся с uSlopeRange шейдера; прогоны выше намеренно
@@ -867,6 +718,9 @@ async function generateBody(body: BodyGeneration, outDir: string | undefined): P
   await sharp(Buffer.from(slopeRgb.buffer), { raw: { width, height, channels: 3 } })
     .webp({ lossless: true, effort: 6, exact: true })
     .toFile(slopePath)
+  if (body.inputKind === 'procedural') {
+    await writeFile(terrainAuxPathFor(heightPath), encodeTerrainAux(buildTerrainAux(field.map), field.map))
+  }
 
   return {
     name: body.name,
@@ -893,12 +747,13 @@ async function generateBody(body: BodyGeneration, outDir: string | undefined): P
 }
 
 async function run(): Promise<void> {
-  const onlyName = argument('only')
-  const outDir = argument('out-dir')
-  const selected = onlyName ? BODIES.filter((body) => body.name === onlyName) : BODIES
+  const { only: onlyName, 'out-dir': outDir } = options
+  const selected = BODIES.filter(body =>
+    onlyName === 'procedural' ? body.inputKind === 'procedural' : !onlyName || body.name === onlyName
+  )
 
   if (onlyName && selected.length === 0) {
-    console.error(`--only ${onlyName}: генерация не найдена. Доступные: ${BODIES.map((body) => body.name).join(', ')}`)
+    console.error(`--only ${onlyName}: генерация не найдена. Доступные: procedural, ${BODIES.map((body) => body.name).join(', ')}`)
     process.exit(1)
   }
 
@@ -946,10 +801,11 @@ async function run(): Promise<void> {
   const totalHeightMiB = rows.reduce((sum, row) => sum + row.heightBytes, 0) / (1024 * 1024)
   console.log(`\nИтого: slope VRAM ${totalSlopeVramMiB.toFixed(2)} МиБ, height CPU ${totalHeightMiB.toFixed(2)} МиБ`)
 
-  console.log('\nПути для заливки в бакет (пара height+slope на генерацию):')
+  console.log('\nСобранные файлы:')
   for (const row of rows) {
     console.log(`  ${row.heightPath}`)
     console.log(`  ${row.slopePath}`)
+    if (row.inputKind === 'procedural') console.log(`  ${terrainAuxPathFor(row.heightPath)}`)
   }
 }
 

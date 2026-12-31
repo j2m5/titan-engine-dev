@@ -4,6 +4,7 @@ import { resampleDem } from './lib/resampleDem'
 import { readRawInt16Dem, resampleDemGrid } from './lib/rawDem'
 import { readGeoTiffInt16 } from './lib/geoTiffInt16'
 import { readGeoTiffFloat32 } from './lib/geoTiffFloat32'
+import { repairEnceladusBorder } from './lib/enceladusDem'
 import { readGeoTiffHeader } from './lib/geoTiffIfd'
 import { encodeHeightMap, normalizeToUint16, resolveHeightRange } from './lib/heightMapEncode'
 import { argument } from './lib/cliArguments'
@@ -15,7 +16,7 @@ import { argument } from './lib/cliArguments'
  * Запуск: npm run build:heightmap -- --in <файл> --out <файл> [--width 8192]
  *   [--height 4096] [--min-meters N --max-meters N]
  *   [--in-width N --in-height N [--scale-meters K] [--big-endian]]
- *   [--scale-meters K] [--offset-meters K] [--nodata-fill N]
+ *   [--scale-meters K] [--offset-meters K] [--nodata-fill N|enceladus]
  * Размеры растра — целые числа от 1 до 4294967295 (uint32 в заголовке TEHM).
  *
  * Три режима входа:
@@ -31,7 +32,8 @@ import { argument } from './lib/cliArguments'
  *     `GDAL_NODATA`, если есть) заменяются на `--nodata-fill <метры>`
  *     (по умолчанию 0 — опорная сфера); доля замены печатается в консоль —
  *     если она заметная (проценты, не доли процента), решение по значению
- *     заполнения проверить на приёмке.
+ *     заполнения проверить на приёмке. Для GeoTIFF Schenk 2024 режим
+ *     `--nodata-fill enceladus` восстанавливает стык и северную кромку.
  *   - GeoTIFF (float)/PNG прочих форматов — читается sharp'ом, размеры из файла;
  *   - сырой int16 (PDS IMG: так LOLA/MOLA раздают даунсемплы) — включается
  *     парой --in-width/--in-height (размеры из .LBL-лейбла рядом с файлом),
@@ -104,12 +106,19 @@ if (hasInWidth !== hasInHeight) {
 const inWidth = hasInWidth ? dimensionArgument('in-width') : undefined
 const inHeight = hasInHeight ? dimensionArgument('in-height') : undefined
 const offsetArg = argument('offset-meters')
-const nodataFillArg = argument('nodata-fill')
+const fillFlags = process.argv.filter(arg => arg === '--nodata-fill' || arg.startsWith('--nodata-fill='))
+const nodataFillArg = argument('nodata-fill') ?? fillFlags[0]?.slice('--nodata-fill='.length)
+const enceladus = nodataFillArg === 'enceladus'
+
+if (fillFlags.length > 1 || (fillFlags.length === 1 && !nodataFillArg?.trim())) {
+  console.error('Укажите --nodata-fill один раз со значением в метрах или enceladus')
+  process.exit(1)
+}
 
 for (const [name, value] of [
   ['scale-meters', scaleArg],
   ['offset-meters', offsetArg],
-  ['nodata-fill', nodataFillArg]
+  ['nodata-fill', enceladus ? undefined : nodataFillArg]
 ] as const) {
   if (value !== undefined && !Number.isFinite(Number(value))) {
     console.error(`Флаг --${name} должен быть конечным числом, получено:`, value)
@@ -119,6 +128,11 @@ for (const [name, value] of [
 
 const bigEndian = process.argv.includes('--big-endian')
 const isTiff = /\.tiff?$/i.test(input)
+
+if (enceladus && (hasInWidth || !isTiff)) {
+  console.error('Флаг --nodata-fill enceladus требует GeoTIFF float32 с NODATA')
+  process.exit(1)
+}
 
 const dem =
   inWidth !== undefined && inHeight !== undefined
@@ -140,7 +154,12 @@ const dem =
           const parsed = readGeoTiffHeader(buffer).sampleFormat === 3 ? readGeoTiffFloat32(buffer) : readGeoTiffInt16(buffer)
           const scale = scaleArg !== undefined ? Number(scaleArg) : parsed.scale
           const offset = offsetArg !== undefined ? Number(offsetArg) : parsed.offset
-          const nodataFillMeters = nodataFillArg !== undefined ? Number(nodataFillArg) : 0
+
+          if (enceladus && (!(parsed.data instanceof Float32Array) || parsed.nodata === undefined)) {
+            throw new Error('Флаг --nodata-fill enceladus требует GeoTIFF float32 с NODATA')
+          }
+
+          const nodataFillMeters = enceladus ? NaN : Number(nodataFillArg ?? 0)
 
           const meters = new Float32Array(parsed.data.length)
           let nodataCount = 0
@@ -156,7 +175,10 @@ const dem =
             }
           }
 
-          if (nodataCount > 0) {
+          if (enceladus) {
+            const adjusted = repairEnceladusBorder(meters, parsed.width, parsed.height)
+            console.log(`Enceladus: восстановлено ${nodataCount} ячеек NODATA, ограничено ${adjusted} выбросов`)
+          } else if (nodataCount > 0) {
             console.log(
               `GeoTIFF: NODATA-текселей ${nodataCount} из ${parsed.data.length} ` +
                 `(${((100 * nodataCount) / parsed.data.length).toFixed(2)}%), заменены на ${nodataFillMeters} м`

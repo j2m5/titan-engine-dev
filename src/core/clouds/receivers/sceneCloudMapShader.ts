@@ -7,7 +7,7 @@ export const sceneCloudMapGLSL = `
 uniform bool sceneCloudFarEnabled, sceneCloudHasFrame;
 uniform sampler2D sceneCloudMap, sceneCloudColorMap;
 uniform bool sceneCloudMappedColor;
-uniform float sceneCloudColorStrength;
+uniform float sceneCloudColorStrength, sceneCloudFarOpacity;
 uniform mat4 sceneCloudViewToLocal, sceneCloudLocalToPlanet;
 uniform float sceneCloudUnitsToMeters, sceneCloudDatumRadiusMeters, sceneCloudShadowHeightMeters, sceneCloudLongitudeOffset;
 uniform vec3 sceneCloudCameraMeters, sceneCloudSunDirection, sceneCloudLightColor, sceneCloudColor;
@@ -96,7 +96,8 @@ RgbCloudSample sceneCloudWeather(vec2 uv, vec2 dx, vec2 dy) {
 
 vec3 sceneCloudFarComposite(vec3 baseColor, vec3 viewPositionSceneUnits, vec3 radialFallback, vec3 sunFallback) {
   #if !defined(SCENE_CLOUD_NEAR) && defined(SCENE_CLOUD_FAR_MAP)
-  if (!sceneCloudFarEnabled) return baseColor;
+  if (!sceneCloudFarEnabled || sceneCloudFarOpacity <= 0.0) return baseColor;
+  vec3 clearColor = baseColor;
   #ifdef USE_BODY_FIGURE
     vec3 direction = normalize(radialFallback);
   #else
@@ -162,7 +163,7 @@ vec3 sceneCloudFarComposite(vec3 baseColor, vec3 viewPositionSceneUnits, vec3 ra
     cloudColor += cloud.albedo * sceneCloudPlanetLight(direction, muS, uBodyRadiusUnits,
       uPlanetshineSource, uPlanetshineLight * uPlanetshineExposure);
   #endif
-  return mix(baseColor, cloudColor, cloud.coverage);
+  return mix(clearColor, mix(baseColor, cloudColor, cloud.coverage), sceneCloudFarOpacity);
   #else
     return baseColor;
   #endif

@@ -190,6 +190,15 @@ describe('validateDatabase — liquid surfaces', () => {
     expect(errorsFor({ waterLevelMeters: -272, waterProfile: 'methane', waterRegions: [[86, 355, 10], [-65, 12, 4]] })).toEqual([])
   })
 
+  it('respects preset inheritance when validating coastal relief before loading terrain', () => {
+    const coast = { shoreReliefMeters: 8, terrainClass: 'none' }
+    expect(errorsFor(coast).map(e => e.message).join(' ')).toContain('shoreReliefMeters')
+    expect(errorsFor({ ...coast, landform: 'eroded', bedrockStrength: 0.25 })).toEqual([])
+    expect(errorsFor({ ...coast, terrainClass: 'rocky-atmosphere' })).toEqual([])
+    expect(errorsFor({ ...coast, terrainClass: 'rocky-atmosphere', bedrockStrength: 0 })
+      .map(e => e.message).join(' ')).toContain('shoreReliefMeters')
+  })
+
   it.each([
     ['waterLevelMeters', '0'],
     ['waterLevelMeters', -800000],

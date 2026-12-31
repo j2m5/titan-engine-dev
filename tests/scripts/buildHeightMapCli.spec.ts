@@ -9,6 +9,7 @@ import { build } from 'vite'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { parseHeightMap } from '@/core/terrain/heightMapFormat'
 import { DEM_16BIT_PNG } from '../helpers/demPngFixture'
+import { buildFloatTiff } from '../helpers/floatTiffFixture'
 
 const projectRoot = fileURLToPath(new URL('../../', import.meta.url))
 const fixtureRoot = join(projectRoot, 'node_modules', '.tmp')
@@ -175,5 +176,71 @@ describe('build:heightmap dimension validation', { timeout: 40000 }, () => {
     const map = await readOutput()
     expect([map.width, map.height]).toEqual(expected)
     expect(map.data.length).toBe(expected[0] * expected[1])
+  })
+})
+
+describe('build:heightmap GeoTIFF NODATA', { timeout: 40000 }, () => {
+  async function tiffArgs(fill: string, gap = false, height = '4') {
+    const source = join(directory, 'dem.tif')
+    const rows = [
+      [-99, -99, -99, -99, -99, -99, -99],
+      [-99, 75, 1, 1, 1, 1, 1],
+      [-99, 1, 1, 1, 1, 1, 1],
+      [-99, 2, 2, 2, 2, 2, gap ? -99 : 2]
+    ]
+    await writeFile(source, buildFloatTiff({ le: true, rows, gdalNodata: '-99' }))
+    return ['--in', source, '--out', output, '--width', '7', '--height', height,
+      '--scale-meters', '1000', '--offset-meters', '-500', '--nodata-fill', fill]
+  }
+
+  it('repairs the Enceladus border in metres before resampling', async () => {
+    const result = await run(await tiffArgs('enceladus', false, '2'))
+    expect(result.status, result.stderr).toBe(0)
+    const map = await readOutput()
+    expect([map.minMeters, map.maxMeters]).toEqual([500, 1000])
+    expect(Array.from(map.data)).toEqual([...Array(7).fill(0), ...Array(7).fill(65535)])
+  })
+
+  it('still accepts a constant fill in metres without filtering adjacent samples', async () => {
+    const result = await run(await tiffArgs('-250'))
+    expect(result.status, result.stderr).toBe(0)
+    const map = await readOutput()
+    expect([map.minMeters, map.maxMeters]).toEqual([-250, 74500])
+  })
+
+  it('leaves output untouched when there are extra interior gaps', async () => {
+    const result = await run(await tiffArgs('enceladus', true))
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('NODATA')
+    expect(await readFile(output)).toEqual(sentinel)
+  })
+
+  it('supports an inline fill mode and refuses conflicting repeated choices', async () => {
+    const args = (await tiffArgs('enceladus')).slice(0, -2)
+    const result = await run([...args, '--nodata-fill=enceladus'])
+    expect(result.status, result.stderr).toBe(0)
+    const map = await readOutput()
+    expect([map.minMeters, map.maxMeters]).toEqual([500, 1500])
+    const previous = await readFile(output)
+
+    const repeated = await run([...args, '--nodata-fill', '0', '--nodata-fill=enceladus'])
+    expect(repeated.status).toBe(1)
+    expect(repeated.stderr).toContain('--nodata-fill')
+    expect(await readFile(output)).toEqual(previous)
+  })
+
+  it('does not silently fill gaps with zero when --nodata-fill has no value', async () => {
+    const args = await tiffArgs('enceladus')
+    const result = await run(args.slice(0, -1))
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('--nodata-fill')
+    expect(await readFile(output)).toEqual(sentinel)
+  })
+
+  it('requires GeoTIFF input for the Enceladus profile', async () => {
+    const result = await run(rawArgs({ 'nodata-fill': 'enceladus' }))
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('GeoTIFF')
+    expect(await readFile(output)).toEqual(sentinel)
   })
 })

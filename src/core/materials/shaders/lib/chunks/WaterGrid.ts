@@ -33,7 +33,12 @@ export const waterGridColumn = /* glsl */ `
     float dLon = gridAngle(x, along);
     float dLat = gridAngle(y - pole.y * extra, r + c * extra);
     vec2 offset = vec2(dLon * 0.5, -dLat) * (uWaterHeightSize / PI);
-    return waterCellAndSlope(uWaterGridCell.zw + offset, ivec2(uWaterGridCell.xy), withSlope, true, minCellDepth);
+    vec3 column = waterCellAndSlope(uWaterGridCell.zw + offset, ivec2(uWaterGridCell.xy), withSlope, true, minCellDepth);
+    #ifdef USE_SHORE_RELIEF
+      // Shared by vertices, foam and the reflected land search.
+      waterShoreRelief(normalize(pole + base / uFoamRadiusMeters), column, minCellDepth);
+    #endif
+    return column;
   }
 `
 

@@ -3,6 +3,7 @@ import {
   Color,
   Data3DTexture,
   DataArrayTexture,
+  MathUtils,
   Matrix4,
   RedFormat,
   ShaderMaterial,
@@ -57,6 +58,16 @@ export function sceneCloudReceiverDefines(material: ShaderMaterial): Record<stri
   return Object.fromEntries(Object.entries(material.defines).filter(([key]) => key.startsWith('SCENE_CLOUD_')))
 }
 
+// The orbital map is painted onto the datum. While the volume warms up,
+// neither its coverage nor its projected shadows belong under the deck.
+// A map-only body has no volumetric layer to take over.
+function orbitalMapOpacity(frame: CloudFrame | null): number {
+  if (frame?.cloudLayerMeters === undefined) return 1
+  const top = Math.max(frame.cloudLayerMeters, frame.cloudShadowHeightMeters ?? 0)
+  const altitude = frame.camera.position.length() - frame.datumRadiusMeters
+  return top > 0 ? MathUtils.smoothstep(altitude, top, 2 * top) : 1
+}
+
 export function bindSceneCloudReceiver(
   material: ShaderMaterial,
   kind: 'sphere' | 'terrain' | 'water'
@@ -73,6 +84,7 @@ export function bindSceneCloudReceiver(
   const values = {
     ...(kind === 'water' && { sceneCloudReflection: null, sceneCloudReflectionRadius: 0 }),
     sceneCloudFarEnabled: false,
+    sceneCloudFarOpacity: 1,
     sceneCloudHasFrame: false,
     sceneCloudMap: null,
     sceneCloudColorMap: null,
@@ -246,6 +258,7 @@ export function bindSceneCloudReceiver(
       clearShadow()
       near = !!(frame && output && frame.serial === output.frame.serial && frame.actorId === output.frame.actorId)
       u.sceneCloudHasFrame.value = frame !== null
+      u.sceneCloudFarOpacity.value = orbitalMapOpacity(frame)
       u.sceneCloudShadowHeightMeters.value = Math.max(0, frame?.cloudShadowHeightMeters ?? 0)
       // Borrow the matching premultiplied image only between volume rendering
       // and the near endpoint. It belongs to the cloud backend.

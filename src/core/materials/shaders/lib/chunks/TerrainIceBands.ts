@@ -77,10 +77,13 @@ export const terrainIceBands = /* glsl */ `
       return icePulse(q + 0.092, 0.13, 0.017) + icePulse(q - 0.021, 0.068, -0.026)
            + icePulse(q - 0.124, 0.165, 0.007);
     } else {
-      float w = 6.28318530718 * 11.5;
+      vec2 groove = uIceAxis.w == ICE_VESPER ? vec2(8.4, 0.0045) :
+                    uIceAxis.w == ICE_PALLID ? vec2(9.2, 0.006) :
+                    uIceAxis.w == ICE_OHANN_II ? vec2(10.0, 0.0067) : vec2(11.5, 0.0086);
+      float w = 6.28318530718 * groove.x;
       vec2 lane = icePulse(q, 0.276, 1.0);
-      vec2 shape = lane * (0.0042 + 0.0086 * cos(w * q));
-      shape.x -= lane.y * 0.0086 * w * sin(w * q);
+      vec2 shape = lane * (0.0042 + groove.y * cos(w * q));
+      shape.x -= lane.y * groove.y * w * sin(w * q);
       return shape + icePulse(q + 0.206, 0.075, 0.006);
     }
   }
@@ -94,23 +97,29 @@ export const terrainIceBands = /* glsl */ `
     bool paired = profile == ICE_RIDGES;
     bool regional = (profile == ICE_FAULTS && uIceAxis.w != 0.0) || uIceAxis.w == ICE_MIRANDA;
     bool anchored = uIceAxis.w == ICE_ARIEL;
-    float frequency = !regional || anchored ? 1.0 : (uIceAxis.w == ICE_TITANIA ? 0.32 : 0.56);
-    float arc = paired ? 0.91 : (regional && !anchored ? 0.81 : 0.57);
+    bool fractured = profile == ICE_FAULTS && uIceAxis.w == 0.0;
+    float frequency = fractured ? 0.64 : !regional || anchored ? 1.0 : (uIceAxis.w == ICE_TITANIA ? 0.32 : 0.56);
+    float arc = fractured ? 0.79 : paired ? 0.91 : (regional && !anchored ? 0.81 : 0.57);
     float shear = paired ? 3.15 : 1.6;
     float phase = k * alignment * frequency + arc * a.w + 0.048 * b.w + shear * c.w;
     float line = floor(phase + 0.5);
     uint key = seed ^ (uint(int(line)) * 73856093u);
-    float gap = paired ? 0.2 : (anchored ? 0.54 : (regional ? 0.34 : 0.0));
+    float gap = fractured ? 0.47 : paired ? 0.2 : (anchored ? 0.54 : (regional ? 0.34 : 0.0));
     if (impactRandom(key + 5u) < gap) return vec4(0.0);
     float offset = 0.34 * (impactRandom(key) - 0.5);
     float width = 1.0, flank = 0.0;
-    float wander = anchored ? 0.035 : 0.1;
+    float wander = fractured ? 0.079 : anchored ? 0.035 : 0.1;
     vec4 drift = vec4(0.0);
-    if (paired || regional) {
+    if (paired || regional || fractured) {
       drift = landformNoise(up * k * 0.53, key + 17u);
-      offset = anchored ? 0.26 * (impactRandom(key) - 0.5) - 0.021 : (paired ? 0.28 : 0.2) * (impactRandom(key) - 0.5);
+      if (fractured) {
+        offset = 0.16 * (impactRandom(key) - 0.5);
+        width = 0.83 + 0.28 * impactRandom(key + 3u);
+      } else {
+        offset = anchored ? 0.26 * (impactRandom(key) - 0.5) - 0.021 : (paired ? 0.28 : 0.2) * (impactRandom(key) - 0.5);
+        width = paired ? 0.94 + 0.46 * impactRandom(key + 3u) : 0.68 + 0.43 * impactRandom(key + 3u);
+      }
       offset += wander * drift.w;
-      width = paired ? 0.94 + 0.46 * impactRandom(key + 3u) : 0.68 + 0.43 * impactRandom(key + 3u);
       flank = 1.16 * (impactRandom(key + 4u) - 0.5);
     }
     float q = (phase - line + offset) / width;

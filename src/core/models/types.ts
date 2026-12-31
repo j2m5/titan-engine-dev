@@ -268,6 +268,10 @@ export interface IPlanetRenderingObject {
   bedrockStepMeters?: number
   /** Сколы кромок и осыпь у подножия уступов, [0,1]. */
   bedrockWeathering?: number
+  /** Выветривание скальных стенок. От острых уступов (0) до округлых склонов (1). */
+  scarpWeathering?: number
+  /** Амплитуда мелких форм берега в метрах. Одна для рельефа и глубины воды. */
+  shoreReliefMeters?: number
   /** Density of instanced talus boulders: 0 disables the layer, range 0..2. */
   boulderDensity?: number
 

@@ -84,7 +84,7 @@ describe('Пресеты классов доезжают до юниформ', (
     const raw = resolveMidbandParams(readRenderingData(europa), 'Europa')
     expect(midbandCacheKey(ice)).not.toBe(midbandCacheKey(raw))
     expect(midbandCacheKey(ice)).toBe(midbandCacheKey({ ...ice, midbandShade: 0 }))
-    // Nacre and Enceladus have the same DEM and relief type but different fracture patterns.
+    // У Nacre и Энцелада общий профиль разломов, у каждой луны своя геометрия.
     expect(midbandCacheKey(midbandParamsOf(Actor.find(153)!))).not.toBe(midbandCacheKey(midbandParamsOf(Actor.find(25)!)))
     expect(midbandParamsOf(europa).midbandShade).toBe(0.35)
   })

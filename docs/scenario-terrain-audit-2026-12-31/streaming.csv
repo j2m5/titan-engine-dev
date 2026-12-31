@@ -1,0 +1,21 @@
+sequence,route,map_width,slope_width,active_map_bytes,copies,held_count,other_paths,height_bound,aux_loaded,slope_bound,visible_patches,pending_patches,webgl_error
+1,vesper/low,2048,2048,6553592,2,1,,1,1,1,333,0,0
+2,korriban-vi/low,2048,2048,6553592,2,2,planets/StarWars/korriban/korriban_height.raw,1,1,1,453,0,0
+3,skell/low,2048,2048,6553592,2,1,,1,1,1,669,0,0
+4,korriban-vii/low,2048,2048,6553592,2,1,,1,1,1,576,0,0
+5,kharos/low,2048,2048,6553592,2,1,,1,1,1,378,0,0
+6,korriban-v/ground,2048,2048,6553592,2,2,planets/StarWars/korriban/korriban_height.raw,1,1,1,282,0,0
+7,rime/low,4096,4096,19136504,2,1,,1,1,1,294,0,0
+8,korriban-iv/low,4096,4096,19136504,2,3,planets/StarWars/korriban/korriban_height.raw planets/StarWars/korriban/i/korriban1_height.raw,1,1,1,276,0,0
+9,orphne/low,4096,4096,19136504,2,1,,1,1,1,258,0,0
+10,korriban-ii/low,4096,4096,19136504,2,4,planets/StarWars/korriban/korriban_height.raw planets/StarWars/korriban/i/korriban3_height.raw planets/StarWars/korriban/i/korriban1_height.raw,1,1,1,213,0,0
+11,veyra/low,4096,4096,19136504,2,1,,1,1,1,225,0,0
+12,korriban-iii/low,4096,4096,19136504,2,4,planets/StarWars/korriban/korriban_height.raw planets/StarWars/korriban/i/korriban1_height.raw planets/StarWars/korriban/i/korriban2_height.raw,1,1,1,312,0,0
+13,pallid/low,8192,8192,69468152,2,1,,1,1,1,219,0,0
+14,korriban-i/low,8192,8192,69468152,2,4,planets/StarWars/korriban/korriban_height.raw planets/StarWars/korriban/i/korriban2_height.raw planets/StarWars/korriban/i/korriban3_height.raw,1,1,1,285,0,0
+15,nacre/low,4096,4096,19136504,2,1,,1,1,1,426,0,0
+16,sable/low,4096,4096,19136504,2,1,,1,1,1,366,0,0
+17,threnody/low,4096,4096,19136504,2,1,,1,1,1,354,0,0
+18,morrow/low,4096,4096,19136504,2,1,,1,1,1,465,0,0
+19,nadir/low,4096,4096,19136504,2,1,,1,1,1,528,0,0
+20,vesper/low,2048,2048,6553592,2,1,,1,1,1,333,0,0

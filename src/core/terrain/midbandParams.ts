@@ -11,6 +11,10 @@ export interface MidbandParams {
   landformSeed: number
   /** Seed of the synthetic surface. Absent for bodies with mapped albedo. */
   basinSeed?: number
+  surfaceAge?: number
+  /** Сглаживание поперечного профиля скальных стенок. */
+  scarpWeathering?: number
+  shoreReliefMeters?: number
   /** Сила геометрических уступов, [0,1]; 0 — отключены независимо от средней полосы. */
   bedrockStrength: number
   /** Вертикальный шаг пластов, метры. */
@@ -61,7 +65,9 @@ const TEXEL_TO_WAVELENGTH = 1.2
 
 type Raw = { [K in keyof MidbandParams | 'waterRegions' | 'proceduralSurface']?: unknown }
 
-export function resolveMidbandParams(data: unknown, context: string, actorId = 0): MidbandParams {
+export function resolveMidbandParams(
+  data: unknown, context: string, actorId = 0, profile: 'resolved' | 'pending-preset' = 'resolved'
+): MidbandParams {
   const raw = (data ?? {}) as Raw
   const num = (field: keyof MidbandParams, fallback: number): number => {
     const v = raw[field]
@@ -102,10 +108,19 @@ export function resolveMidbandParams(data: unknown, context: string, actorId = 0
   if (!isLandform(landform))
     throw new Error(`terrain ${context}: landform — неизвестный профиль ${String(landform)}`)
 
+  const surface = raw.proceduralSurface == null ? undefined : validateProceduralSurface(raw.proceduralSurface, context)
+  const scarpWeathering = num('scarpWeathering', 0)
+  if (scarpWeathering < 0 || scarpWeathering > 1)
+    throw new Error(`terrain ${context}: scarpWeathering должен быть в [0,1]: ${scarpWeathering}`)
+  const shoreReliefMeters = num('shoreReliefMeters', 0)
+  if (shoreReliefMeters < 0 || shoreReliefMeters > 12)
+    throw new Error(`terrain ${context}: shoreReliefMeters должен быть в [0,12]: ${shoreReliefMeters}`)
   const params: MidbandParams = {
     landform,
     landformSeed: landform !== 'none' && Number.isInteger(actorId) ? actorId : 0,
-    ...(raw.proceduralSurface != null && { basinSeed: validateProceduralSurface(raw.proceduralSurface, context).seed }),
+    ...(scarpWeathering > 0 && { scarpWeathering }),
+    ...(shoreReliefMeters > 0 && { shoreReliefMeters }),
+    ...(surface && { basinSeed: surface.seed, surfaceAge: surface.surfaceAge }),
     bedrockStrength: num('bedrockStrength', MIDBAND_DEFAULTS.bedrockStrength),
     bedrockStepMeters: num('bedrockStepMeters', MIDBAND_DEFAULTS.bedrockStepMeters),
     bedrockWeathering: num('bedrockWeathering', MIDBAND_DEFAULTS.bedrockWeathering),
@@ -121,6 +136,13 @@ export function resolveMidbandParams(data: unknown, context: string, actorId = 0
     midbandWaterFadeMeters
   }
 
+  // The water shader and the mesh must agree on whether a coastline is displaced.
+  // A preset can fill missing fields during loading, but never override explicit zeroes.
+  if (shoreReliefMeters > 0) {
+    const settings = profile === 'pending-preset' ? raw : params
+    if (waterLevelMeters === null || settings.landform === 'none' || settings.bedrockStrength === 0)
+      throw new Error(`terrain ${context}: shoreReliefMeters требует воду и активный профиль рельефа`)
+  }
   if (params.bedrockStrength < 0 || params.bedrockStrength > 1)
     throw new Error(`terrain ${context}: bedrockStrength должен быть в [0,1]: ${params.bedrockStrength}`)
   if (params.bedrockStepMeters <= 0)
@@ -161,7 +183,8 @@ export function midbandCacheKey(params: MidbandParams): string {
   return [
     params.landform,
     params.landformSeed,
-    ...(params.basinSeed !== undefined ? [`basins:${params.basinSeed}`] : []),
+    ...(params.basinSeed !== undefined ? [`basins:${params.basinSeed}:${params.surfaceAge ?? 0.5}`] : []),
+    ...(params.scarpWeathering ? [`scarps:${params.scarpWeathering}`] : []),
     params.bedrockStrength,
     params.bedrockStepMeters,
     params.bedrockWeathering,
@@ -172,6 +195,7 @@ export function midbandCacheKey(params: MidbandParams): string {
     params.midbandRidge,
     params.midbandWarp,
     params.waterLevelMeters ?? 'dry',
+    ...(params.shoreReliefMeters ? [`shore:${params.shoreReliefMeters}`] : []),
     ...(params.waterCaps ? [params.waterCaps.join('/')] : []),
     params.midbandWaterFadeMeters ?? 'auto'
   ].join('|')

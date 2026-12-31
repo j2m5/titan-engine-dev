@@ -9,6 +9,14 @@ import {
 } from '@/core/terrain/midbandParams'
 
 describe('midbandParams: ручки геометрии средней полосы', () => {
+  it('выветривание стенок меняет ключ поля и проверяется при чтении', () => {
+    for (const scarpWeathering of [-1, 1.01, '0', NaN]) {
+      expect(() => resolveMidbandParams({ scarpWeathering }, 'rock')).toThrow(/scarpWeathering/)
+    }
+    const a = resolveMidbandParams({ scarpWeathering: 0.8 }, 'rock')
+    expect(midbandCacheKey(a)).not.toEqual(midbandCacheKey(MIDBAND_DEFAULTS))
+  })
+
   it('bedrock: валидирует параметры уступов и разделяет физические поля в кеше', () => {
     for (const bedrockStrength of [-0.01, 1.01, NaN, Infinity, 'strong']) {
       expect(() => resolveMidbandParams({ bedrockStrength }, 'Mars')).toThrow(/bedrockStrength/)

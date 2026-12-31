@@ -124,6 +124,12 @@ describe('Дальние материалы тел с картами', () => {
     } else {
       expect(sphere.uniforms.uDiscVortex.value.z).toBe(0)
     }
+    const alternate = [44, 120, 130].includes(id)
+    expect(Boolean(sphere.defines.USE_ZONAL_FLOW)).toBe(alternate)
+    if (alternate) {
+      expect(sphere.uniforms.uZonalFlow.value.toArray()).toEqual(bands.zonalFlow)
+      expect(sphere.fragmentShader).toContain('uv = zonalMapUv(uv)')
+    }
     const frag = sphere.fragmentShader
     const call = frag.indexOf('discBands(diffuseSample, discDir, uv, discPixel, discWeight);')
     expect(call).toBeGreaterThan(frag.indexOf('discAlbedo(diffuseSample, diffuseUv,'))

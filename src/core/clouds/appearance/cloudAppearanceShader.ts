@@ -1,3 +1,4 @@
+import { zonalFlowFunctions } from '@/core/materials/shaders/lib/chunks/GiantZonalFlow'
 import type { CloudForm } from '../CloudConfig'
 import { cloudFormsGLSL } from './cloudFormsShader'
 export function replaceExactlyOnce(
@@ -15,15 +16,19 @@ export function replaceExactlyOnce(
   return source.replace(anchor, () => replacement)
 }
 
-export const geographyShader = `uniform mat3 cloudECEFToPlanet;
+function geographyShader(zonal: boolean): string {
+  return `${zonal ? zonalFlowFunctions : ''}
+uniform mat3 cloudECEFToPlanet;
 uniform float cloudLongitudeOffset;
 
 vec2 getGlobeUv(const vec3 position) {
   vec3 n = normalize(cloudECEFToPlanet * position);
   float phi = dot(n.xz, n.xz) > 1e-12 ? atan(n.z, -n.x) : 0.0;
   float u = (phi + cloudLongitudeOffset) / 6.283185307179586;
-  return vec2(fract(u), 1.0 - acos(clamp(n.y, -1.0, 1.0)) / 3.141592653589793);
+  vec2 uv = vec2(fract(u), 1.0 - acos(clamp(n.y, -1.0, 1.0)) / 3.141592653589793);
+  return ${zonal ? 'zonalMapUv(uv)' : 'uv'};
 }`
+}
 
 const mipShader = `float getMipLevel(const vec2 uv) {
   vec2 uvA = vec2(fract(uv.x), uv.y);
@@ -72,9 +77,10 @@ export function adaptCloudAppearanceShader(
   pass: 'cloud' | 'shadow',
   count = 1,
   forms?: readonly (CloudForm | undefined)[],
-  adaptiveRayStep = false
+  adaptiveRayStep = false,
+  zonal = false
 ): string {
-  let shader = replaceExactlyOnce(source, /vec2 getGlobeUv\([^]*?\}/g, geographyShader, pass, 'getGlobeUv')
+  let shader = replaceExactlyOnce(source, /vec2 getGlobeUv\([^]*?\}/g, geographyShader(zonal), pass, 'getGlobeUv')
   shader = replaceExactlyOnce(shader, /float getMipLevel\([^]*?\}/g, mipShader, pass, 'getMipLevel')
   shader = replaceExactlyOnce(
     shader,

@@ -23,6 +23,7 @@ export const planetSurfaceDefaultUniforms = {
   uDiscBands: new Uniform(new Vector3()),
   uDiscStorm: new Uniform(new Vector3()),
   uDiscVortex: new Uniform(new Vector4(0, 0, 0, 0)),
+  uZonalFlow: new Uniform(new Vector4(0, 0, 0, 0)),
   diffuseMap: new Uniform(null),
   uDiffuseCorrection: new Uniform(new Vector3()),
   nightMap: new Uniform(null),

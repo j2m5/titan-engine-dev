@@ -65,6 +65,7 @@ export interface PlanetSurfaceUniforms {
   uDiscBands: Vector3
   uDiscStorm: Vector3
   uDiscVortex: Vector4
+  uZonalFlow: Vector4
 }
 
 type PlanetSurfaceUniformKey = keyof PlanetSurfaceUniforms
@@ -128,6 +129,7 @@ abstract class PlanetSurfaceShader<K extends string> extends AbstractShader<K> {
       uDiscResponse: new Uniform(new Vector4(disc?.brightness, disc?.diffuse, disc?.frost, disc?.gloss)),
       uDiscBands: new Uniform(new Vector3(bands?.strength, bands?.stretch, bands?.seed)),
       uDiscStorm: new Uniform(bands?.storm ? new Vector3(...bands.storm) : new Vector3()),
+      uZonalFlow: new Uniform(bands?.zonalFlow ? new Vector4(...bands.zonalFlow) : new Vector4(0, 0, 0, 0)),
       uDiscVortex: new Uniform(bands?.vortex ? new Vector4(...bands.vortex) : new Vector4(0, 0, 0, 0)),
       // Затмения: без тел — 0, данные кладёт EclipseSystem (setEclipse материала)
       ...createEclipseUniforms(),
@@ -165,6 +167,7 @@ abstract class PlanetSurfaceShader<K extends string> extends AbstractShader<K> {
       ...(planetshinePrimaryId(model) !== undefined && { USE_PLANETSHINE: '1' }),
       ...(disc && { USE_DISC_MATERIAL: '1' }),
       ...(disc?.landCover === 'rainforest' && { USE_RAINFOREST: '1' }),
+      ...(bands?.zonalFlow && { USE_ZONAL_FLOW: '1' }),
       ...(bands && { USE_DISC_BANDS: '1' }),
       ...(USE_RING && { USE_RING: '1' }),
       ...(regolith.regolithMix > 0 && { USE_REGOLITH: '1' })

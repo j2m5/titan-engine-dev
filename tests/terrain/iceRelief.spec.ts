@@ -126,6 +126,46 @@ describe('ice landforms in the shared physical surface', () => {
     }
   )
 
+  it.each([
+    [151, 'ice-grooves', 0.26], [157, 'ice-grooves', 0.36], [69, 'ice-grooves', 0.41]
+  ] as const)('limits the steepest exposed furrows on %i without erasing them', (id, profile, limit) => {
+    const relief = new IceRelief(profile, id)
+    const axis = landformAxis(id)
+    const north = axis.clone().cross(new Vector3(0, 1, 0)).normalize()
+    const seeds = impactSeeds(id)
+    const k = 1 / (BEDROCK_STEP_RADIANS * relief.bands[0][0])
+    const up = new Vector3(), gradient = new Vector3()
+    const slopes = []
+    for (let i = -5000; i < 5000; i++) {
+      const t = i / (96 * k)
+      up.copy(north).multiplyScalar(Math.cos(t)).addScaledVector(axis, Math.sin(t))
+      relief.sample(up, 0, k, seeds[0], seeds[2], axis, gradient)
+      slopes.push(gradient.projectOnPlane(up).length())
+    }
+    slopes.sort((a, b) => a - b)
+    expect(slopes[9950]).toBeGreaterThan(0.08)
+    expect(slopes[9950]).toBeLessThan(limit)
+  })
+
+  it.each([153, 159])('intermixes long stretches of refrozen ice with fault walls on %i', id => {
+    const relief = new IceRelief('ice-faults', id)
+    const seeds = impactSeeds(id)
+    const axis = landformAxis(id)
+    const k = 1 / (BEDROCK_STEP_RADIANS * relief.bands[0][0])
+    const up = new Vector3(), gradient = new Vector3()
+    let broken = 0, walls = 0
+    for (let i = 0; i < 8192; ++i) {
+      const y = (i + 0.5) / 4096 - 1
+      const r = Math.sqrt(1 - y * y)
+      up.set(Math.cos(2.4 * i) * r, y, Math.sin(2.4 * i) * r)
+      const h = relief.sample(up, 0, k, seeds[0], seeds[2], axis, gradient)
+      if (Math.abs(h) > 0.0001) broken++
+      if (Math.abs(h) > 0.01) walls++
+    }
+    expect(broken / 8192).toBeLessThan(0.19)
+    expect(walls).toBeGreaterThan(50)
+  })
+
   it('applies regional terrain only to its own body and ice history', () => {
     expect(iceRegion('ice-faults', 25)).not.toBe(0)
     expect(iceRegion('ice-faults', 37)).not.toBe(iceRegion('ice-faults', 25))
@@ -136,7 +176,7 @@ describe('ice landforms in the shared physical surface', () => {
 
   it('attenuates the same two families of grooves over the old dark crust of Ganymede', () => {
     const mapped = new IceRelief('ice-grooves', 22)
-    const control = new IceRelief('ice-grooves', 69)
+    const control = new IceRelief('ice-grooves', 0)
     const seeds = impactSeeds(22)
     const d = new Vector3(), g = new Vector3()
     // Hold the groove axes, spacing, seeds and map slope fixed. Compare

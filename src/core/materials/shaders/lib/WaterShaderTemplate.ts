@@ -484,7 +484,12 @@ export const WaterShaderTemplate: ShaderProps = {
             if (uWaterGrid.w > 0.0) column = waterGridSample(vDetailPos * WATER_METERS_PER_UNIT, WATER_FOAM_SLOPE, minCellDepth);
             else
           #endif
-          column = waterColumnAndSlope(uv, WATER_FOAM_SLOPE, minCellDepth);
+          {
+            column = waterColumnAndSlope(uv, WATER_FOAM_SLOPE, minCellDepth);
+            #ifdef USE_SHORE_RELIEF
+              waterShoreRelief(dirLocal, column, minCellDepth);
+            #endif
+          }
           #ifdef USE_WATER_GRID
             column.x += vWaterRunup;
           #endif

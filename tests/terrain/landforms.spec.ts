@@ -32,6 +32,32 @@ const floor = (f: TerrainHeightField, d: Vector3) =>
   f.surfaceRadiusUnits(d) + unit * (f.sagMeters(d) + CLEARANCE_MARGIN_METERS)
 
 describe('landforms below the DEM resolution', () => {
+  it.each([62, 73])('rounds exposed rock on %i and keeps its plains and analytic normals', id => {
+    const actor = Actor.find(id)!
+    const params = midbandParamsOf(actor)
+    const radius = actor.physicalObject!.getAttribute('radius')! * 1000
+    const step = radius * BEDROCK_STEP_RADIANS
+    const intact = new LandformField({ ...params, scarpWeathering: 0 }, radius, step)
+    const worn = new LandformField(params, radius, step)
+    let before = 0, after = 0, error = 0
+    for (let i = 0; i < 2048; i++) {
+      const p = new Vector3(1, Math.sin(i) * 0.6, Math.cos(i * 0.73)).normalize()
+      const a = sample(), b = sample()
+      for (const [f, out] of [[intact, a], [worn, b]] as const) {
+        f.addSample(p, 0, 0.32, 0, out, true, 0, 0, 0, 0)
+      }
+      before += a.tiltE ** 2 + a.tiltN ** 2
+      after += b.tiltE ** 2 + b.tiltN ** 2
+      const east = new Vector3(p.z, 0, -p.x).normalize()
+      const height = (dx: number) => worn.heightMeters(p.clone().addScaledVector(east, dx / radius).normalize(), 0, 0.32)
+      error = Math.max(error, Math.abs(b.tiltE - (height(0.01) - height(-0.01)) / 0.02))
+      if (i < 100) expect(worn.heightMeters(p, 0, 0)).toEqual(intact.heightMeters(p, 0, 0))
+    }
+    expect(after / before).toBeLessThan(0.35)
+    expect(after / before).toBeGreaterThan(0.025)
+    expect(error).toBeLessThan(0.001)
+  })
+
   it('aligns long dunes east to west on Titan, leaving the polar seas unchanged', () => {
     const radius = 2_575_000, step = radius * BEDROCK_STEP_RADIANS
     const params = midbandParamsOf(Actor.find(29)!)

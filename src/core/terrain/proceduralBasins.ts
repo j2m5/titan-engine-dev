@@ -19,7 +19,7 @@ export const BASIN_HEIGHT_RANGE = 0.0018
 
 /** Ancient impacts on synthetic surfaces only. The mesh and the one-shot
  * orbital texture both use this table, including the same resurfaced regions. */
-export function basinBands(seed: number, profile: Landform) {
+export function basinBands(seed: number, profile: Landform, surfaceAge = 0.5) {
   const renewal = {
     none: 0, impact: 1, aeolian: 0.41, eroded: 0.32, volcanic: 0.55,
     'ice-craters': 0.92, 'ice-grooves': 0.6, 'ice-plains': 0.3,
@@ -28,11 +28,14 @@ export function basinBands(seed: number, profile: Landform) {
   const retention = (0.65 + 0.35 * boulderRandom(seed)) * renewal
   const province = Math.imul(seed + 13, 0x7f4a7c15)
   return BANDS.map(([frequency, scale], i) => {
+    // The largest basins predate resurfacing. A thin deposit can bury
+    // small rims without changing the sites or profiles of older impacts.
+    const exposure = 1 + (surfaceAge - 0.5) * 1.48 * smooth(i / (BANDS.length - 1))
     const gain = scale * (0.52 + 0.48 * renewal)
     return {
       tiles: [] as Tile[],
       seed: Math.imul(seed + 1, 0x119de1f3) ^ Math.imul(i + 11, 0x45d9f3b),
-      province, frequency, gain, density: retention,
+      province, frequency, gain, density: Math.min(1, retention * exposure),
       wavelength: 0.09 / frequency,
       amplitude: 0.28 * 0.18 * gain / frequency
     }
@@ -104,6 +107,22 @@ function candidates(b: BasinBands[number], i: number, j: number, k: number, scra
     }
   }
   return basins
+}
+
+/** Offline relief preparation. Each projected centre belongs to exactly
+ * one cube even though the runtime sampler also sees it from its neighbours. */
+export function* basinCentres(band: BasinBands[number], scratch: Vector3) {
+  const f = band.frequency
+  for (let i = -f; i < f; ++i) {
+    for (let j = -f; j < f; ++j) {
+      for (let k = -f; k < f; ++k) {
+        if (Math.abs(Math.hypot(i + 0.5, j + 0.5, k + 0.5) - f) > Math.sqrt(0.75)) continue
+        for (const centre of candidates(band, i, j, k, scratch)) {
+          if (Math.floor(centre.x) === i && Math.floor(centre.y) === j && Math.floor(centre.z) === k) yield centre
+        }
+      }
+    }
+  }
 }
 
 function basinRelief(b: BasinBands[number], dir: Vector3, gradient: Vector3): number {

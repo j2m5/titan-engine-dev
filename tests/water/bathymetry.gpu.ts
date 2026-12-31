@@ -1,30 +1,46 @@
 import {
   Camera, DataTexture, FloatType, Mesh, NoBlending, PlaneGeometry, RGBAFormat, Scene,
-  ShaderMaterial, Vector2, Vector4, WebGLRenderer, WebGLRenderTarget
+  ShaderMaterial, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget
 } from 'three'
+import { Actor } from '@/core/models/Actor'
+import { BEDROCK_STEP_RADIANS } from '@/core/terrain/cubeSphere'
+import { LandformField } from '@/core/terrain/landformField'
+import { midbandParamsOf } from '@/core/terrain/midbandParams'
 import { waterBathymetryFunctions } from '@/core/materials/shaders/lib/chunks/WaterBathymetry'
 import { createWaterHeightTexture } from '@/core/renderables/Water/waterHeightTexture'
 import { type HeightMapData, rowMeanRaw } from '@/core/terrain/heightMapFormat'
 
+function direction(u: number, v: number): Vector3 {
+  const lon = u * Math.PI * 2
+  const lat = (v - 0.5) * Math.PI
+  return new Vector3(-Math.cos(lon) * Math.cos(lat), Math.sin(lat), Math.sin(lon) * Math.cos(lat))
+}
+
 /** One float pixel per location, including native maps that span several texture array layers. */
 export function readWaterColumns(
   renderer: WebGLRenderer, map: HeightMapData, level: number, radius: number, uv: number[], coverageSpan?: number,
-  searchMeters = 100000
+  searchMeters = 100000, shoreRelief = 0
 ): Float32Array {
   const size = Math.min(512, uv.length / 2)
   const rows = Math.ceil(uv.length / (2 * size))
-  const input = new Float32Array(size * rows * 4)
+  // Match vLocalDir in the water shader. Rebuilding the direction from
+  // rounded UVs adds several metres of error on a 6100 km sphere.
+  const inputRows = shoreRelief ? 2 * rows : rows
+  const input = new Float32Array(size * inputRows * 4)
   for (let i = 0; i < uv.length; i += 2) {
     input[i * 2] = uv[i]
     input[i * 2 + 1] = uv[i + 1]
+    if (shoreRelief) direction(uv[i], uv[i + 1]).toArray(input, size * rows * 4 + i * 2)
   }
-  const locations = new DataTexture(input, size, rows, RGBAFormat, FloatType)
+  const locations = new DataTexture(input, size, inputRows, RGBAFormat, FloatType)
   locations.needsUpdate = true
   const heights = createWaterHeightTexture(map)
   const target = new WebGLRenderTarget(size, rows, { type: FloatType, depthBuffer: false })
   const geometry = new PlaneGeometry(2, 2)
   const material = new ShaderMaterial({
+    defines: shoreRelief ? { USE_SHORE_RELIEF: 1 } : {},
     uniforms: {
+      uShoreRelief: { value: new Vector2(radius, shoreRelief) },
       locations: { value: locations },
       coverageSpan: { value: coverageSpan ?? -1 },
       searchMeters: { value: searchMeters },
@@ -46,6 +62,11 @@ export function readWaterColumns(
         vec2 uv = texelFetch(locations, ivec2(gl_FragCoord.xy), 0).xy;
         float minCellDepth;
         vec3 column = waterColumnAndSlope(uv, true, minCellDepth);
+        #ifdef USE_SHORE_RELIEF
+          ivec2 offset = ivec2(0, textureSize(locations, 0).y / 2);
+          vec3 up = normalize(texelFetch(locations, ivec2(gl_FragCoord.xy) + offset, 0).xyz);
+          waterShoreRelief(up, column, minCellDepth);
+        #endif
         float dist = waterShoreDistance(uv, column, minCellDepth, texelMeters * vec2(sin(3.14159265 * uv.y), 1.0), searchMeters);
         gl_FragColor = vec4(column.x, dist, column.y, coverageSpan >= 0.0 ? waterCoastCoverage(column.x, coverageSpan) : column.z);
       }
@@ -56,7 +77,7 @@ export function readWaterColumns(
     scene.add(new Mesh(geometry, material))
     renderer.setRenderTarget(target)
     renderer.render(scene, new Camera())
-    const result = new Float32Array(input.length)
+    const result = new Float32Array(size * rows * 4)
     renderer.readRenderTargetPixels(target, 0, 0, size, rows, result)
     return result
   } finally {
@@ -69,9 +90,35 @@ export function readWaterColumns(
   }
 }
 
+function checkCoastalRelief(renderer: WebGLRenderer): void {
+  const params = midbandParamsOf(Actor.find(83)!)
+  const radius = 6100000
+  const level = params.waterLevelMeters!
+  const shore = new LandformField(params, radius, radius * BEDROCK_STEP_RADIANS)
+  const map = { width: 16, height: 8, minMeters: level, maxMeters: level, data: new Uint16Array(128) }
+  const points = [0, 0.5, 1, 0.5]
+  for (let i = 0; i < 128; i++) points.push(Math.fround(i / 128), Math.fround(0.5 + 0.47 * Math.cos(i * 2.7)))
+  const data = readWaterColumns(renderer, map, level, radius, points, undefined, 60, params.shoreReliefMeters)
+  let maxDepth = 0, maxSlope = 0
+  for (let i = 0; i < points.length; i += 2) {
+    const p = direction(points[i], points[i + 1])
+    const sample = { heightMeters: 0, tiltE: 0, tiltN: 0, envelope: 0, octaveWeightSum: 0 }
+    shore.addSample(p, level, 0, 0, sample, true, 0, 0, 0, 0)
+    const pitch = Math.PI * radius / map.height
+    const east = data[i * 2 + 2] / (pitch * Math.hypot(p.x, p.z))
+    const north = -data[i * 2 + 3] / pitch
+    maxDepth = Math.max(maxDepth, Math.abs(data[i * 2] + sample.heightMeters))
+    maxSlope = Math.max(maxSlope, Math.hypot(east - sample.tiltE, north - sample.tiltN))
+  }
+  if (!(maxDepth < 0.09 && maxSlope < 0.002)) {
+    throw new Error(`Coast: Δdepth ${maxDepth} m, Δslope ${maxSlope}`)
+  }
+}
+
 export function checkWaterBathymetry(): unknown {
   const r = new WebGLRenderer()
   try {
+    checkCoastalRelief(r)
     const row = [700, 900, 1100, 1300, 1300, 1100, 900, 700]
     const map = { width: 8, height: 4, minMeters: -1200, maxMeters: 64335, data: new Uint16Array([...row, ...row, ...row, ...row]) }
     const radius = 400 * 8 / (2 * Math.PI)

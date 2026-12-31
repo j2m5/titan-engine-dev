@@ -3,6 +3,7 @@ import { Vector3 } from 'three'
 import { boulderRandom as random } from './boulderScatter'
 import { IMPACT_BAND_CELLS, IMPACT_DENSITY, impactCraters } from './impactCraters'
 import { blendTitanDunes, hasTitanDunes } from './titanDunes'
+import { ShoreRelief } from './shoreRelief'
 import { IceRelief } from './iceRelief'
 import { BASIN_HEADROOM, BASIN_SOFT_LIMIT, basinBands, sampleBasins, type BasinBands } from './proceduralBasins'
 import { isIceLandform, LANDFORM_BAND_CELLS } from './landformProfiles'
@@ -60,6 +61,9 @@ export class LandformField {
   private readonly water: number | null
   private readonly caps?: WaterCaps
   private readonly coastWidth: number
+  private readonly shore: ShoreRelief | null
+  private readonly scarpHeight: number
+  private readonly roundedHeight: number
   private readonly slopeStart: number
   private readonly slopeWidth: number
   private readonly gain: number
@@ -86,6 +90,9 @@ export class LandformField {
     const impact = this.profile === 'impact'
     this.ice = isIceLandform(this.profile) ? new IceRelief(this.profile, params.landformSeed) : null
     this.selectionWeight = this.ice?.selectionWeight ?? (impact ? 0.36 : 0.89)
+    const wear = params.scarpWeathering ?? 0
+    this.scarpHeight = (this.profile === 'volcanic' ? -0.098 : 0.098) * (1 - wear)
+    this.roundedHeight = 0.036 * wear
     this.slopeStart = impact ? 0.14 : 0.035
     this.slopeWidth = impact ? 0.38 : 0.21
     const periods = this.ice?.bands.map(([cells]) => cells) ?? (impact ? IMPACT_BAND_CELLS : LANDFORM_BAND_CELLS)
@@ -96,10 +103,14 @@ export class LandformField {
       const wavelength = this.ice ? this.ice.bands[i][1] * step : length * (impact ? 0.108 : 0.32)
       return { length, seed, axis, density: IMPACT_DENSITY[i], wavelength }
     })
-    this.basins = params.basinSeed === undefined ? null : basinBands(params.basinSeed, this.profile)
+    this.basins = params.basinSeed === undefined ? null : basinBands(params.basinSeed, this.profile, params.surfaceAge)
     this.basinAmplitudeMeters = this.basins ? (BASIN_SOFT_LIMIT + BASIN_HEADROOM) * radius * this.gain : 0
     this.maxAmplitudeMeters = this.bands.reduce((sum, b, i) => sum + this.amplitude(b, i), 0) + this.basinAmplitudeMeters
     this.coastWidth = Math.max(1, 2.5 * this.maxAmplitudeMeters)
+    this.shore = params.shoreReliefMeters && this.water !== null
+      ? new ShoreRelief(radius, this.water, params.shoreReliefMeters)
+      : null
+    if (this.shore) this.maxAmplitudeMeters += this.shore.amplitude
   }
 
   private amplitude(band: Band, index: number): number {
@@ -118,7 +129,7 @@ export class LandformField {
   }
 
   private localResidual(stepMeters: number): number {
-    let residual = 0
+    let residual = this.shore?.residual(stepMeters) ?? 0
     for (let i = 0; i < this.bands.length; ++i) {
       const band = this.bands[i]
       residual += (1 - midbandOctaveWeight(stepMeters, band.wavelength)) * this.amplitude(band, i)
@@ -188,11 +199,12 @@ export class LandformField {
       grad.copy(g).multiplyScalar(0.026).addScaledVector(this.bend, 0.011)
     }
     const cut = clamp((Math.abs(n) - 0.025) / 0.52)
-    const sign = this.profile === 'volcanic' ? -1 : 1
-    const high = scale * (sign * 0.098 * (smooth(cut) - 0.45) + 0.01 * bend)
+    // Eroded walls lose the paired outlines of |n| but retain the wider
+    // rock mass. Blend heights and derivatives before applying slope weight.
+    const high = scale * (this.scarpHeight * (smooth(cut) - 0.45) + this.roundedHeight * n + 0.01 * bend)
     grad
       .multiplyScalar(1 - steep)
-      .addScaledVector(g, (steep * sign * 0.098 * derivative(cut) * Math.sign(n)) / 0.52)
+      .addScaledVector(g, (steep * this.scarpHeight * derivative(cut) * Math.sign(n)) / 0.52 + steep * this.roundedHeight)
       .addScaledVector(this.bend, steep * 0.01)
     this.bandDelta = high - low
     return mix(low, high, steep)
@@ -236,7 +248,9 @@ export class LandformField {
   }
 
   public heightMeters(dir: Vector3, map: number, slope: number): number {
-    return this.coverage(map, waterRegion(this.caps, dir)) * this.evaluate(dir, slope, 0)
+    const region = waterRegion(this.caps, dir)
+    const beach = this.shore && region > 0 ? this.shore.height(dir, map) : 0
+    return beach + this.coverage(map, region) * this.evaluate(dir, slope, 0)
   }
 
   /** Broken rock collects on flow fronts and ejecta. The mesh supplies the
@@ -286,6 +300,8 @@ export class LandformField {
   ): void {
     const region = waterRegion(this.caps, dir)
     const cover = this.coverage(map, region)
+    if (this.shore && region > 0)
+      target.heightMeters += this.shore.height(dir, map, stepMeters, withTilt ? target : undefined, mapE, mapN)
     if (!cover || (!this.basins && stepMeters >= this.bands[0].wavelength)) return
     const height = this.evaluate(dir, slope, stepMeters)
     target.heightMeters += cover * height
@@ -317,13 +333,14 @@ export class LandformField {
     // floor has radial gradient <= 1.5 * .18 / .48, its rim adds < .49.
     const delta = chord * this.radius * this.gain * ((onlyBowls ? 2.4 : 14) + (this.basins ? 2 : 0))
     const region = waterRegion(this.caps, dir, chord)
-    if (delta >= 2 * this.maxAmplitudeMeters) return region > 0
-      ? this.maxAmplitudeMeters * this.coverage(map.max, region)
-      : this.maxAmplitudeMeters
+    const beach = this.shore && region >= 0 ? this.shore.upper(dir, chord, map) : 0
+    const shoreUpper = region === 0 ? Math.max(0, beach) : beach
+    const limit = this.maxAmplitudeMeters - (this.shore?.amplitude ?? 0)
+    if (delta >= 2 * limit) return shoreUpper + (region > 0 ? limit * this.coverage(map.max, region) : limit)
     const low = this.evaluate(dir, slope.min, 0)
     const high = this.slopeWeight(slope.min) === this.slopeWeight(slope.max) ? low : this.evaluate(dir, slope.max, 0)
-    const upper = Math.min(this.maxAmplitudeMeters, Math.max(low, high) + delta)
-    if (region === 0 && upper >= 0) return upper
-    return upper * this.coverage(upper >= 0 ? map.max : map.min, region)
+    const upper = Math.min(limit, Math.max(low, high) + delta)
+    if (region === 0 && upper >= 0) return shoreUpper + upper
+    return shoreUpper + upper * this.coverage(upper >= 0 ? map.max : map.min, region)
   }
 }

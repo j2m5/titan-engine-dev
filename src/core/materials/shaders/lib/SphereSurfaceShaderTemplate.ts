@@ -1,6 +1,7 @@
 import { ShaderProps } from '@/core/materials/shaders/AbstractShader'
 import { ShaderChunk, Uniform, UniformsUtils } from 'three'
 import { AppUniformsChunk } from './chunks'
+import { zonalFlowFunctions } from './chunks/GiantZonalFlow'
 import { discBandFunctions } from './chunks/DiscBands'
 import { rainforestFunctions } from './chunks/Rainforest'
 import { waterColorUniforms } from './waterColorUniforms'
@@ -85,6 +86,9 @@ export const SphereSurfaceShaderTemplate: ShaderProps = {
     #endif
     ${rainforestFunctions}
     ${discBandFunctions}
+    #ifdef USE_ZONAL_FLOW
+      ${zonalFlowFunctions}
+    #endif
     #ifdef USE_GIANT_DETAIL
       #include <giantDetailFunctions>
     #endif
@@ -115,6 +119,9 @@ export const SphereSurfaceShaderTemplate: ShaderProps = {
       ${planetSurfaceFragmentPrologue}
 
       vec2 uv = vUv;
+      #ifdef USE_ZONAL_FLOW
+        uv = zonalMapUv(uv);
+      #endif
 
       ${planetSurfaceDiffuse}
       #ifdef USE_RAINFOREST

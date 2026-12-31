@@ -382,7 +382,35 @@ export function checkWaterGrid() {
     material.uniforms.uWaterCaps.value[0].copy(new Vector4(1, 0, 0, 0.9))
     const lake = read()
     if (new Vector3().fromArray(lake, offset(48)).lengthSq() <= 0) throw new Error('Missing lake')
-    return { maxPositionError, motion, cover, broken, animation, tint, shoreContrast, oceanError, colourShift, ripple, caustics, rim, cloudLight, correlation, whitecaps, swash, stillLake, shoreHoles, handoff }
+
+    // The DEM is a flat shelf 1 m below sea level. Only sub-cell shoals
+    // can be reflected. Neither the local nor the global bound may hide them.
+    look(650, 0)
+    u.uWaterSwell.value = 0
+    u.uShoreRelief.value.set(radius, 11)
+    material.defines.USE_SHORE_RELIEF = 1
+    material.fragmentShader = original.replace('void main() {', `void main() {
+      vec3 skyProbe = vec3(0.0);
+      float unused;
+      float depthProbe = waterGridSample(vDetailPos * WATER_METERS_PER_UNIT, false, unused).x;
+      float reflectedProbe = waterReflectTerrain(skyProbe, uWaterGrid.xyz, normalize(vec3(0.002, 0.0, -1.0)),
+        vec3(1.0), vec3(1.0), vec3(1.0), depthProbe, 0.0, 650.0);
+      gl_FragColor = vec4(depthProbe > 0.0 ? reflectedProbe : 0.0, 0.0, 0.0, 1.0);
+      return;`)
+    material.needsUpdate = true
+    // All raw samples are zero, so changing the decode scale only changes the upper bound.
+    u.uWaterHeightDecode.value.set(1, 0.002, 0, 0)
+    u.uWaterReflectionCeiling.value = 150
+    const full = read()
+    const shoals = full.filter((v, i) => i % 4 === 0 && v > 0.5).length
+    if (shoals < 100) throw new Error(`Missing reference shoal reflections: ${shoals}`)
+    for (const local of [true, false]) {
+      u.uWaterReflectionCeiling.value = local ? -0.5 : 150
+      u.uWaterHeightDecode.value.y = local ? 0.002 : 0
+      if (read().some((v, i) => i % 4 === 0 && Math.abs(v - full[i]) > 1e-5))
+        throw new Error(`${local ? 'Local' : 'Global'} DEM bound clipped a raised shoal`)
+    }
+    return { maxPositionError, motion, cover, broken, animation, tint, shoreContrast, oceanError, colourShift, ripple, caustics, rim, cloudLight, correlation, whitecaps, swash, stillLake, shoreHoles, handoff, shoals }
   } finally {
     renderer.setRenderTarget(null)
     grid.geometry.dispose()

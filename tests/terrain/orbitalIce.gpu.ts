@@ -87,7 +87,8 @@ export function checkOrbitalIce() {
     [14, 'ice-plains'], [16, 'ice-plains'], [21, 'ice-ridges'], [22, 'ice-grooves'],
     [23, 'ice-craters'], [25, 'ice-faults'], [26, 'ice-faults'], [27, 'ice-faults'],
     [28, 'ice-craters'], [31, 'ice-grooves'], [32, 'ice-faults'], [34, 'ice-faults'],
-    [35, 'ice-craters'], [36, 'ice-pits'], [37, 'ice-faults'], [153, 'ice-faults']
+    [35, 'ice-craters'], [36, 'ice-pits'], [37, 'ice-faults'], [69, 'ice-grooves'],
+    [151, 'ice-grooves'], [153, 'ice-faults'], [157, 'ice-grooves'], [159, 'ice-faults']
   ]
   try {
     for (const [id, profile] of examples) {

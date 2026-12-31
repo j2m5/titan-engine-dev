@@ -72,7 +72,9 @@ const probes: { title: string; path: string; name: string; args?: unknown[]; tim
   { title: 'water near grid and shore precision', path: 'water/waterGrid', name: 'checkWaterGrid' },
   { title: 'water on new worlds across radii and datums', path: 'water/waterWorlds', name: 'checkWaterWorlds' },
   { title: 'water ocean surface', path: 'water/oceanView', name: 'checkOceanView' },
+  { title: 'zonal flow on extrasolar giants', path: 'planet/zonalFlow', name: 'checkZonalFlow' },
   { title: 'Yavin IV preview, ocean and far cumulus', path: 'planet/yavinDisc', name: 'checkYavinDisc' },
+  { title: 'water tropical coastline', path: 'water/tropicalCoast', name: 'checkTropicalCoast' },
   { title: 'water shoreline bathymetry', path: 'water/bathymetry', name: 'checkWaterBathymetry' },
   {
     title: 'near shadow float filtering',
@@ -88,6 +90,7 @@ const probes: { title: string; path: string; name: string; args?: unknown[]; tim
   },
   { title: 'terrain material normal blending', path: 'terrain/detailMaterialBlend', name: 'checkDetailMaterialBlend' },
   { title: 'terrain landform continuity and tangent slopes', path: 'terrain/landforms', name: 'checkTerrainLandforms' },
+  { title: 'terrain volcanic flow and elevation', path: 'terrain/volcanicSurface', name: 'checkVolcanicSurface' },
   { title: 'terrain shading from orbit to the ground', path: 'terrain/descent', name: 'checkDescentShading' },
   { title: 'terrain crater agreement during descent', path: 'terrain/orbitalImpacts', name: 'checkOrbitalImpacts' },
   {

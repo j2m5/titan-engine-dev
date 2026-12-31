@@ -1,5 +1,6 @@
 import type { CloudsEffect } from '@takram/three-clouds'
 import { Color, SRGBColorSpace, Matrix3, Matrix4, Quaternion, Vector3, Vector4 } from 'three'
+import type { ZonalFlow } from '@/core/materials/discMaterial'
 import type { EnabledCloudConfig } from '@/core/clouds/CloudConfig'
 import { applyPlanetCloudLayer } from '@/core/clouds/takram/planetCloudAdapter'
 import type { CloudAppearanceTextures } from './cloudAppearanceTextures'
@@ -29,7 +30,8 @@ export type CloudAppearanceBinding = { setPlanetRotation(rotation: Quaternion): 
 export function bindCloudAppearance(
   clouds: CloudsEffect,
   config: EnabledCloudConfig,
-  textures: CloudAppearanceTextures
+  textures: CloudAppearanceTextures,
+  zonalFlow?: ZonalFlow
 ): CloudAppearanceBinding {
   assertCloudAppearanceSupport(config)
   const materials = [clouds.cloudsPass.currentMaterial, clouds.shadowPass.currentMaterial]
@@ -44,7 +46,8 @@ export function bindCloudAppearance(
       index === 0 ? 'cloud' : 'shadow',
       config.layers.length,
       config.layers.some((l) => l.form != null) ? config.layers.map((l) => l.form) : undefined,
-      config.adaptiveRayStep
+      config.adaptiveRayStep,
+      zonalFlow !== undefined
     )
   )
   const layer = config.layers[0]
@@ -64,6 +67,7 @@ export function bindCloudAppearance(
     },
     cloudECEFToPlanet: { value: ecefToPlanet },
     cloudLongitudeOffset: { value: config.mapping.longitudeOffsetRadians },
+    ...(zonalFlow && { uZonalFlow: { value: new Vector4(...zonalFlow) } }),
     cloudUseColorMap: { value: textures.color !== null },
     cloudColorTexture: { value: textures.color ?? textures.weather },
     cloudConstantColor: { value: new Vector3(...textures.constantColorLinear) },

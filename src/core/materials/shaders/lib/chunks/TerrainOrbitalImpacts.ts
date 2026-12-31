@@ -2,7 +2,7 @@ import { BEDROCK_STEP_RADIANS } from '@/core/terrain/cubeSphere'
 import { IMPACT_BAND_CELLS, IMPACT_DENSITY, IMPACT_SHELL } from '@/core/terrain/impactCraters'
 
 /** Same unsigned 32-bit jitter and province interpolation as impactCraters.ts. */
-export const impactPlacement = /* glsl */ `
+export const landformNoiseFunctions = /* glsl */ `
   uint impactHashBits(uint h) {
     h = (h ^ (h >> 16u)) * 0x7feb352du;
     h = (h ^ (h >> 15u)) * 0x846ca68bu;
@@ -38,7 +38,10 @@ export const impactPlacement = /* glsl */ `
     vec4 n = landformLattice(p, seed);
     return vec4(n.xyz, 2.0 * n.w - 1.0);
   }
+`
 
+export const impactPlacement = /* glsl */ `
+  ${landformNoiseFunctions}
   float impactLayer(vec3 p, uint seed) {
     float h = landformLattice(p, seed).w;
     return 0.3 + 0.7 * smoothstep(0.0, 1.0, 2.0 * h - 0.32);

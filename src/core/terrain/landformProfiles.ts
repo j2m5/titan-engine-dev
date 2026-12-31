@@ -44,7 +44,10 @@ export const ICE_WORLD = {
   TITANIA: 34,
   OBERON: 35,
   TRITON: 36,
-  CHARON: 37
+  CHARON: 37,
+  OHANN_II: 69,
+  VESPER: 151,
+  PALLID: 157
 } as const
 
 export const ICE_SURFACES: Readonly<Partial<Record<number, IceLandform>>> = {
@@ -64,11 +67,11 @@ export const ICE_SURFACES: Readonly<Partial<Record<number, IceLandform>>> = {
   [ICE_WORLD.OBERON]: 'ice-craters',
   [ICE_WORLD.TRITON]: 'ice-pits',
   [ICE_WORLD.CHARON]: 'ice-faults',
-  69: 'ice-grooves', // Ohann II
-  151: 'ice-grooves', // Vesper
+  [ICE_WORLD.OHANN_II]: 'ice-grooves',
+  [ICE_WORLD.VESPER]: 'ice-grooves',
   153: 'ice-faults', // Nacre
   154: 'ice-pits', // Rime
   156: 'ice-ridges', // Veyra
-  157: 'ice-grooves', // Pallid
+  [ICE_WORLD.PALLID]: 'ice-grooves',
   159: 'ice-faults' // Threnody
 }

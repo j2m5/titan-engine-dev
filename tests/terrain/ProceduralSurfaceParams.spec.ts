@@ -11,6 +11,16 @@ describe('validateProceduralSurface', () => {
     expect(validateProceduralSurface(valid, 'Korriban I')).toEqual(valid)
   })
 
+  it('нормированный возраст поверхности сохраняется и проверяется при чтении', () => {
+    for (const surfaceAge of [0, 0.63, 1]) {
+      const params = { ...valid, surfaceAge }
+      expect(validateProceduralSurface(params, 'world')).toEqual(params)
+    }
+    for (const surfaceAge of [-1, 1.01, NaN, null, 'old']) {
+      expect(() => validateProceduralSurface({ ...valid, surfaceAge }, 'world')).toThrow(/world.*surfaceAge/)
+    }
+  })
+
   it('нецелый сид, октавы < 1, палитра не из 4 и не-hex цвет — громкие ошибки с контекстом', () => {
     expect(() => validateProceduralSurface({ ...valid, seed: 1.5 }, 'X')).toThrow(/X.*seed/)
     expect(() => validateProceduralSurface({ ...valid, octaves: 0 }, 'X')).toThrow(/octaves/)

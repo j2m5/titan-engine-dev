@@ -46,7 +46,7 @@ export function validatePlanetSurface(
   resolveExosphere(data.exosphere)
   if (data.cliffMaterial !== undefined) validateCliffMaterial(data.cliffMaterial)
   // Средняя полоса уже проверяет proceduralSurface и waterRegions.
-  resolveMidbandParams(data, 'data')
+  resolveMidbandParams(data, 'data', 0, data.terrainClass === 'none' ? 'resolved' : 'pending-preset')
   resolveTerrainLightParams(data, 'data')
   // Наличие атмосферы влияет только на значение по умолчанию, границы общие.
   resolveRegolithParams(data, false, 'data')

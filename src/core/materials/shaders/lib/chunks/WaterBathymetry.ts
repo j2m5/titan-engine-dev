@@ -1,9 +1,12 @@
+import { waterShoreFunctions } from './WaterShoreRelief'
+
 /** Signed column depth from TerrainHeightField's bilinear DEM, with a centred slope for the foam band. */
 export const waterHeightFunctions = /* glsl */ `
   uniform highp usampler2DArray uWaterHeightMap;
   uniform vec2 uWaterHeightSize;
   // sea level minus map minimum, metres per raw unit, north/south pole row means
   uniform vec4 uWaterHeightDecode;
+  ${waterShoreFunctions}
 
   float waterRawHeight(int index, ivec2 page) {
     int row = index / page.x;
@@ -141,6 +144,11 @@ export const waterBathymetryFunctions = /* glsl */ `
     vec2 gradient = column.yz / spacing;
     float rise = length(gradient);
     if (column.x <= 0.0) return rise > 0.0 ? 0.0 : rangeMeters;
+    #ifdef USE_SHORE_RELIEF
+      // The unperturbed DEM transect misses sub-cell coves. Use the
+      // tangent to the displaced bed, as on the camera-relative grid.
+      return rise > 1e-6 ? min(rangeMeters, column.x / rise) : rangeMeters;
+    #else
     if (rise > 0.0) return waterShoreTransect(uv, column.x, minCellDepth, gradient / (rise * spacing), rangeMeters);
     // A level shelf has no preferred uphill direction. Check its four axial
     // transects, shrinking the search radius after each actual shoreline hit.
@@ -151,6 +159,7 @@ export const waterBathymetryFunctions = /* glsl */ `
       nearest = waterShoreTransect(uv, column.x, minCellDepth, axis / spacing, nearest);
     }
     return nearest;
+    #endif
   }
 
   float waterCoastCoverage(float columnDepth, float pixelSpan) {

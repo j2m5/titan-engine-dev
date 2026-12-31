@@ -102,10 +102,15 @@ export class IceRelief {
         + this.pulse(q - 0.124, 0.165, 0.007)
     }
     // Multiple parallel furrows in a broad uplifted lane, with one older scarp.
-    const phase = 2 * Math.PI * 11.5 * q
+    const waves = this.region === ICE_WORLD.VESPER ? 8.4 : this.region === ICE_WORLD.PALLID ? 9.2
+      : this.region === ICE_WORLD.OHANN_II ? 10 : 11.5
+    const amplitude = this.region === ICE_WORLD.VESPER ? 0.0045 : this.region === ICE_WORLD.PALLID ? 0.006
+      : this.region === ICE_WORLD.OHANN_II ? 0.0067 : 0.0086
+    const omega = 2 * Math.PI * waves
+    const phase = omega * q
     const lane = this.pulse(q, 0.276, 1)
-    const shape = 0.0042 + 0.0086 * Math.cos(phase)
-    this.derivative = this.derivative * shape - lane * 0.0086 * 2 * Math.PI * 11.5 * Math.sin(phase)
+    const shape = 0.0042 + amplitude * Math.cos(phase)
+    this.derivative = this.derivative * shape - lane * amplitude * omega * Math.sin(phase)
     return lane * shape + this.pulse(q + 0.206, 0.075, 0.006)
   }
 
@@ -128,28 +133,36 @@ export class IceRelief {
     // Retain the original fault traces on Ariel. The flat floor, broken
     // flanks and offshoots change, but the major valleys keep their course.
     const anchored = this.region === ICE_WORLD.ARIEL
-    const frequency = !regional || anchored ? 1 : this.region === ICE_WORLD.TITANIA ? 0.32 : 0.56
-    const arc = paired ? 0.91 : regional && !anchored ? 0.81 : 0.57
+    const fractured = this.profile === 'ice-faults' && this.region === 0
+    const frequency = fractured ? 0.64 : !regional || anchored ? 1 : this.region === ICE_WORLD.TITANIA ? 0.32 : 0.56
+    const arc = fractured ? 0.79 : paired ? 0.91 : regional && !anchored ? 0.81 : 0.57
     const shear = paired ? 3.15 : 1.6
     const phase = k * alignment * frequency + arc * a + 0.048 * b + shear * c
     const line = Math.floor(phase + 0.5)
     const key = seed ^ Math.imul(line, 73856093)
-    const gap = paired ? 0.2 : anchored ? 0.54 : regional ? 0.34 : 0
+    const gap = fractured ? 0.47 : paired ? 0.2 : anchored ? 0.54 : regional ? 0.34 : 0
     if (gap && random(key + 5) < gap) {
       g.set(0, 0, 0)
       return 0
     }
     let offset = 0.34 * (random(key) - 0.5)
     let width = 1, flank = 0, wearAlong = 0
-    const wander = anchored ? 0.035 : 0.1
+    const wander = fractured ? 0.079 : anchored ? 0.035 : 0.1
     let drift = 0
-    if (paired || regional) {
+    if (paired || regional || fractured) {
       // Support including the fork stays inside its cell. Even on
       // Ariel .13 + .021 + .035 + 1.11 * .27 < .50.
       drift = fieldNoise(d.x * k * 0.53, d.y * k * 0.53, d.z * k * 0.53, key + 17, this.drift)
-      offset = anchored ? 0.26 * (random(key) - 0.5) - 0.021 : (paired ? 0.28 : 0.2) * (random(key) - 0.5)
+      // Unmapped faults have a wider positive flank. Its full support
+      // is .08 + .079 + 1.11 * .289 < .5, even at maximum drift.
+      if (fractured) {
+        offset = 0.16 * (random(key) - 0.5)
+        width = 0.83 + 0.28 * random(key + 3)
+      } else {
+        offset = anchored ? 0.26 * (random(key) - 0.5) - 0.021 : (paired ? 0.28 : 0.2) * (random(key) - 0.5)
+        width = paired ? 0.94 + 0.46 * random(key + 3) : 0.68 + 0.43 * random(key + 3)
+      }
       offset += wander * drift
-      width = paired ? 0.94 + 0.46 * random(key + 3) : 0.68 + 0.43 * random(key + 3)
       flank = 1.16 * (random(key + 4) - 0.5)
       wearAlong = 0.95 * drift
     }
@@ -174,7 +187,7 @@ export class IceRelief {
       .addScaledVector(this.bend, 0.31 * (arc * slope + wear))
       .addScaledVector(this.noise, 1.65 * (0.048 * slope + 0.23 * wear))
       .addScaledVector(this.province, 0.088 * (shear * slope + 1.7 * wear))
-    if (paired || regional) {
+    if (paired || regional || fractured) {
       g.addScaledVector(this.drift, 0.53 * (wander * slope + 0.95 * wear + fork * strength * taper))
     }
     return shape * strength * taper

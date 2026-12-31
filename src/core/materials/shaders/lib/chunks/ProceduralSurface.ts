@@ -122,16 +122,20 @@ export const proceduralDiffuseFragment = `
       tone = tone * 0.78 + 0.85 * lanes;
       tint = vec3(1.0) + vec3(-0.075, 0.006, 0.072) * (province + 0.38 * ridge);
     } else if (uSurfaceType == ${LANDFORM_ID.volcanic}) {
-      // Successive tongues of old, dark basalt and oxidised plateaux.
+      // Keep dark basalt tongue boundaries on the same broad steps as
+      // basaltFlows in the baked terrain. Fine debris only weathers them.
       vec3 axis = normalize(s.zxy);
-      vec3 drift = folded - 0.68 * axis * dot(axis, folded);
-      float fan = snoise(drift * 9.0 + s + 0.21 * bend);
-      float bed = strata + 0.12 * fan + 0.028 * fracture;
-      float lava = smoothstep(-0.047, 0.003, bed);
-      float lobes = smoothstep(0.06, 0.14, bed + 0.088 * chips);
-      facies += 0.11 * (lava - 0.5);
-      tone += 0.13 * (lobes - 0.35) + 0.16 * contact;
-      tint *= mix(vec3(0.48, 0.59, 0.79), vec3(1.15, 1.02, 0.90), lava);
+      vec3 flow = dir - 0.81 * axis * dot(axis, dir);
+      float warp = landformNoise(4.0 * dir, 211u).w;
+      float sheet = landformNoise(12.0 * flow + vec3(0.47, -1.0, 0.73) * warp, 5603u).w;
+      float finger = landformNoise(29.0 * flow + vec3(sheet, -warp, warp), 6599u).w;
+      float bed = 0.52 * elevation + 0.28 * sheet + 0.07 * finger;
+      float lava = smoothstep(-0.086, 0.01, bed);
+      float ledge = smoothstep(0.053, 0.132, bed);
+      float bank = 4.0 * lava * (1.0 - lava);
+      facies = 0.42 * elevation + 0.13 * (lava - 0.5) + 0.07 * ledge + 0.04 * sheet;
+      tone = tone * (0.28 + 0.34 * lava) + 0.14 * finger - 0.21 * bank + 0.14 * ledge;
+      tint *= mix(vec3(0.54, 0.66, 0.88), vec3(1.13, 1.01, 0.93), lava);
     } else if (uSand) {
       float dust = 1.0 - smoothstep(-0.17, 0.09, strata);
       vec3 wind = normalize(s.zxy + vec3(17.0, 8.0, 4.0));

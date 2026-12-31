@@ -13,7 +13,9 @@ export function createKorribanCloudProfile(): EnabledCloudConfig {
         // Clear the authored 23.65 km peaks and their procedural terrain detail.
         baseAltitudeMeters: 26000,
         thicknessMeters: 5000,
-        extinctionPerMeter: 0.0025,
+        // Keep the 5 km deck optically thick in the cores while letting
+        // diffuse edges reveal ground texture under low-angle sunlight.
+        extinctionPerMeter: 0.00112,
         pattern: { kind: 'mask', encoding: 'rgb-cloud-map', map: { resourceId: 113 } },
         color: { kind: 'constant', srgb: [1, 1, 1] },
         detail: {

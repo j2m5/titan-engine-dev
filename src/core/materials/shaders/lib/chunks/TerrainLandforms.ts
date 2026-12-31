@@ -377,7 +377,18 @@ export const terrainLandformFunctions = /* glsl */ `
       // Лопасти застывших потоков. Рваный фронт повторяет границу тёмной породы.
       // Свежий тёмный поток заполняет низины, а на краях остаётся
       // более тёплая тонкая кайма. Смещение сетки входит и в контур, и в цвет.
-      float edge = 0.52 * coarse + 0.18 * textureValue + 2.8 * vMidShade.x;
+      #if defined(USE_BASIN_RELIEF) && !defined(USE_TERRAIN_BOULDER)
+        // Подстилающий рельеф и материал используют одну ось потока.
+        // Участки ниже плато чаще закрыты застывшей лавой.
+        vec3 flow = normalize(uFieldOffset.zxy);
+        vec3 trace = p - 0.79 * dot(p, flow) * flow;
+        float tongue = snoise(trace / 1380.0 + uFieldOffset.zxy + (0.105 * region.x + 0.04 * outcrop.x) * wind);
+        float bed = vHeightMeters / (uBodyRadiusUnits * uLandformMeters);
+        float edge = 0.52 * tongue + 0.09 * coarse + 0.065 * textureValue + 1.4 * vMidShade.x
+                   + 0.38 * (smoothstep(-0.0038, 0.0024, bed) - 0.4);
+      #else
+        float edge = 0.52 * coarse + 0.18 * textureValue + 2.8 * vMidShade.x;
+      #endif
       float basalt = (1.0 - 0.44 * slopeWeight) * (1.0 - smoothstep(-0.40, -0.065, edge));
       float seam = medium * (1.0 - smoothstep(0.0, 0.105, abs(edge + 0.22)));
       float sulphur = medium * (1.0 - smoothstep(0.0, 0.18, abs(edge + 0.075)));

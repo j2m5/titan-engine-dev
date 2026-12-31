@@ -92,7 +92,7 @@ describe('Interactive terrain flight', () => {
         expect(r.rootId).toBe(root.getAttribute('id'))
         if (view === 'basin') {
           const d = coursePose(r, ground).target.normalize()
-          const bands = basinBands(params.basinSeed!, params.landform)
+          const bands = basinBands(params.basinSeed!, params.landform, params.surfaceAge)
           expect(sampleBasins(bands, d, 0, new Vector3(), new Vector3()), path).toBeLessThan(0)
         }
       }
@@ -139,6 +139,7 @@ describe('Interactive terrain flight', () => {
     ['ceres/occator', 19.82, -120.68],
     ['io/peak', -38.34, -94.42],
     ['mimas/peak', -1.2, 62.97],
+    ['enceladus/meridian', 62.09, 0.044],
     ['callisto/asgard', 31, 40.5],
     ['triton/terrain', -19.4, -81.67]
   ] as const)('aims %s at the landmark in the local map\'s east-positive coordinates', (id, lat, lon) => {

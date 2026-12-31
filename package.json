@@ -37,6 +37,7 @@
     "build:terrain-aux": "vite-node scripts/build-terrain-aux.ts --",
     "build:terrain-aux-all": "vite-node scripts/rebuild-terrain-aux.ts --",
     "build:moon-heightmaps": "vite-node scripts/batch-synth-heightmaps.ts --",
+    "measure:basins": "vite-node scripts/measure-basins.ts --",
     "measure:water-level": "vite-node scripts/measure-water-level.ts --",
     "measure:stripes": "vite-node scripts/measure-stripes.ts --",
     "measure:detail-stats": "vite-node scripts/measure-detail-stats.ts --",

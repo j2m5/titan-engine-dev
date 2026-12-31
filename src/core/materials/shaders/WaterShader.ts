@@ -53,6 +53,7 @@ interface WaterUniforms extends WaterSkyUniformValues {
   lightPosition: Vector3
   uSlopeMap: Texture | null
   uWaterHeightMap: DataArrayTexture | null
+  uShoreRelief: Vector2
   uWaterHeightSize: Vector2
   uWaterHeightDecode: Vector4
   uWaterColor: Color
@@ -136,6 +137,7 @@ class WaterShader extends AbstractShader<keyof WaterUniforms> {
     const context = this.model.getAttribute?.('name', '?') ?? '?'
     const waterData = resolveWaterProfile(data, context)
     if (waterData.waterProfile === 'tropical') this.defines = { ...this.defines, USE_TROPICAL_WATER: '1' }
+    if (data.shoreReliefMeters) this.defines = { ...this.defines, USE_SHORE_RELIEF: '1' }
     if (planetshinePrimaryId(model) !== undefined) this.defines = { ...this.defines, USE_PLANETSHINE: '1' }
     const light = resolveTerrainLightParams(data, context)
 
@@ -167,6 +169,7 @@ class WaterShader extends AbstractShader<keyof WaterUniforms> {
       lightPosition: new Uniform(new Vector3()),
       uSlopeMap: new Uniform(null),
       uWaterHeightMap: new Uniform(null),
+      uShoreRelief: new Uniform(new Vector2(radiusMeters, data.shoreReliefMeters ?? 0)),
       uWaterHeightSize: new Uniform(new Vector2()),
       uWaterHeightDecode: new Uniform(new Vector4()),
       ...waterColorUniforms(waterData),

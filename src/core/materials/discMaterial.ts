@@ -1,3 +1,6 @@
+/** Сдвиг широты, растяжение поясов, долготный сдвиг потока в долях карты и фаза в радианах. */
+export type ZonalFlow = readonly [bias: number, spread: number, drift: number, phase: number]
+
 /** Отклик карты при наблюдении из космоса. Все яркости заданы в линейном RGB. */
 export interface DiscMaterial {
   /** Медиана яркости исходной карты, вокруг которой меняется контраст. */
@@ -15,6 +18,7 @@ export interface DiscMaterial {
     readonly strength: number
     readonly stretch: number
     readonly seed: number
+    readonly zonalFlow?: ZonalFlow
     /** Центр вихря в UV исходной карты и его цветовой отклик. */
     readonly storm?: readonly [u: number, v: number, warmth: number]
     /** Отдельная область циркуляции у внесолнечных тел, ширина в радианах. */
@@ -71,7 +75,7 @@ const materials: Readonly<Partial<Record<number, DiscMaterial>>> = {
   36: ice(0.568, { frost: 0.29, saturation: 1.25 }),
   37: ice(0.397, { frost: 0.37 }),
   38: ice(0.187, { contrast: 1.07, detail: 0.29, brightness: 0.88, frost: 0.43, gloss: 0.93 }),
-  44: giant(0.29, { strength: 0.088, stretch: 7, seed: 5, vortex: [0.751, 0.358, 0.122, -0.43] }, { saturation: 1.1 }),
+  44: giant(0.29, { strength: 0.088, stretch: 7, seed: 5, zonalFlow: [-0.051, 0.053, 0.085, 1], vortex: [0.751, 0.358, 0.122, -0.43] }, { saturation: 1.1 }),
   57: giant(0.29, { strength: 0.126, stretch: 4, seed: 19, vortex: [0.242, 0.566, 0.189, 0.59] }, { contrast: 1.55, saturation: 1.23 }),
   62: rock(0.357),
   63: giant(0.225, { strength: 0.082, stretch: 7, seed: 8, vortex: [0.475, 0.416, 0.105, 0.52] }, { contrast: 1.26 }),
@@ -81,8 +85,8 @@ const materials: Readonly<Partial<Record<number, DiscMaterial>>> = {
   83: rock(0.205, { detail: 0.14, contrast: 1.04, landCover: 'rainforest' }),
   88: rock(0.195),
   90: giant(0.227, { strength: 0.104, stretch: 7, seed: 26, vortex: [0.547, 0.23, 0.139, 0.41] }, { contrast: 1.81 }),
-  120: giant(0.225, { strength: 0.119, stretch: 4, seed: 13, vortex: [0.774, 0.611, 0.211, -0.47] }, { contrast: 1.3, saturation: 1.07 }),
-  130: giant(0.199, { strength: 0.104, stretch: 8, seed: 22, vortex: [0.81, 0.406, 0.147, 0.77] }, { contrast: 1.68 })
+  120: giant(0.225, { strength: 0.119, stretch: 4, seed: 13, zonalFlow: [0.043, -0.047, -0.092, 4.1], vortex: [0.774, 0.611, 0.211, -0.47] }, { contrast: 1.3, saturation: 1.07 }),
+  130: giant(0.199, { strength: 0.104, stretch: 8, seed: 22, zonalFlow: [0.045, 0.031, 0.095, -2], vortex: [0.81, 0.406, 0.147, 0.77] }, { contrast: 1.68 })
 }
 
 export function discMaterialFor(actorId: number): DiscMaterial | undefined {

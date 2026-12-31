@@ -63,7 +63,7 @@ function inspectSurface(renderer: WebGLRenderer, target: WebGLRenderTarget, acto
   const pixels = new Uint8Array(width * height * 4)
   renderer.readRenderTargetPixels(target, 0, 0, width, height, pixels)
   const params = midbandParamsOf(actor)
-  const bands = basinBands(params.basinSeed!, params.landform)
+  const bands = basinBands(params.basinSeed!, params.landform, params.surfaceAge)
   const d = new Vector3(), g = new Vector3(), sum = new Vector3()
   let maxError = 0, hits = 0, seam = 0, interior = 0, high = 0
   // Radial profile of the young basin on Korriban VII, sampled in

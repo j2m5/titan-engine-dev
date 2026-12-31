@@ -1,5 +1,6 @@
 import { Vector2, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
+import { proceduralSurfaceUniforms, surfaceParams } from '@/core/materials/proceduralSurfaceUniforms'
 import { Actor } from '@/core/models/Actor'
 import { BEDROCK_STEP_RADIANS, cubeFaceCoordinates } from '@/core/terrain/cubeSphere'
 import { detailWrapFor } from '@/core/terrain/detailWrap'
@@ -30,6 +31,25 @@ describe('procedural basins', () => {
     expect(midbandCacheKey(params(931))).toEqual(midbandCacheKey(midbandParamsOf(Actor.find(93)!)))
     expect(params(0).basinSeed).toBe(0)
     expect(() => params(0.5)).toThrow(/clone.*seed/)
+  })
+
+  it('retains the big impacts but renews more of the small craters on younger surfaces', () => {
+    const actor = Actor.find(93)!
+    const data = terrainDataOf(actor)
+    const crust = (surfaceAge: number) => {
+      const proceduralSurface = { ...data.proceduralSurface!, surfaceAge }
+      const params = resolveMidbandParams({ ...data, proceduralSurface }, 'clone', 93)
+      const bands = basinBands(params.basinSeed!, params.landform, params.surfaceAge)
+      const uniforms = proceduralSurfaceUniforms(surfaceParams(actor, proceduralSurface))
+      expect(uniforms.uBasinBands.value.map(b => b.z)).toEqual(bands.map(b => b.density))
+      return { bands, key: midbandCacheKey(params) }
+    }
+    const young = crust(0.08), old = crust(0.91)
+    expect(young.key).not.toEqual(old.key)
+    expect(young.bands[0]).toEqual(old.bands[0])
+    expect(old.bands[4].density).toBeGreaterThan(2 * young.bands[4].density)
+    expect(old.bands[4].density).toBeLessThanOrEqual(1)
+    expect(crust(0.5).bands).toEqual(basinBands(931, 'impact'))
   })
 
   it('adds broad depressions and raised rims only to the 33 synthetic surfaces', () => {

@@ -18,12 +18,13 @@ export function surfaceParams(actor: Actor, params: ProceduralSurfaceParams) {
 
 export function proceduralSurfaceUniforms(params: ReturnType<typeof surfaceParams>) {
   const offset = seedOffset(params.seed)
-  const bands = basinBands(params.seed, params.profile)
+  const bands = basinBands(params.seed, params.profile, params.surfaceAge)
   return {
     uBasinSeeds: new Uniform(new Int32Array(bands.map((b) => b.seed))),
     uBasinProvince: new Uniform(bands[0].province),
     uBasinBands: new Uniform(bands.map((b) => new Vector3(b.frequency, b.gain, b.density))),
     uFieldOffset: new Uniform(new Vector3(offset.x, offset.y, offset.z)),
+    uSurfaceAge: new Uniform(params.surfaceAge ?? 0.5),
     uAlbedoNoise: new Uniform(params.albedoNoise),
     uSurfaceType: new Uniform(LANDFORM_ID[params.profile]),
     uSand: new Uniform(params.sand)

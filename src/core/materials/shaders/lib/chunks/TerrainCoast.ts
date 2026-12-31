@@ -59,10 +59,29 @@ export const terrainCoastFunctions = /* glsl */ `
       float clusters = snoise(surface / 11.0) * (1.0 - smoothstep(1200.0, 4800.0, distanceM));
       float variation = 0.61 * bank + 0.52 * seams + 0.33 * clusters;
       albedo = waterBank(albedo, height, slope, distanceM, variation);
+      #ifdef USE_RAINFOREST
+        // At low altitude the large-scale forest palette hands over to
+        // the bank. Follow the local drainage and break up the tree line.
+        float land = smoothstep(0.5, 6.0, height) * (1.0 - smoothstep(0.21, 0.43, slope));
+        land *= (1.0 - smoothstep(520.0, 1500.0, height)) * (1.0 - smoothstep(4700.0, 17000.0, distanceM));
+        if (land > 0.0) {
+          float dry = smoothstep(-0.2, 0.56, 0.68 * bank - 0.42 * seams + 1.65 * slope);
+          float crown = snoise(surface / 4.3) * (1.0 - smoothstep(450.0, 1700.0, distanceM));
+          float glade = smoothstep(-0.38, 0.47, 0.37 * bank + 0.46 * seams + 0.29 * clusters + 0.16 * crown);
+          vec3 shaded = vec3(0.021, 0.075, 0.024);
+          vec3 sunlit = mix(vec3(0.052, 0.149, 0.035), vec3(0.138, 0.160, 0.051), dry);
+          vec3 growth = mix(shaded, sunlit, glade) * (1.0 + 0.22 * clusters + 0.21 * crown);
+          albedo = mix(albedo, growth, land * 0.53);
+        }
+      #endif
     }
     if (fade <= 0.0 || height > 170.0) return albedo;
     float wash = 0.72 * bank + 0.28 * seams;
     float width = 5.0 + 3.2 * wash;
+    #ifdef USE_RAINFOREST
+      // Wider deposits behind sheltered coves and rocky gaps on the spurs.
+      width *= 0.84 + 0.54 * smoothstep(-0.52, 0.54, seams - 0.45 * bank);
+    #endif
     float bed = smoothstep(-27.0, -6.0, height);
     float sand = (1.0 - smoothstep(0.18 + wash * 0.05, 0.42, slope))
                * (1.0 - smoothstep(0.22 * width, 1.65 * width, height));

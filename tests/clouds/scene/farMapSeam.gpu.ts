@@ -25,7 +25,7 @@ export function checkFarMapSeam(check: (ok: boolean, label: string) => void): vo
   mips.minFilter = NearestMipmapNearestFilter
   mips.needsUpdate = true
   try {
-    const light = (offset: number, x: number, z: number, height: number, rgb: boolean, eclipse = 1) =>
+    const light = (offset: number, x: number, z: number, height: number, rgb: boolean, eclipse = 1, opacity = 1) =>
       gpu.run(
         `float phi = PI2 * sampleOffset / 1024.;
          vec3 dir = vec3(-cos(phi), 0., sin(phi));
@@ -38,6 +38,7 @@ export function checkFarMapSeam(check: (ok: boolean, label: string) => void): vo
          ${sceneCloudMapGLSL}`,
         {
           sceneCloudFarEnabled: { value: true },
+          sceneCloudFarOpacity: { value: opacity },
           sceneCloudMap: { value: bank },
           sceneCloudShadowHeightMeters: { value: height },
           sceneCloudDatumRadiusMeters: { value: 1000000 },
@@ -67,6 +68,12 @@ export function checkFarMapSeam(check: (ok: boolean, label: string) => void): vo
         check(Math.abs(clear - 0.4) < 0.001, 'No phantom orbital shadow: ' + clear)
       const crest = light(4.5, -1, 1, 15000, rgb)
       check(crest > light(4.5, -1, 1, 0, rgb) + 0.05, 'Highlights face the sun: ' + crest)
+      for (const opacity of [0, 0.5]) {
+        for (const [offset, full] of [[-1.5, cast], [4.5, crest]]) {
+          const faded = light(offset, -1, 1, 15000, rgb, 1, opacity)
+          check(Math.abs(faded - (0.4 + (full - 0.4) * opacity)) < 1 / 255, 'Below cloud deck: ' + faded)
+        }
+      }
       for (const visible of [0, 0.35]) {
         const dark = light(4.5, -1, 1, 15000, rgb, visible)
         check(
@@ -103,6 +110,7 @@ export function checkFarMapSeam(check: (ok: boolean, label: string) => void): vo
               sceneCloudShadowHeightMeters: { value: 0 },
               sceneCloudLongitudeOffset: { value: 0.23 },
               sceneCloudFarEnabled: { value: true },
+              sceneCloudFarOpacity: { value: 1 },
               sceneCloudMappedColor: { value: true },
               sceneCloudColorStrength: { value: 1 },
               sceneCloudMap: { value: sampler === 'coverage' ? mips : white },

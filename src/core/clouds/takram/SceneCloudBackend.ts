@@ -19,6 +19,7 @@ import {
 import type { CloudFrame } from '@/core/clouds/scene/CloudFrame'
 import { cloudLayersAtBottom } from './planetCloudAdapter'
 import type { prepareCloudSource } from '@/core/clouds/appearance/prepareCloudSource'
+import { discMaterialFor } from '@/core/materials/discMaterial'
 import { bindCloudAppearance, type CloudAppearanceBinding } from '@/core/clouds/appearance/cloudAppearance'
 import type { CloudQualityProfile, CloudQuality } from '@/core/clouds/SceneCloudConfig'
 import type { SceneCloudDepthFrame } from '@/core/graphic/clouds/SceneCloudDepth'
@@ -157,7 +158,10 @@ export class SceneCloudBackend {
         )
       )
         throw new RangeError('Cloud layer exceeds the atmosphere LUT extent')
-      this.appearance = bindCloudAppearance(effect, config, this.prepared.textures)
+      const zonalFlow = config.farAppearance === 'base-texture'
+        ? discMaterialFor(this.frame.actorId)?.bands?.zonalFlow
+        : undefined
+      this.appearance = bindCloudAppearance(effect, config, this.prepared.textures, zonalFlow)
       this.patches = installSceneCloudPatches(
         effect,
         this.profile === 'terrestrial' && this.frame.sceneLight !== undefined

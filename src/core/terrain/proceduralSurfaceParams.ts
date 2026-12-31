@@ -7,7 +7,7 @@ export const MAX_FIELD_OCTAVES = 12
 /**
  * Ручки процедурной поверхности тела (см. спеку 2026-08-31): одно сидированное
  * fBM-поле кормит и рантайм-диффуз (GPU), и офлайн-высоты (CPU). Все поля
- * обязательные — молчаливый дефолт облика недопустим (решение владельца).
+ * основного поля обязательны. Возраст влияет на сохранность ударных форм.
  */
 export interface ProceduralSurfaceParams {
   seed: number
@@ -22,6 +22,8 @@ export interface ProceduralSurfaceParams {
   palette: [string, string, string, string]
   /** 0..1 — контраст вариаций альбедо пород и отложений. На высоту не влияет. */
   albedoNoise: number
+  /** Relative exposure to impacts, from resurfaced plains (0) to old crust (1). */
+  surfaceAge?: number
 }
 
 const HEX = /^#[0-9a-fA-F]{6}$/
@@ -54,6 +56,9 @@ export function validateProceduralSurface(value: unknown, context: string): Proc
   const albedoNoise = num('albedoNoise')
   if (albedoNoise < 0 || albedoNoise > 1) fail('albedoNoise', `в [0,1]: ${albedoNoise}`)
 
+  const surfaceAge = v.surfaceAge === undefined ? undefined : num('surfaceAge')
+  if (surfaceAge !== undefined && (surfaceAge < 0 || surfaceAge > 1)) fail('surfaceAge', 'вне [0,1]')
+
   const palette = v.palette
   if (!Array.isArray(palette) || palette.length !== 4 || palette.some((c) => typeof c !== 'string' || !HEX.test(c))) {
     fail('palette', 'ровно 4 цвета #rrggbb')
@@ -61,7 +66,8 @@ export function validateProceduralSurface(value: unknown, context: string): Proc
 
   return {
     seed, frequencyPerRadius, octaves, gain, lacunarity, contrast,
-    palette: [...(palette as string[])] as ProceduralSurfaceParams['palette'], albedoNoise
+    palette: [...(palette as string[])] as ProceduralSurfaceParams['palette'], albedoNoise,
+    ...(surfaceAge !== undefined && { surfaceAge })
   }
 }
 

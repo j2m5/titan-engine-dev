@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { discMaterialFor } from '@/core/materials/discMaterial'
 import { CloudsEffect } from '@takram/three-clouds'
 import {
   DataTexture,
@@ -7,6 +8,7 @@ import {
   PerspectiveCamera,
   Quaternion,
   Vector3,
+  Vector4,
   Texture,
   Matrix3,
   Matrix4
@@ -66,6 +68,33 @@ function evaluateNoiseExpression(expression: string, values: Record<string, Vect
   return result
 }
 describe('cloud appearance', () => {
+  it.each([44, 120, 130])('uses the disc projection for both weather and shadows on giant %i', id => {
+    const effect = new CloudsEffect(new PerspectiveCamera())
+    const config = validCloudConfig()
+    const tex = source()
+    const maps = prepareCloudAppearanceTextures(config.layers[0], () => tex)
+    const flow = discMaterialFor(id)!.bands!.zonalFlow
+    const materials = [effect.cloudsPass.currentMaterial, effect.shadowPass.currentMaterial]
+    const before = materials.map(m => m.fragmentShader)
+    const binding = bindCloudAppearance(effect, config, maps, flow)
+    try {
+      expect(flow).toBeDefined()
+      for (const m of materials) {
+        expect(m.uniforms.uZonalFlow.value).toEqual(new Vector4(...flow!))
+        expect(m.fragmentShader).toContain('return zonalMapUv(uv);')
+      }
+    } finally {
+      binding.dispose()
+      maps.dispose()
+      tex.dispose()
+      effect.dispose()
+    }
+    for (const [i, m] of materials.entries()) {
+      expect(m.fragmentShader).toBe(before[i])
+      expect(m.uniforms.uZonalFlow).toBeUndefined()
+    }
+  })
+
   it('applies a configured adaptive step only to the primary pass and restores it on unbind', () => {
     const effect = new CloudsEffect(new PerspectiveCamera())
     const config = validCloudConfig()
