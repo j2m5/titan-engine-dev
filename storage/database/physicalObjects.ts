@@ -18,7 +18,7 @@ export const PhysicalObjects: IPhysicalObject[] = [
   { id: 12, actorId: 15, parentId: 1, mass: 4.006e21, radius: 816, axialTilt: 15.2, rotationPeriod: 3.9154, temperature: 0 },
   { id: 13, actorId: 16, parentId: 1, mass: 3.1e21, radius: 739, axialTilt: 17.7, rotationPeriod: 22.8266, temperature: 0 },
   { id: 14, actorId: 17, parentId: 1, mass: 1.66e22, radius: 1163, axialTilt: 78, rotationPeriod: 25.9, temperature: 0 },
-  { id: 15, actorId: 18, parentId: 1, mass: 1.705e21, radius: 800, axialTilt: 25.1, rotationPeriod: 25.9, temperature: 0 },
+  { id: 15, actorId: 18, parentId: 1, mass: 1.705e21, radius: 497.5, axialTilt: 25.1, rotationPeriod: 25.9, temperature: 0 },
   { id: 16, actorId: 19, parentId: 4, mass: 7.348e22, radius: 1735.97, axialTilt: 23.4608, rotationPeriod: 15542.212395883795, temperature: 0 },
   { id: 17, actorId: 20, parentId: 7, mass: 8.932e22, radius: 1821.5, axialTilt: 0, rotationPeriod: 10, temperature: 0 },
   { id: 18, actorId: 21, parentId: 7, mass: 4.8e22, radius: 1561, axialTilt: 0, rotationPeriod: 10, temperature: 0 },

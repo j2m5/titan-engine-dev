@@ -7,7 +7,7 @@ import { WRAP_TILES } from '@/core/terrain/detailWrap'
 import { terrainIceFunctions } from '@/core/materials/shaders/lib/chunks/TerrainIce'
 import { BEDROCK_STEP_RADIANS } from '@/core/terrain/cubeSphere'
 import { LANDFORM_ID, type IceLandform } from '@/core/terrain/landformProfiles'
-import { IceRelief } from '@/core/terrain/iceRelief'
+import { iceRegion, IceRelief } from '@/core/terrain/iceRelief'
 import { impactSeeds, landformAxis } from '@/core/terrain/landformField'
 
 /** Actual GLSL values at the poles, cube edges and inside Pluto's basin.
@@ -22,6 +22,7 @@ export function checkOrbitalIce() {
     uIceAxis: new Uniform(new Vector4()),
     uIcePeriods: new Uniform(new Vector2()),
     uBasinTest: new Uniform(0),
+    uTestAlbedo: new Uniform(0),
     uPixel: new Uniform(0),
     uImpactGain: new Uniform(1),
     uWrap: new Uniform(0),
@@ -35,7 +36,7 @@ export function checkOrbitalIce() {
       uniform vec4 uLandformAxis;
       uniform int uBand;
       uniform vec3 uCenter;
-      uniform float uBasinTest;
+      uniform float uBasinTest, uTestAlbedo;
       float vHeightMeters;
       uniform float uPixel, uWrap;
       const float uLandformMeters = 1.0, uDetailScale = 1.0 / 40.0, uDetailScale2 = 1.0 / 7.0, uBodyRadiusUnits = 1561000.0;
@@ -53,7 +54,9 @@ export function checkOrbitalIce() {
           if (uBasinTest != 0.0) {
             up = normalize(vec3(uBasinTest * uBodyRadiusUnits, 0.32 * uBodyRadiusUnits + offset.x, offset.y));
           }
+          if (uTestAlbedo > 0.0) up = normalize(uCenter + vec3(offset, offset.y - offset.x) / uBodyRadiusUnits);
           vec3 n = normalize(up + vec3(0.0, 0.0, abs(uBasinTest) * 0.13)), c = vec3(1.0);
+          if (uTestAlbedo > 0.0) c = vec3(uTestAlbedo);
           vHeightMeters = -2400.0 + offset.y * 0.12;
           float occlusion = 1.0, slope = 0.0, polish = 0.0;
           applyIceRelief(n, c, occlusion, slope, polish, up, 0.1, 0.1, length(vViewPosition));
@@ -62,9 +65,17 @@ export function checkOrbitalIce() {
         }
         vec2 d = (gl_FragCoord.xy - 24.0) / 512.0;
         vec3 up = normalize(uCenter + vec3(d.x, d.y, d.y - d.x));
-        gl_FragColor = iceBand(up, uBand, 0.0);
+        gl_FragColor = iceBand(up, uBand, 0.0, iceBeltCoverage(up));
       }`
   })
+  function selectProfile(profile: IceLandform) {
+    const id = LANDFORM_ID[profile]
+    uniforms.uLandformAxis.value.w = id
+    if (material.defines.TERRAIN_ICE_PROFILE !== String(id)) {
+      material.defines.TERRAIN_ICE_PROFILE = String(id)
+      material.needsUpdate = true
+    }
+  }
   const geometry = new PlaneGeometry(2, 2)
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
   const scene = new Scene()
@@ -74,7 +85,9 @@ export function checkOrbitalIce() {
   const results: Record<string, number[]> = {}
   const examples: [number, IceLandform][] = [
     [14, 'ice-plains'], [16, 'ice-plains'], [21, 'ice-ridges'], [22, 'ice-grooves'],
-    [23, 'ice-craters'], [25, 'ice-faults'], [36, 'ice-pits']
+    [23, 'ice-craters'], [25, 'ice-faults'], [26, 'ice-faults'], [27, 'ice-faults'],
+    [28, 'ice-craters'], [31, 'ice-grooves'], [32, 'ice-faults'], [34, 'ice-faults'],
+    [35, 'ice-craters'], [36, 'ice-pits'], [37, 'ice-faults'], [153, 'ice-faults']
   ]
   try {
     for (const [id, profile] of examples) {
@@ -82,11 +95,19 @@ export function checkOrbitalIce() {
       const seeds = impactSeeds(id)
       uniforms.uImpactSeeds.value = seeds
       uniforms.uIcePeriods.value.set(relief.bands[0][0], relief.bands[1][0])
-      uniforms.uLandformAxis.value.fromArray([...landformAxis(id).toArray(), LANDFORM_ID[profile]])
-      uniforms.uIceAxis.value.fromArray([...landformAxis(id, 1).toArray(), id === 14 ? 1 : id === 21 ? -1 : 0])
+      const axis = landformAxis(id)
+      uniforms.uLandformAxis.value.set(axis.x, axis.y, axis.z, 0)
+      selectProfile(profile)
+      uniforms.uIceAxis.value.fromArray([...landformAxis(id, 1).toArray(), iceRegion(profile, id)])
       let height = 0, slope = 0, mismatches = 0, checks = 0, active = 0
       const centers = [[0, 1, 0], [-1, -1, 0.5], [0.25, 1, -1], [1, 0.29, 0], [1, 0.32, 0.301]]
       if (id === 21) centers.push([-0.047, 0.171, 1]) // Conamara and its transition into lineae
+      // Dark crust at 36°N 40°E and a transition to brighter terrain.
+      if (id === 22) centers.push([-0.62, 0.588, 0.52], [-0.343, 0.656, 0.672])
+      if (id === 25) centers.push([0.11, -1, 0.26]) // Southern fissures
+      if (id === 26) centers.push([0.94, -0.12, 0.35])
+      if (id === 31) centers.push([0.89, -0.34, 0.23])
+      if (id === 37) centers.push([0.56, 0.07, 0.82])
       for (const [x, y, z] of centers) {
         uniforms.uCenter.value.set(x, y, z)
         for (const band of [0, 1]) {
@@ -135,6 +156,25 @@ export function checkOrbitalIce() {
         grain += Math.hypot(closeUp[i] - closeUp[i - 4], closeUp[i + 1] - closeUp[i - 3]) / (size * (size - 1))
       }
       if (grain < 0.003 || grain > 0.18) throw new Error('Unresolved surface grain ' + JSON.stringify({ profile, grain }))
+      if (id === 22) {
+        // Once the mesh tilts are filtered, reconstructed groove normals
+        // must still correspond to the same geometry for both albedos.
+        uniforms.uCenter.value.set(-0.62, 0.588, 0.52)
+        for (const pixel of [100, 160]) {
+          uniforms.uTestAlbedo.value = 0.21
+          const dark = sampleLook(pixel)
+          uniforms.uTestAlbedo.value = 0.67
+          const bright = sampleLook(pixel)
+          let signal = 0, error = 0
+          for (let i = 0; i < dark.length; i += 4) {
+            signal = Math.max(signal, Math.hypot(bright[i], bright[i + 1]))
+            error = Math.max(error, Math.hypot(bright[i] - dark[i], bright[i + 1] - dark[i + 1]))
+          }
+          if (signal < 0.0001 || error > 0.00001)
+            throw new Error('Albedo changes groove slopes ' + JSON.stringify({ pixel, signal, error }))
+        }
+        uniforms.uTestAlbedo.value = 0
+      }
       if (id === 14) {
         const roughness = (sign: number) => {
           uniforms.uBasinTest.value = sign
@@ -152,7 +192,7 @@ export function checkOrbitalIce() {
       if (id === 21) {
         const signatures: [IceLandform, Float32Array][] = []
         for (const p of new Set(examples.map(([, p]) => p))) {
-          uniforms.uLandformAxis.value.w = LANDFORM_ID[p]
+          selectProfile(p)
           const image = sampleLook(0.75)
           for (const [other, previous] of signatures) {
             let change = 0
@@ -163,7 +203,7 @@ export function checkOrbitalIce() {
           }
           signatures.push([p, image])
         }
-        uniforms.uLandformAxis.value.w = LANDFORM_ID[profile]
+        selectProfile(profile)
       }
       const close = sampleLook(0.13)
       const wrapped = sampleLook(0.13, WRAP_TILES * 40)

@@ -95,6 +95,10 @@ async function start() {
     label, bodies: proceduralNames.filter((body) => proceduralSites[body].rootId === rootId && !Object.hasOwn(iceSites, body))
   })))
 
+  const catalogs = document.createElement('span')
+  catalogs.id = 'catalogs'
+  catalogs.append(rock, ice)
+
   function link(id: string, label: string, active: boolean, duration?: number) {
     const a = document.createElement('a')
     a.href = '#' + id
@@ -200,7 +204,7 @@ async function start() {
     ice.classList.toggle('active', icy)
     worldsNav.replaceChildren(...Object.entries(worlds)
       .filter(([body]) => !Object.hasOwn(iceSites, body) && !Object.hasOwn(proceduralSites, body))
-      .map(([body, name]) => link(slug(body as Route['body']) + '/low', name, body === route.body)), rock, ice)
+      .map(([body, name]) => link(slug(body as Route['body']) + '/low', name, body === route.body)), catalogs)
     clock.setEpoch(route.epoch)
     await frame()
     await frame()

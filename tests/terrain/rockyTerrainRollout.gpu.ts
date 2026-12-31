@@ -160,6 +160,8 @@ function checkTerrainRollout(ice: boolean) {
             !material.defines.USE_ROCK_DETAIL ||
             !!material.defines.USE_TERRAIN_ICE !== ice ||
             !!boulder.defines.USE_TERRAIN_ICE !== ice ||
+            material.defines.TERRAIN_ICE_PROFILE !== (ice ? String(material.uniforms.uLandformAxis.value.w) : undefined) ||
+            boulder.defines.TERRAIN_ICE_PROFILE !== undefined ||
             (ice && (!material.defines.USE_TERRAIN_GLINT || !boulder.defines.USE_TERRAIN_GLINT || material.defines.USE_TERRAIN_TALUS)) ||
             !!material.defines.USE_TERRAIN_IMPACTS !== (material.uniforms.uLandformAxis.value.w === 1) ||
             boulder.defines.USE_TERRAIN_IMPACTS ||

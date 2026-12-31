@@ -7,7 +7,7 @@ import { proceduralNames, proceduralSites, type ProceduralBody } from './procedu
 
 const meter = toThreeJSUnits(0.001)
 const rad = Math.PI / 180
-const rockyWorlds = { Mars: 'Марс', Moon: 'Луна', Io: 'Ио', Mercury: 'Меркурий' }
+const rockyWorlds = { Mars: 'Марс', Moon: 'Луна', Io: 'Ио', Mercury: 'Меркурий', Venus: 'Венера', Ceres: 'Церера' }
 const liquidWorlds = { Earth: 'Земля', 'Yavin IV': 'Явин IV', Titan: 'Титан' }
 type LiquidBody = keyof typeof liquidWorlds
 export type Body = keyof typeof rockyWorlds | IceBody | LiquidBody | ProceduralBody
@@ -59,20 +59,27 @@ export function atmospherePose(view: AtmosphereView, center: Vector3, radiusKm: 
   return { eye, up }
 }
 
-function localViews(body: Body, hills: Site, plain: Site, wall?: Site): Route[] {
-  const view = (key: string, label: string, site: Site, height: number, pitch: number) => ({
-    body, label, site, height, pitch, id: body.toLowerCase() + '/' + key, epoch: 2451545
+// Supply a fixed camera when matching an audit frame. Descents use just the landing site.
+type LocalSite = Site | { site: Site; height: number; pitch: number }
+
+function localViews(body: keyof typeof rockyWorlds, hills: LocalSite, plain: LocalSite, wall?: LocalSite): Route[] {
+  const view = (key: string, label: string, point: LocalSite, height: number, pitch: number) => ({
+    body, label, id: slug(body) + '/' + key, epoch: 2451545,
+    ...('site' in point ? point : { site: point, height, pitch })
   })
+  const low = view('low', 'Низкий полёт', hills, 490, 11)
   return [
-    view('low', 'Низкий полёт', hills, 490, 11),
+    low,
     view('ground', 'У грунта', plain, 9, 13),
-    wall ? view('cliff', 'Обрыв', wall, 90, 12) : view('cliff', 'Обрыв', hills, 36, 24),
-    { ...view('descent', 'Спуск', hills, 85000, 42), duration: 24 }
+    wall ? view('cliff', 'Обрыв', wall, 90, 12) : view('cliff', 'Обрыв', low.site, 36, 24),
+    { ...view('descent', 'Спуск', low.site, 85000, 42), duration: 24 }
   ]
 }
 
 // У ориентиров координаты задают точку прицеливания. Дистанции и высоты в метрах.
-const daylight: Partial<Record<IceBody, number>> = {
+const daylight: Partial<Record<Body, number>> = {
+  Mars: 2451545.71,
+  Moon: 2451546.6,
   Europa: 2451544.96,
   Pluto: 2451544.06,
   Mimas: 2451545.11,
@@ -105,8 +112,10 @@ function iceViews(body: IceBody): Route[] {
   ]
 }
 
-function landmark(body: 'Mars' | 'Moon', id: string, label: string, site: Site, height: number, back: number): Route {
-  return { body, id: body.toLowerCase() + '/' + id, label, site, height, back, epoch: body === 'Mars' ? 2451545.71 : 2451546.6 }
+function landmark(
+  body: Body, id: string, label: string, site: Site, height: number, back: number, epoch = daylight[body] ?? 2451545
+): Route {
+  return { body, id: slug(body) + '/' + id, label, site, height, back, epoch }
 }
 
 // Coordinates use the height map's meridian. A descent points away from
@@ -126,6 +135,7 @@ function waterViews(body: LiquidBody): Route[] {
         view('shore', 'Прибой Маврикия', [-20.1927333, 237.7727848, -42], 9, 10),
         view('glint', 'Солнечная дорожка', [-15, 100, 111.7], 14, 9, 2451545.022),
         view('shelf', 'Мадагаскар', [-16, 225, 164], 470000, 54),
+        view('pass', 'Перевал', [27.82, 266.88, 27], 1100, 9, 2451544.835),
         descent([-20.1895397, 237.7808401, 77], 205000, 244000)
       ]
     case 'Yavin IV':
@@ -142,6 +152,7 @@ function waterViews(body: LiquidBody): Route[] {
         view('shore', 'Море Кракена', [72.941113, 232.2236547, -90], 11, 6, 2457895.5),
         view('punga', 'Море Пунги', [83.48438, 200.5267, 90], 35, 10, 2457896.1),
         view('ontario', 'Озеро Онтарио', [-73.7336065, 356.1292163, 41], 23, 9, 2451547.11),
+        view('dunes', 'Дюны', [0.18, 136.2, 112], 830, 17),
         descent([76.7590543, 289.9018849, 17], 86000, 94000, 2457907.95)
       ]
   }
@@ -199,9 +210,45 @@ export const routes: Route[] = [
   landmark('Moon', 'copernicus', 'Коперник', [9.62, -20.08, 148], 70000, 60000),
   ...localViews('Io', [-6.7, -91.93, 167.3119], [14.75, -85.54, 160.8118]),
   ...localViews('Mercury', [-41.15, -150.15, -35.9328], [24.5, -158.67, -11.2541], [43.35, -153.7, -70.1666]),
+  ...localViews('Venus',
+    { site: [-11, 10.6, -75], height: 650, pitch: 14 },
+    { site: [6, 64.64, 163], height: 11, pitch: 12 },
+    { site: [-11, 10.6, 108], height: 65, pitch: 15 }
+  ),
+  ...localViews('Ceres',
+    { site: [-10.31, 316.38, -124], height: 475, pitch: 10 },
+    { site: [22, 291.31, 36], height: 13, pitch: 12 },
+    { site: [-10.42, 316.44, 103], height: 100, pitch: 30 }
+  ),
   ...(Object.keys(liquidWorlds) as LiquidBody[]).flatMap(waterViews),
   ...iceNames.flatMap(iceViews),
   ...proceduralNames.flatMap(proceduralViews),
+  // Revisit the measured sites with the lighting used in the solar terrain audit.
+  landmark('Mercury', 'pit', 'Южная впадина', [-77.89, 288.48, 24], 32000, 23000),
+  landmark('Mercury', 'north', 'У полюса', [87.74, 34.26, 100], 30000, 36000, 2451485),
+  landmark('Venus', 'basin', 'Впадина', [-11.01, 10.52, -79], 17000, 30000),
+  landmark('Venus', 'maxwell', 'Горы Максвелла', [64.8, 180.8, 198], 21000, 30000, 2451603),
+  landmark('Earth', 'everest', 'Гималаи', [27.98, 266.92, 192], 16000, 23000, 2451544.83),
+  landmark('Ceres', 'ahuna', 'Ахуна', [-10.42, 316.1, 142], 22000, 29000),
+  landmark('Ceres', 'occator', 'Оккатор', [19.82, 239.32, 85], 77000, 63000, 2451545.057),
+  landmark('Io', 'peak', 'Горный массив', [-38.34, 265.58, 82], 65000, 59000, 2451544.72),
+  landmark('Europa', 'rafts', 'Ледяные плиты', [9.7, 87.3, 146], 6250, 14800, 2451544.83),
+  landmark('Ganymede', 'crest', 'Уступ', [-50.33935546875, 302.98095703125, 117], 59000, 65000, 2451545.3),
+  landmark('Callisto', 'valhalla', 'Вальхалла', [15.7, 123.5, 84], 1070000, 645000, 2451548.72),
+  landmark('Callisto', 'asgard', 'Асгард', [31, 40.5, 117], 719000, 340000, 2451546.74),
+  landmark('Mimas', 'peak', 'Пик Гершеля', [-1.2, 62.97, 160], 14500, 26500, 2451545.25),
+  landmark('Tethys', 'odysseus', 'Одиссей', [33, 51, 295], 329000, 113000, 2451545.63),
+  landmark('Tethys', 'ithaca', 'Итака', [-7, 159, 3], 134000, 96000),
+  landmark('Dione', 'scarps', 'Уступы', [-8, 240, 143], 43000, 46000, 2451545.36),
+  landmark('Iapetus', 'ridge', 'Хребет', [0, 24, 320], 58000, 85000, 2451544.9),
+  landmark('Triton', 'terrain', 'Конусы', [-19.4, 278.33, 177], 4000, 11000, 2451543.28),
+  landmark('Charon', 'canyon', 'Каньоны', [-1, 80, 89], 64000, 40000),
+  landmark('Makemake', 'ridges', 'Гряды', [-32, 282, 335.1708], 12000, 18000, 2451545.412299396),
+  landmark('Sedna', 'plain', 'Равнина', [10, 327, 348.7626], 12000, 18000, 2451544.897898964),
+  {
+    body: 'Enceladus', id: 'enceladus/south', label: 'Южные борозды', site: [-80, 218, 49],
+    height: 35500, pitch: 57, epoch: 2451545
+  },
   // Target the crater in each supplied map. The Mimas texture is centred
   // on the prime meridian, so its local Herschel is half a turn from IAU.
   {

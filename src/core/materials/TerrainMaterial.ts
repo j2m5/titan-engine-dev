@@ -14,6 +14,7 @@ import { resolveFrostParams } from '@/core/terrain/frostParams'
 import { midbandParamsOf } from '@/core/terrain/midbandParams'
 import { proceduralSurfaceUniforms, surfaceParams } from './proceduralSurfaceUniforms'
 import { impactSeeds, landformAxis, landformGain } from '@/core/terrain/landformField'
+import { hasTitanDunes } from '@/core/terrain/titanDunes'
 import { ICE_BANDS, iceRegion } from '@/core/terrain/iceRelief'
 import { LANDFORM_ID, isIceLandform } from '@/core/terrain/landformProfiles'
 import { readWaterLevelMeters } from '@/core/terrain/waterLevel'
@@ -97,6 +98,9 @@ class TerrainMaterial extends PlanetSurfaceMaterial {
     const bedrock = midbandParamsOf(model)
     if (bedrock.waterCaps) this.uniforms.uWaterCaps = new Uniform(bedrock.waterCaps.map(c => new Vector4(...c)))
     this.uniforms.uMidbandShade = new Uniform(bedrock.midbandShade)
+    if (bedrock.bedrockStrength > 0 && hasTitanDunes(bedrock)) {
+      this.uniforms.uDuneGain = new Uniform(landformGain(bedrock))
+    }
     const axis = landformAxis(bedrock.landformSeed)
     const profile = LANDFORM_ID[bedrock.landform]
     this.uniforms.uLandformAxis = new Uniform(
@@ -339,7 +343,10 @@ class TerrainMaterial extends PlanetSurfaceMaterial {
       ...(useSlope && { USE_SLOPE: '1' }),
       ...(USE_TERRAIN_DETAIL && { USE_TERRAIN_DETAIL: '1' }),
       ...(USE_TERRAIN_DETAIL && this.uniforms.uLandformAxis.value.w > 0 && { USE_ROCK_DETAIL: '1' }),
-      ...(icy && { USE_TERRAIN_ICE: '1' }),
+      // Specialize by landform, never by actor. The compiler can discard the
+      // other five ice families while all maps of one kind share the program.
+      ...(icy && { USE_TERRAIN_ICE: '1', TERRAIN_ICE_PROFILE: String(this.uniforms.uLandformAxis.value.w) }),
+      ...(USE_TERRAIN_DETAIL && this.uniforms.uDuneGain && { USE_TITAN_DUNES: '1' }),
       ...(USE_TERRAIN_DETAIL && useSlope && macroStrength > 0 && !icy && this.uniforms.uImpactSeeds && {
         USE_TERRAIN_IMPACTS: '1'
       }),

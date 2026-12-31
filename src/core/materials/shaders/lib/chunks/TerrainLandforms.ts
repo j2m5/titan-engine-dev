@@ -1,3 +1,5 @@
+import { DUNE_SCALE } from '@/core/terrain/titanDunes'
+
 /**
  * Формы меньше шага сетки. Всё в локальной системе тела, без экранного шума
  * или новых текстур. Профиль и направление ветра приходят из TerrainMaterial.
@@ -33,6 +35,31 @@ export const terrainLandformShared = /* glsl */ `
 
 export const terrainLandformFunctions = /* glsl */ `
   ${terrainLandformShared}
+
+  #ifdef USE_TITAN_DUNES
+    uniform float uDuneGain;
+    // Same physical crests as terrain/titanDunes.ts, including both bends.
+    vec4 titanDunes(vec3 up) {
+      vec3 p = up * ${DUNE_SCALE};
+      const vec3 a = vec3(0.114, 0.039, -0.074);
+      const vec3 b = vec3(0.18, 0.29, 0.16);
+      const vec3 c = vec3(0.047, -0.108, 0.071);
+      const vec3 wind = vec3(0.024, 0.71, -0.021);
+      float turn = dot(a, p), bend = dot(b, p), drift = dot(c, p);
+      const vec3 d = vec3(0.16, 0.59, -0.137);
+      float gap = dot(d, p) + 1.8 * sin(bend);
+      float phase = 6.28318530718 * (dot(wind, p) + 0.59 * sin(turn) + 0.24 * sin(bend));
+      float wave = 0.8 * sin(phase) + 0.2 * sin(2.0 * phase - 0.8);
+      float tilt = 0.8 * cos(phase) + 0.4 * cos(2.0 * phase - 0.8);
+      float cover = clamp(0.62 + 0.52 * sin(drift) + 0.48 * sin(gap), 0.0, 1.0);
+      float amplitude = 0.002 + 0.037 * smoothstep(0.0, 1.0, cover);
+      vec3 g = wind + 0.59 * cos(turn) * a + 0.24 * cos(bend) * b;
+      g *= 6.28318530718 * amplitude * tilt;
+      vec3 coverageSlope = 0.52 * cos(drift) * c + 0.48 * cos(gap) * (d + 1.8 * cos(bend) * b);
+      g += coverageSlope * (0.037 * 6.0 * cover * (1.0 - cover) * wave);
+      return vec4(g, amplitude * wave);
+    }
+  #endif
 
   // Псевдослучайное положение центра и размер. Сначала сворачиваем целые
   // координаты, чтобы даже на большой планете сохранить все биты дробной части.
@@ -195,6 +222,22 @@ export const terrainLandformFunctions = /* glsl */ `
       // обёртки. Производные до ветвления, включая участки у кромки воды.
       vec3 rockPosition = vDetailPos * (uDetailScale / 16.0);
       vec3 rockDx = dFdx(rockPosition), rockDy = dFdy(rockPosition);
+    #endif
+
+    #ifdef USE_TITAN_DUNES
+      // Restore only the slope missing from the filtered mesh. At the
+      // poles the original methane shores retain their colour and normals.
+      float belt = 1.0 - smoothstep(0.27, 0.54, abs(up.y));
+      float sand = uDuneGain * belt * (1.0 - smoothstep(0.035, 0.245, length(acrossSlope)))
+                 * (1.0 - smoothstep(235.0, 740.0, footprint));
+      float missing = 1.0 - terrainTiltWeight(up);
+      if (sand > 0.0) {
+        vec4 dune = titanDunes(up);
+        vec3 tilt = dune.xyz - up * dot(dune.xyz, up);
+        normalLocal = normalize(normalLocal - tilt * (sand * missing));
+        float crest = clamp(dune.w * 24.0, -1.0, 1.0);
+        color *= 1.0 - 0.36 * sand * crest;
+      }
     #endif
 
     distantCliff(normalLocal, color, up, p, wind, slope, meters, footprint, layerWidth);

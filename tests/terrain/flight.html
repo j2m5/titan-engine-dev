@@ -77,12 +77,14 @@
     a[data-duration]::before { content: '↘'; font-family: 'Segoe UI Symbol', sans-serif; margin-right: 4px }
     #sites { max-width: 100% }
     #worlds { font-weight: 500 }
+    #catalogs { display: flex; gap: 2px }
     #worlds select { padding: 8px; max-width: 154px; font-size: 0.94em; background-color: #ffffff10 }
     #worlds select.active { color: #17120e; background-color: var(--amber) }
     #worlds select :is(option, optgroup) { background: #10161e; color: #fff }
-    @media (max-width: 1380px) {
+    @media (max-width: 1580px) {
       #home span { display: none }
-      #worlds a { padding-inline: 8px }
+      #worlds a { padding-inline: 6px }
+      .metrics { gap: 16px }
     }
     #hide, #show { font-size: 13px; padding: 8px 12px }
     #show { right: 12px; bottom: 12px; opacity: 0.4 }
@@ -117,8 +119,8 @@
     }
     @media (max-width: 535px) {
       #worlds { display: grid; width: min(100%, 356px); grid-template-columns: repeat(12, 1fr); row-gap: 4px }
-      #worlds a { padding: 6px 0; grid-column: span 3 }
-      #worlds a:nth-child(n+5) { grid-column: span 4 }
+      #worlds a { padding: 6px 0; grid-column: span 4 }
+      #catalogs { display: contents }
       #worlds select { grid-column: span 6; min-width: 0; padding: 6px 9px; width: 100%; max-width: none }
       #sites:has(a:nth-child(6):last-child) { grid-template-columns: repeat(2, 1fr) }
       #sites:has(a:nth-child(6):last-child) a { grid-column: span 1 }

@@ -29,15 +29,27 @@ const landmarks = [
     actor: 19,
     body: 'moon',
     profiles: [
-      { name: 'Tycho', lat: -43.3, lon: -11.22, halfWidth: 1.8, relief: 5000 },
-      { name: 'Copernicus', lat: 9.62, lon: -20.08, halfWidth: 1.8, relief: 4200 }
+      // LDEM at the two crater meridians spans 4.58 and 3.80 km before the detail pass.
+      { name: 'Tycho', lat: -43.3, lon: -11.22, halfWidth: 1.8, relief: 4400, maxRelief: 4850 },
+      { name: 'Copernicus', lat: 9.62, lon: -20.08, halfWidth: 1.8, relief: 3600, maxRelief: 4050 }
     ]
   },
   {
     actor: 14,
     body: 'pluto',
     profiles: [
-      { name: 'Sputnik Planitia', lat: 19.51, lon: 178.69, halfWidth: 28, relief: 3400, peakMeters: 60 }
+      // The USGS New Horizons profile here spans 1.79 km before filtering the ice floor.
+      { name: 'Sputnik Planitia', lat: 19.51, lon: 178.69, halfWidth: 28, relief: 1500, maxRelief: 2050, peakMeters: 60 },
+      // The neighbouring meridian crosses the mountains, with a measured 8.01 km range.
+      { name: 'Pluto at 163.06° E', lat: 0, lon: 163.06, halfWidth: 28, relief: 7800, maxRelief: 8200, peakMeters: 60 }
+    ]
+  },
+  {
+    actor: 17,
+    body: 'eris',
+    profiles: [
+      // Artistic control site, not an observed elevation. The old 20 km profile spanned 5.77 km.
+      { name: 'Eris ice hills', lat: -10, lon: 237, halfWidth: 0.5, relief: 1500, maxRelief: 2700, peakMeters: 60 }
     ]
   },
   {
@@ -132,6 +144,9 @@ for (const { actor, body, profiles } of landmarks) {
           maxCoarse = Math.max(maxCoarse, Math.abs(coarse(current) - coarse(reference)))
         }
         expect(max - min, name).toBeGreaterThan(relief)
+        if ('maxRelief' in profile && profile.maxRelief !== undefined) {
+          expect(max - min, name).toBeLessThan(profile.maxRelief)
+        }
         expect(maxCoarse, name).toBe(0)
         expect(worst, name).toBeGreaterThan(5)
         expect(worst, name).toBeLessThan(peakMeters ?? 0.06 * (max - min))

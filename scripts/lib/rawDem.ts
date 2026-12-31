@@ -47,31 +47,39 @@ export function readRawInt16Dem(
  * лишь своей долей, а не как целые. Положительные веса не создают звона или
  * выбросов за диапазон исходных высот.
  *
- * Здесь площадь в координатах растра (pixel-is-area, исходная ячейка 1×1),
- * не площадь на сфере; геопривязку источника функция не преобразует.
+ * Площадь в координатах растра (pixel-is-area, исходная ячейка 1×1).
+ * Если задан точный шаг проекции в пикселях исходника, совмещаем центры
+ * сеток. Так округление размеров GeoTIFF до целых пикселей не растягивает
+ * охват карты. Пропуск NaN делает неполной всю затронутую ячейку.
  */
 export function resampleDemGrid(
   data: Float32Array,
   srcWidth: number,
   srcHeight: number,
   dstWidth: number,
-  dstHeight: number
+  dstHeight: number,
+  sourcePixelsPerCell?: number
 ): Float32Array {
-  if (srcWidth === dstWidth && srcHeight === dstHeight) return data.slice()
+  const xRatio = sourcePixelsPerCell ?? srcWidth / dstWidth
+  const yRatio = sourcePixelsPerCell ?? srcHeight / dstHeight
+  const left = sourcePixelsPerCell === undefined ? 0 : (srcWidth - dstWidth * xRatio) / 2
+  const top = sourcePixelsPerCell === undefined ? 0 : (srcHeight - dstHeight * yRatio) / 2
+  if (!(xRatio > 0 && yRatio > 0) || left < 0 || top < 0) {
+    throw new Error('Шаг DEM должен быть положительным и оставлять сетку внутри растра')
+  }
+  if (srcWidth === dstWidth && srcHeight === dstHeight && xRatio === 1 && yRatio === 1) return data.slice()
 
   const out = new Float32Array(dstWidth * dstHeight)
-  const xRatio = srcWidth / dstWidth
-  const yRatio = srcHeight / dstHeight
 
   for (let dy = 0; dy < dstHeight; dy++) {
-    const yStart = dy * yRatio
-    const yEnd = Math.min((dy + 1) * yRatio, srcHeight)
+    const yStart = top + dy * yRatio
+    const yEnd = Math.min(top + (dy + 1) * yRatio, srcHeight)
     const y0 = Math.floor(yStart)
     const y1 = Math.ceil(yEnd)
 
     for (let dx = 0; dx < dstWidth; dx++) {
-      const xStart = dx * xRatio
-      const xEnd = Math.min((dx + 1) * xRatio, srcWidth)
+      const xStart = left + dx * xRatio
+      const xEnd = Math.min(left + (dx + 1) * xRatio, srcWidth)
       const x0 = Math.floor(xStart)
       const x1 = Math.ceil(xEnd)
 

@@ -17,23 +17,18 @@ export function buildEarthSurfaceShader(
   uniform mat4 earthPlanetToWorld;
   ${mode === 'far' ? `uniform sampler2D earthCloudMap; uniform bool earthSurfaceMapEnabled; ${rgbCloudMapGLSL}` : buildEarthCloudShadowGLSL(reference)}`
   fragmentShader = replace(fragmentShader, 'void main() {', `${declarations}\nvoid main() {`, 'main')
+  const clouds = mode === 'far' ? `
+    RgbCloudSample earthCloud = decodeRgbCloud(texture2D(earthCloudMap, uv).rgb);
+    float earthCloudCoverage = earthSurfaceMapEnabled ? earthCloud.coverage : 0.0;` : ''
   fragmentShader = replace(
     fragmentShader,
     'vec2 uv = vUv;',
     `vec3 earthDirection = normalize(vPosition);
     float earthPhi = dot(earthDirection.xz, earthDirection.xz) > 1e-12 ? atan(earthDirection.z, -earthDirection.x) : 0.0;
-    vec2 uv = vec2(fract(earthPhi / PI2 + earthLongitudeOffset / PI2), 1.0 - acos(clamp(earthDirection.y, -1.0, 1.0)) / PI);`,
+    vec2 uv = vec2(fract(earthPhi / PI2 + earthLongitudeOffset / PI2), 1.0 - acos(clamp(earthDirection.y, -1.0, 1.0)) / PI);${clouds}`,
     'canonical UV'
   )
   if (mode === 'far') {
-    fragmentShader = replace(
-      fragmentShader,
-      'vec3 diffuseSample = texture2D(diffuseMap, uv).rgb;',
-      `vec3 diffuseSample = texture2D(diffuseMap, uv).rgb;
-      RgbCloudSample earthCloud = decodeRgbCloud(texture2D(earthCloudMap, uv).rgb);
-      float earthCloudCoverage = earthSurfaceMapEnabled ? earthCloud.coverage : 0.0;`,
-      'cloud decode'
-    )
     fragmentShader = replace(
       fragmentShader,
       'vec3 surfaceAlbedo = diffuseSample * albedoMul;',

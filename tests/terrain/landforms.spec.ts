@@ -4,7 +4,7 @@ import { Actor } from '@/core/models/Actor'
 import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { TerrainHeightField, CLEARANCE_MARGIN_METERS, terrainHeightFieldFor } from '@/core/terrain/TerrainHeightField'
 import { midbandParamsOf, type MidbandParams } from '@/core/terrain/midbandParams'
-import { cubeFaceDirection } from '@/core/terrain/cubeSphere'
+import { BEDROCK_STEP_RADIANS, cubeFaceDirection } from '@/core/terrain/cubeSphere'
 import { allocatePatchArrays, buildPatchIndex, buildTerrainPatchArrays } from '@/core/terrain/terrainPatchGeometry'
 import { detailWrapFor } from '@/core/terrain/detailWrap'
 import { buildNearTileHeights } from '@/core/terrain/nearTileBake'
@@ -32,6 +32,53 @@ const floor = (f: TerrainHeightField, d: Vector3) =>
   f.surfaceRadiusUnits(d) + unit * (f.sagMeters(d) + CLEARANCE_MARGIN_METERS)
 
 describe('landforms below the DEM resolution', () => {
+  it('aligns long dunes east to west on Titan, leaving the polar seas unchanged', () => {
+    const radius = 2_575_000, step = radius * BEDROCK_STEP_RADIANS
+    const params = midbandParamsOf(Actor.find(29)!)
+    expect(params.landform).toBe('aeolian')
+    const field = new LandformField(params, radius, step)
+    let along = 0, across = 0, crest = -Infinity, trough = Infinity, error = 0
+    const d = new Vector3()
+    // Isolate the longest wave. Every shorter octave is below Nyquist at this spacing.
+    const read = (x: number, y: number) => {
+      const t = sample()
+      d.set(1, y / radius, -x / radius).normalize()
+      field.addSample(d, 0, 0, 5 * step, t, true, 0, 0, 0, 0)
+      return t
+    }
+    for (let i = 0; i < 2048; ++i) {
+      const x = 17000 * Math.sin(i), y = 16 * (i - 1024)
+      const point = read(x, y)
+      along += Math.abs(point.tiltE)
+      across += Math.abs(point.tiltN)
+      crest = Math.max(crest, point.heightMeters)
+      trough = Math.min(trough, point.heightMeters)
+      const slope = (read(x, y + 0.1).heightMeters - read(x, y - 0.1).heightMeters) / 0.2
+      error = Math.max(error, Math.abs(point.tiltN - slope))
+    }
+    // A profile spanning one whole wavelength still has bare flats between ergs.
+    let bare = 0, dunes = 0
+    for (let i = 0; i < 512; ++i) {
+      const longitude = i * Math.PI / 256
+      let peak = 0
+      for (let j = -8; j <= 8; ++j) {
+        const samplePoint = sample()
+        d.set(Math.cos(longitude), j * 200 / radius, Math.sin(longitude)).normalize()
+        field.addSample(d, 0, 0, 5 * step, samplePoint, false, 0, 0, 0, 0)
+        peak = Math.max(peak, Math.abs(samplePoint.heightMeters))
+      }
+      if (peak < 7) bare++
+      if (peak > 35) dunes++
+    }
+    expect(bare).toBeGreaterThan(25)
+    expect(dunes).toBeGreaterThan(128)
+    expect(across).toBeGreaterThan(5 * along)
+    expect(crest - trough).toBeGreaterThan(78)
+    expect(crest - trough).toBeLessThan(150)
+    expect(error).toBeLessThan(0.0001)
+    expect(Math.abs(field.heightMeters(new Vector3(0, 1, 0), -3400, 0))).toBe(0)
+  })
+
   it.each(profiles)('%s places sub-kilometre relief in the mesh below the L9 cutoff', (profile) => {
     const f = ground(profile)
     const forms = f.bedrock!.landforms!

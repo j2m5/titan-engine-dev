@@ -97,10 +97,10 @@ describe('SphereSurfaceShaderTemplate: деталь гиганта только 
     const mul = frag.indexOf('vec3 surfaceAlbedo = diffuseSample * albedoMul;')
     expect(call).toBeGreaterThan(elseBranch)
     expect(mul).toBeGreaterThan(call)
-    expect(frag).toContain('vec3 diffuseSample = texture2D(diffuseMap, uv).rgb;')
+    expect(frag).toContain('vec3 diffuseSample = texture2D(diffuseMap, diffuseUv).rgb;')
     // одна выборка диффуза на путь; выборки dLum живут в чанке, не в шаблоне
-    expect(frag.match(/texture2D\(diffuseMap, uv\)/g)).toHaveLength(1)
-    expect(terrainFrag.match(/texture2D\(diffuseMap, uv\)/g)).toHaveLength(1)
+    expect(frag.match(/texture2D\(diffuseMap, diffuseUv\)/g)).toHaveLength(1)
+    expect(terrainFrag.match(/texture2D\(diffuseMap, diffuseUv\)/g)).toHaveLength(1)
   })
 
   it('в шаблоне рельефа чанка гиганта нет: ни гейта, ни include, ни вызова', () => {

@@ -86,6 +86,27 @@ describe('TerrainMaterial: slope-карта у тел с честным рель
     heightFieldStorage.clear()
   })
 
+  it.each([
+    [19, 0.5, 0, 0], [8, 0.5, 0, 0], [28, 0.5, 0, 0], [25, 0.01, 0, 0],
+    [7, 0, 0, 0], [23, 0, 0, 0], [14, 0, 0, 0], [16, 0, 0.32, 0], [18, 0, 0.66, 0],
+    [5, 0, 0, 0.88]
+  ])(
+    'keeps diffuse registration, spot and polar corrections consistent for actor %i',
+    (id, offset, spots, polar) => {
+      const body = Actor.find(id)!
+      const key = body.resources.where('resourceType', 'diffuse').first()!.getAttribute('path') as string
+      seedTexture(key)
+      for (const material of [new SphereSurfaceMaterial(body), new TerrainMaterial(body)]) {
+        expect(material.uniforms.uDiffuseCorrection.value.toArray()).toEqual([offset, spots, polar])
+        material.updateMaterial()
+        expect(material.uniforms.uDiffuseCorrection.value.toArray()).toEqual([offset, spots, polar])
+        material.resetMaterial()
+        expect(material.uniforms.uDiffuseCorrection.value.toArray()).toEqual([offset, spots, polar])
+        material.dispose()
+      }
+    }
+  )
+
   it('slope-ресурс тела с загруженной картой высот включает USE_SLOPE', () => {
     seedMoonHeightMap()
     seedTexture(moonPathOf('slope'), 8192, 4096)

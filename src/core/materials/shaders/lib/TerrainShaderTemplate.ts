@@ -257,7 +257,9 @@ export const TerrainShaderTemplate: ShaderProps = {
       #endif
       #ifdef USE_TERRAIN_ICE
         ${terrainLandformShared}
-        ${terrainIceFunctions}
+        #ifdef USE_TERRAIN_MACRO_DETAIL
+          ${terrainIceFunctions}
+        #endif
       #else
         ${terrainLandformFunctions}
       #endif
@@ -407,7 +409,7 @@ export const TerrainShaderTemplate: ShaderProps = {
         #ifdef USE_CAVITY
           macroCavity = (macroSlopeSample.z * 255.0 - 128.0) / 127.0;
         #endif
-        applyTerrainMacroDetail(nLocal, albedoMul, occlusion, terraceShadow, dirLocal, eastLocal, sunLocal, macroSlope, length(macroMapSlope), macroCavity, uv, length(vViewPosition));
+        applyTerrainMacroDetail(nLocal, albedoMul, occlusion, terraceShadow, dirLocal, eastLocal, sunLocal, macroSlope, length(macroMapSlope), macroCavity, diffuseUv, length(vViewPosition));
         #ifdef USE_TERRAIN_IMPACTS
           applyOrbitalImpacts(nLocal, diffuseSample, dirLocal, length(macroMapSlope), length(vViewPosition));
         #endif

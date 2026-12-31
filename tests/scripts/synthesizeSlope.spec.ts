@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { parseHeightMap } from '@/core/terrain/heightMapFormat'
+import { encodeHeightMap } from '../../scripts/lib/heightMapEncode'
+import { buildSlopeMap } from '../../scripts/lib/slopeMapEncode'
 import {
   measureRmsTan,
   synthesizeElevationHeightAndSlope,
@@ -86,7 +89,7 @@ describe('synthesizeElevationHeightAndSlope: вход-карта высот', ()
   const width = 128
   const height = 64
   const radiusMeters = radiusForOneKmPerTexel(width)
-  const peakMeters = 8318 // 0.7% радиуса Плутона — тот же бюджет, что в батче
+  const peakMeters = 8318
   const smoothSigmaTexels = 0.7
 
   const luminance = new Float64Array(width * height)
@@ -115,6 +118,16 @@ describe('synthesizeElevationHeightAndSlope: вход-карта высот', ()
 
     expect(rmsTan).toBeGreaterThan(0)
     expect(Math.max(Math.abs(map.minMeters), Math.abs(map.maxMeters))).toBeCloseTo(peakMeters, 6)
+  })
+
+  it('считает уклоны по тому же диапазону float32, который декодирует движок', () => {
+    const { map, slopeRgb } = synthesizeElevationHeightAndSlope(
+      luminance, width, height, radiusMeters, 3745.607718917176, smoothSigmaTexels
+    )
+    const stored = parseHeightMap(Uint8Array.from(encodeHeightMap(map)).buffer)
+    expect(map.minMeters).toBe(stored.minMeters)
+    expect(map.maxMeters).toBe(stored.maxMeters)
+    expect(slopeRgb).toEqual(buildSlopeMap(stored, radiusMeters))
   })
 
   it('детерминизм: байты slope-карты совпадают между прогонами', () => {

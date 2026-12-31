@@ -47,7 +47,9 @@ describe('bedrock talus material controls', () => {
     [21, 5],
     [156, 5],
     [14, 6],
+    [17, 6],
     [25, 7],
+    [153, 7],
     [23, 8],
     [22, 9],
     [36, 10]
@@ -66,12 +68,14 @@ describe('bedrock talus material controls', () => {
       const keys = [0, 1, 7].map((band) => Math.imul(owner + 1, 0x45d9f3b) ^ Math.imul(band + 1, 0x119de1f3))
       if (profile === 1 || profile >= 5) {
         expect(material.uniforms.uImpactSeeds?.value).toEqual(new Int32Array(keys))
-        expect(material.uniforms.uImpactGain?.value).toBeCloseTo(profile === 1 ? 1 : 0.25 / 0.28)
+        const iceStrength = id === 14 ? 0.21 : 0.25
+        expect(material.uniforms.uImpactGain?.value).toBeCloseTo(profile === 1 ? 1 : iceStrength / 0.28)
       } else {
         expect(material.uniforms.uImpactSeeds).toBeUndefined()
       }
       if (profile >= 5) {
-        expect(material.uniforms.uIceAxis.value.toArray()).toEqual([...landformAxis(owner, 1).toArray(), id === 14 ? 1 : id === 21 ? -1 : 0])
+        const region = [17, 153, 156].includes(id) ? 0 : id
+        expect(material.uniforms.uIceAxis.value.toArray()).toEqual([...landformAxis(owner, 1).toArray(), region])
         const periods = material.uniforms.uIcePeriods.value
         expect(periods.x).toBeGreaterThan(periods.y)
         expect(periods.y).toBeGreaterThan(1)
@@ -121,6 +125,7 @@ describe('bedrock talus material controls', () => {
       expect(material.defines.USE_TERRAIN_CLOUD_JITTER).toBe(ice ? undefined : '1')
       expect(material.defines.USE_TERRAIN_IMPACTS).toBe(id === 19 ? '1' : undefined)
       expect(material.defines.USE_TERRAIN_ICE).toBe(ice ? '1' : undefined)
+      expect(material.defines.TERRAIN_ICE_PROFILE).toBe(ice ? String(material.uniforms.uLandformAxis.value.w) : undefined)
       if (ice) {
         expect(material.defines.USE_TERRAIN_TALUS).toBeUndefined()
         expect(material.defines.USE_TERRAIN_GLINT).toBe('1')
@@ -135,6 +140,7 @@ describe('bedrock talus material controls', () => {
       expect(material.defines.USE_TERRAIN_CLOUD_JITTER).toBeUndefined()
       expect(material.defines.USE_TERRAIN_IMPACTS).toBeUndefined()
       expect(material.defines.USE_TERRAIN_ICE).toBeUndefined()
+      expect(material.defines.TERRAIN_ICE_PROFILE).toBeUndefined()
     } finally {
       material.dispose()
     }

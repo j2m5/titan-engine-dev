@@ -145,7 +145,7 @@ describe('проводка тени уступов', () => {
 
   it('хост: sunLocal и terraceShadow до вызова полосы; тень уступов гасит только прямой свет', () => {
     const call = frag.indexOf(
-      'applyTerrainMacroDetail(nLocal, albedoMul, occlusion, terraceShadow, dirLocal, eastLocal, sunLocal, macroSlope, length(macroMapSlope), macroCavity, uv, length(vViewPosition));'
+      'applyTerrainMacroDetail(nLocal, albedoMul, occlusion, terraceShadow, dirLocal, eastLocal, sunLocal, macroSlope, length(macroMapSlope), macroCavity, diffuseUv, length(vViewPosition));'
     )
     expect(call).toBeGreaterThan(-1)
     expect(frag.indexOf('vec3 sunLocal = -normalize(vLocalLightDirection);')).toBeLessThan(call)

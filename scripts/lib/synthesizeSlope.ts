@@ -40,7 +40,7 @@ export function measureRmsTan(rgb: Uint8Array, width: number, height: number): n
 }
 
 /** Общий хвост обоих конвейеров: поле высот → нормировка uint16 → slope-карта → замер RMS(tan). */
-function assembleSlope(
+export function assembleSlope(
   heights: Float64Array,
   minMeters: number,
   maxMeters: number,
@@ -50,7 +50,15 @@ function assembleSlope(
   options?: SlopeOptions
 ): SynthesizeResult {
   const data = normalizeToUint16(Float32Array.from(heights), minMeters, maxMeters)
-  const map: HeightMapData = { width, height, minMeters, maxMeters, data }
+  // TEHM хранит обе границы в float32. Уклоны из файла и из памяти
+  // должны совпадать даже у порога квантования канала R или G.
+  const map: HeightMapData = {
+    width,
+    height,
+    minMeters: Math.fround(minMeters),
+    maxMeters: Math.fround(maxMeters),
+    data
+  }
   const slopeRgb = buildSlopeMap(map, radiusMeters, options)
 
   return { map, slopeRgb, rmsTan: measureRmsTan(slopeRgb, width, height) }

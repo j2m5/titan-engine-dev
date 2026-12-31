@@ -23,7 +23,7 @@ export const terrainIceFunctions = /* glsl */ `
   // xyz perturbs the tangent slope, w modulates the reflectance.
   vec4 iceWeathering(vec3 up, vec3 axis, float radius, float pixel, float slope, vec4 mass,
                      vec4 shear, vec4 block, vec4 chip, vec4 grit) {
-    float profile = uLandformAxis.w;
+    float profile = ICE_PROFILE;
     float focus = 1.0 - smoothstep(6.0, 29.0, pixel);
     if (focus <= 0.0) return vec4(0.0);
     float crisp = 1.0 - smoothstep(0.9, 5.5, pixel);
@@ -88,7 +88,7 @@ export const terrainIceFunctions = /* glsl */ `
 
   void applyIceRelief(inout vec3 local, inout vec3 color, inout float ao, inout float materialSlope,
                       inout float polish, vec3 up, float slope, float mapSlope, float viewDistance) {
-    float profile = uLandformAxis.w;
+    float profile = ICE_PROFILE;
     vec3 axis = uLandformAxis.xyz;
     vec3 dx = dFdx(vViewPosition) * uLandformMeters, dy = dFdy(vViewPosition) * uLandformMeters;
     float footprint = max(sqrt(length(cross(dx, dy))), 0.32 * max(length(dx), length(dy)));
@@ -109,7 +109,7 @@ export const terrainIceFunctions = /* glsl */ `
 
     // The source slope map carries short-wavelength bumps over
     // Sputnik. Soften their reflected light on the gently sloping floor.
-    if (uIceAxis.w > 0.5) {
+    if (uIceAxis.w == ICE_PLUTO) {
       float levelGround = 1.0 - smoothstep(0.13, 0.43, mapSlope);
       float soft = fade * iceSputnik(up).w * levelGround * smoothstep(2500.0, 32000.0, meters);
       local = normalize(mix(local, up, 0.72 * soft));
@@ -118,35 +118,61 @@ export const terrainIceFunctions = /* glsl */ `
     // The full height gradient is already present at low altitude. Rebuild
     // only its filtered portion and keep the colour on the same centreline.
     float steep = smoothstep(0.035, 0.245, mapSlope);
-    float strength = fade * (1.0 - steep * (profile == ICE_CRATERS ? 0.82 : 0.54));
+    float loss = uIceAxis.w == ICE_GANYMEDE ? 0.98 : (profile == ICE_CRATERS ? 0.82 : 0.54);
+    float strength = fade * (1.0 - steep * loss);
+    // The footprint and its gradient are identical in both bands and in the material.
+    vec4 belt = iceBeltCoverage(up);
+    float chaos = uIceAxis.w == ICE_EUROPA ? iceConamara(up).w : 0.0;
     vec4 shape = vec4(0.0);
-    for (int band = 0; band < 2; ++band) {
-      float limit = 0.068;
-      if (profile == ICE_CRATERS) limit = 0.135;
-      if (profile == ICE_PITS || (profile == ICE_PLAINS && band == 1)) limit = 0.16;
-      float focus = 1.0 - smoothstep(0.28, 1.0, pixel / (uIcePeriods[band] * limit));
+    // Keep the large ice field in one loop on ANGLE. Skip the finer
+    // octave once its footprint would give it zero weight.
+    float broadLimit = profile == ICE_CRATERS ? 0.135 : (profile == ICE_PITS ? 0.16 : 0.068);
+    float fineLimit = profile == ICE_PLAINS ? 0.16 : broadLimit;
+    int bands = pixel < uIcePeriods.y * fineLimit ? 2 : 1;
+    for (int band = 0; band < bands; ++band) {
+      float cutoff = band == 0 ? uIcePeriods.x * broadLimit : uIcePeriods.y * fineLimit;
+      float focus = 1.0 - smoothstep(0.28, 1.0, pixel / cutoff);
       if (focus > 0.0) {
-        vec4 f = iceBand(up, band, pixel);
+        vec4 f = iceBand(up, band, pixel, belt);
         float contrast = profile == ICE_PLAINS && band == 0 ? 650.0 : 48.0;
         if (profile == ICE_PITS || profile == ICE_CRATERS) contrast = 25.0;
+        if (uIceAxis.w == ICE_MAKEMAKE && band == 0) contrast = 220.0;
+        if (band == 1) contrast *= 1.0 + 0.74 * chaos;
         shape += focus * vec4(f.xyz, f.w * contrast);
       }
     }
     vec3 restored = shape.xyz - up * dot(up, shape.xyz);
     local = normalize(local - restored * (strength * missing));
+    // The shared field already limits slopes to the younger crust.
+    // Fine albedo variation affects pigment and weathering only.
+    float young = 1.0;
+    if (uIceAxis.w == ICE_GANYMEDE) {
+      young = smoothstep(0.31, 0.49, dot(color, vec3(0.2126, 0.7152, 0.0722)));
+      strength *= young;
+    }
     float high = strength * clamp(shape.w, 0.0, 1.0);
     float deep = strength * clamp(-shape.w, 0.0, 1.0);
     float rim = strength * smoothstep(0.02, 0.3, length(restored));
     vec3 seams = profile == ICE_RIDGES ? vec3(0.78, 0.32, 0.17) : vec3(0.39, 0.59, 0.68);
     if (profile == ICE_PLAINS || profile == ICE_PITS) seams = vec3(0.76, 0.64, 0.54);
+    if (profile == ICE_FAULTS && uIceAxis.w != 0.0) seams = vec3(0.63, 0.69, 0.72);
+    if (uIceAxis.w == ICE_ARIEL || uIceAxis.w == ICE_ENCELADUS) seams = vec3(0.38, 0.59, 0.68);
+    if (uIceAxis.w == ICE_OBERON) seams = vec3(0.32, 0.27, 0.25);
+    seams = mix(seams, vec3(0.55, 0.47, 0.39), chaos);
     color *= (1.0 + high * vec3(0.24, 0.32, 0.39)) * mix(vec3(1.0), seams, deep);
     ao *= 1.0 - 0.23 * deep;
     if (profile == ICE_RIDGES) {
       // Darker, salt-stained flanks frame the bright paired crests.
       float stain = clamp(0.66 * rim + 0.46 * deep - 0.32 * high, 0.0, 0.84);
-      color *= mix(vec3(1.0), vec3(1.16, 0.54, 0.32), stain);
+      color *= mix(vec3(1.0), vec3(1.16, 0.54, 0.32), stain * (1.0 - 0.59 * chaos));
     }
-    if (profile == ICE_FAULTS) color *= mix(vec3(1.0), vec3(0.43, 0.82, 1.06), 0.58 * rim);
+    if (profile == ICE_FAULTS) {
+      vec3 frost = uIceAxis.w == 0.0 ? vec3(0.43, 0.82, 1.06) : vec3(0.85, 0.94, 1.05);
+      if (uIceAxis.w == ICE_DIONE) frost = vec3(1.24, 1.29, 1.32);
+      color *= mix(vec3(1.0), frost, 0.58 * rim);
+    }
+    if (uIceAxis.w == ICE_OBERON) color *= 1.0 + 0.29 * high + 0.10 * rim;
+    if (uIceAxis.w == ICE_RHEA) color *= 1.0 + 0.22 * high - 0.09 * deep;
 
     // Pale compression bands and vertical splits on ice scarps. Include
     // elevation to preserve detail on nearly radial faces.
@@ -277,6 +303,23 @@ export const terrainIceFunctions = /* glsl */ `
     }
 
     vec4 wear = iceWeathering(up, axis, radius, linePixel, slope, mass, shear, block, chip, grit);
+    if (uIceAxis.w == ICE_GANYMEDE) wear *= young * (1.0 - steep);
+    if (uIceAxis.w == ICE_MIRANDA || (profile == ICE_FAULTS && uIceAxis.w != 0.0)) {
+      wear *= belt.w;
+    }
+    if (uIceAxis.w == ICE_CALLISTO) {
+      // Bright, detached knobs cluster along the surviving fragments of old rims.
+      float field = 0.69 * block.x + 0.23 * shear.x + 0.28 * chip.x;
+      float knobs = smoothstep(0.16, 0.54, field);
+      float group = plate * (0.25 + 0.56 * rim + 0.45 * high) * (1.0 - cliff);
+      wear.xyz += group * (0.08 * block.yzw + 0.045 * chip.yzw) * (4.0 * knobs * (1.0 - knobs));
+      wear.w += group * (0.82 * knobs - 0.055);
+    }
+    if (chaos > 0.0) {
+      float chips = smoothstep(-0.2, 0.42, shear.x + 0.56 * mass.x);
+      wear = mix(wear, vec4(0.061 * block.yzw + 0.04 * chip.yzw, 0.20 * block.x + 0.12 * chip.x),
+                 chaos * (0.32 + 0.68 * chips));
+    }
     g += wear.xyz;
     brightness += wear.w;
 

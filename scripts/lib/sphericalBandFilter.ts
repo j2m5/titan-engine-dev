@@ -296,3 +296,16 @@ export function bandPassSpherical(
 
   return out
 }
+
+/** У полюсов все долготы сходятся. Плавно сводим крайние строки к их средним на месте. */
+export function taperPolarRows(heights: Float64Array, width: number, height: number, rows: number): void {
+  for (let y = 0; y < Math.min(rows, Math.floor(height / 2)); y++) {
+    const t = y / rows
+    const keep = t * t * (3 - 2 * t)
+    for (const row of [y, height - 1 - y]) {
+      const line = heights.subarray(row * width, (row + 1) * width)
+      const mean = line.reduce((sum, h) => sum + h, 0) / width
+      for (let i = 0; i < width; i++) line[i] = mean + keep * (line[i] - mean)
+    }
+  }
+}

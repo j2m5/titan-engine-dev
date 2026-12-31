@@ -83,9 +83,10 @@ it('lets polished ice blocks glint and returns to a matte surface when the paren
   const parent = new TerrainMaterial(Actor.find(21)!)
   const blocks = new TerrainBoulderMaterial(parent)
   try {
-    parent.defines = { USE_TERRAIN_ICE: '1', USE_TERRAIN_DETAIL: '1', USE_TERRAIN_GLINT: '1' }
+    parent.defines = { USE_TERRAIN_ICE: '1', TERRAIN_ICE_PROFILE: '5', USE_TERRAIN_DETAIL: '1', USE_TERRAIN_GLINT: '1' }
     blocks.sync(parent)
     expect(blocks.defines.USE_TERRAIN_GLINT).toBe('1')
+    expect(blocks.defines.TERRAIN_ICE_PROFILE).toBeUndefined()
     expect(blocks.uniforms.uIceGlintStrength).toBe(parent.uniforms.uIceGlintStrength)
     parent.defines = { USE_TERRAIN_DETAIL: '1', USE_TERRAIN_GLINT: '1' }
     blocks.sync(parent)

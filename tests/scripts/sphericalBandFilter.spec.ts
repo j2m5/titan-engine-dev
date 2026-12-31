@@ -1,5 +1,27 @@
 import { describe, expect, it } from 'vitest'
-import { bandPassSpherical, blurSpherical, extendedBoxParams, gaussianBlurSpherical } from '../../scripts/lib/sphericalBandFilter'
+import {
+  bandPassSpherical,
+  blurSpherical,
+  extendedBoxParams,
+  gaussianBlurSpherical,
+  taperPolarRows
+} from '../../scripts/lib/sphericalBandFilter'
+
+it('taperPolarRows: сводит долготы у каждого полюса к своему среднему без изменения остальных широт', () => {
+  const width = 32
+  const height = 16
+  const heights = Float64Array.from({ length: width * height }, (_, i) => i)
+  const row = (y: number) => heights.subarray(y * width, (y + 1) * width)
+  const range = (y: number) => Math.max(...row(y)) - Math.min(...row(y))
+  const interior = row(4).slice()
+  taperPolarRows(heights, width, height, 4)
+  expect(new Set(row(0))).toEqual(new Set([15.5]))
+  expect(new Set(row(15))).toEqual(new Set([495.5]))
+  expect(range(1)).toBeGreaterThan(0)
+  expect(range(1)).toBeLessThan(range(2))
+  expect(range(2)).toBeCloseTo(range(13))
+  expect(row(4)).toEqual(interior)
+})
 
 function makeWave(width: number, height: number, cyclesX: number): Float64Array {
   const out = new Float64Array(width * height)

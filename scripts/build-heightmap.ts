@@ -51,7 +51,7 @@ import { argument } from './lib/cliArguments'
  *      единицы 0.5 м): https://imbrium.mit.edu/DATA/LOLA_GDR/CYLINDRICAL/IMG/LDEM_64.IMG
  *   2. npm run build:heightmap -- --in LDEM_64.IMG --out moon_base.raw
  *        --in-width 23040 --in-height 11520 --scale-meters 0.5
- *   3. Обработать промежуточную сетку через build:sculpt-heightmap.
+ *   3. npm run build:refine-heightmap -- --body moon --in moon_base.raw --out moon_height.raw
  *      Полная последовательность — docs/rocky-landscapes.md, «Как собрать карты Луны».
  */
 const input: string | undefined = argument('in')

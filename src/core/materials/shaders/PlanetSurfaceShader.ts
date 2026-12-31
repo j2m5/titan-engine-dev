@@ -26,6 +26,7 @@ const DEFAULT_TERRAIN_AMBIENT_SUN_REF = 0.3
 export interface PlanetSurfaceUniforms {
   lightPosition: Vector3
   diffuseMap: Texture | null
+  uDiffuseCorrection: Vector3
   nightMap: Texture | null
   uRegolithMix: number
   uOppositionSurge: number
@@ -119,6 +120,7 @@ abstract class PlanetSurfaceShader<K extends string> extends AbstractShader<K> {
     this.surfaceUniforms = {
       lightPosition: new Uniform(new Vector3()),
       diffuseMap: new Uniform(resourceStorage.getTextureOrMake('default.png')),
+      uDiffuseCorrection: new Uniform(new Vector3()),
       nightMap: new Uniform(resourceStorage.getTextureOrMake('night.jpg')),
       uRegolithMix: new Uniform(regolith.regolithMix),
       uOppositionSurge: new Uniform(regolith.oppositionSurge),

@@ -100,7 +100,7 @@ describe('bandLowKmFor: band-low = min(1500, полуокружность тел
 })
 
 describe('elevationPeakMeters: пик высоты для входа elevation', () => {
-  it('без override — бюджет 0.7% радиуса (Плутон не меняется)', () => {
+  it('без override — бюджет 0.7% радиуса', () => {
     const radiusMeters = 1_188_300
     expect(elevationPeakMeters(radiusMeters)).toBeCloseTo(0.007 * radiusMeters, 6)
   })
@@ -132,12 +132,12 @@ describe('elevationPeakMeters: пик высоты для входа elevation',
 })
 
 describe('elevationSmoothSigmaTexels: σ сглаживания входа elevation', () => {
-  it('без override — дефолт (Плутон и Европа не меняются)', () => {
+  it('без override сохраняет стандартное сглаживание', () => {
     expect(elevationSmoothSigmaTexels(0.7)).toBe(0.7)
   })
 
-  it('override в пределах (0, 4] принимается как есть (Эрида: 1.5)', () => {
-    expect(elevationSmoothSigmaTexels(0.7, 1.5)).toBe(1.5)
+  it.each([1.2, 1.5, 1.65])('принимает сглаживание %s в пределах (0, 4]', sigma => {
+    expect(elevationSmoothSigmaTexels(0.7, sigma)).toBe(sigma)
   })
 
   it('override ровно на верхней границе 4 — включительно', () => {

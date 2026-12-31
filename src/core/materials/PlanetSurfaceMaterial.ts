@@ -25,6 +25,24 @@ import { sunTangent } from '@/core/materials/shaders/lib/chunks/terrainShadowMat
 import { createSurfacePreview } from '@/core/textures/surfacePreview'
 import { bodyFigureOf, figureAxes, type BodyFigure } from '@/core/renderables/utils/bodyFigure'
 
+// Калибровка привязана к мозаике. Замена текстуры не должна переносить
+// на неё старый нулевой меридиан или смягчение пятен художественной карты.
+interface DiffuseCorrection {
+  meridianTurns?: number
+  spotSoftening?: number
+  polarSoftening?: number
+}
+
+const corrections: ReadonlyMap<string, DiffuseCorrection> = new Map([
+  ['planets/moon/moon.jpg', { meridianTurns: 0.5 }],
+  ['planets/mars/mars.jpg', { meridianTurns: 0.5 }],
+  ['planets/rhea/rhea.jpg', { meridianTurns: 0.5 }],
+  ['planets/enceladus/enceladus.jpg', { meridianTurns: 0.01 }],
+  ['planets/makemake/makemake.jpg', { spotSoftening: 0.32 }],
+  ['planets/sedna/sedna.jpg', { spotSoftening: 0.66 }],
+  ['planets/mercury/mercury.jpg', { polarSoftening: 0.88 }]
+])
+
 /**
  * Общая база материалов поверхности планеты (сфера и патчи рельефа):
  * атмосфера-ребёнок, радиус, закатный тинт, цвет света звезды, общие карты и дефайны. Свои карты, юниформы и дефайны путь ставит
@@ -92,7 +110,8 @@ abstract class PlanetSurfaceMaterial extends AbstractShaderMaterial {
     if (this.figure) this.uniforms.uBodyAxes = new Uniform(new Vector3(1, 1, 1))
     // У стримера ещё не было кадра на синхронизацию, а сфера уже может попасть в кадр.
     if (!readRenderingData<IPlanetRenderingObject>(model)?.proceduralSurface) {
-      this.uniforms.diffuseMap.value = this.surfaceDiffuse(this.diffuseKey())
+      const key = this.diffuseKey()
+      this.bindDiffuse(key, this.surfaceDiffuse(key))
     }
     this.vertexShader = vertexShader
     this.fragmentShader = fragmentShader
@@ -137,6 +156,16 @@ abstract class PlanetSurfaceMaterial extends AbstractShaderMaterial {
     this.uniforms.uRingSunTan.value = this.sunTangentAt(modelWorldPosition)
   }
 
+  private bindDiffuse(key: string, texture: Texture): void {
+    const correction = corrections.get(key)
+    this.uniforms.diffuseMap.value = texture
+    this.uniforms.uDiffuseCorrection.value.set(
+      correction?.meridianTurns ?? 0,
+      correction?.spotSoftening ?? 0,
+      correction?.polarSoftening ?? 0
+    )
+  }
+
   /**
    * Ключ диффуза тела: у процедурного (`data.proceduralSurface`) — синтетический
    * ключ рантайм-генератора (текстуру под ним регистрирует
@@ -178,7 +207,7 @@ abstract class PlanetSurfaceMaterial extends AbstractShaderMaterial {
       this.model.resources.where('resourceType', 'night').first()?.getAttribute('path') ?? ''
     )
 
-    this.uniforms.diffuseMap.value = diffuseMap
+    this.bindDiffuse(key, diffuseMap)
     this.uniforms.nightMap.value = nightMap
 
     const pathDefines = this.updatePath(planetData)
@@ -204,9 +233,11 @@ abstract class PlanetSurfaceMaterial extends AbstractShaderMaterial {
   }
 
   public resetMaterial(): void {
-    this.uniforms.diffuseMap.value = readRenderingData<IPlanetRenderingObject>(this.model)?.proceduralSurface
+    const key = this.diffuseKey()
+    const diffuse = readRenderingData<IPlanetRenderingObject>(this.model)?.proceduralSurface
       ? resourceStorage.getTextureOrMake('default.png')
-      : this.previewFor(this.diffuseKey())
+      : this.previewFor(key)
+    this.bindDiffuse(key, diffuse)
     this.uniforms.nightMap.value = resourceStorage.getTextureOrMake('night.jpg')
 
     const resetDefines = this.resetPath()

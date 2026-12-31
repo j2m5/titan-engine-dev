@@ -31,23 +31,23 @@ describe('Данные средней полосы детали рельефа',
     expect(withoutSlope).toEqual([])
   })
 
-  it('формы склона настроены у 12 лун Darkness; у остальных 55 тел прежняя сила средней полосы', () => {
+  it('проверяет террасы Луны и 12 спутников Darkness и силу средней полосы у всех 67 тел', () => {
     const structureKeys = ['macroStreakStrength', 'macroStreakScaleKm', 'macroTerraceStrength', 'macroTerraceStepMeters', 'macroStreakChart']
     const withStructures = RenderingObjects.filter((row: IRenderingObject): boolean =>
       structureKeys.some((key: string): boolean => (row.data as Record<string, unknown> | undefined)?.[key] !== undefined)
     )
-    const moonIds = [150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161]
+    const moonIds = [19, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161]
     const iceMoonIds = [151, 153, 154, 156, 157, 158, 159]
     expect(withStructures.map((row) => row.actorId).sort((a, b) => a - b)).toEqual(moonIds)
     expect(withMacro).toHaveLength(67)
     const standard = withMacro.filter((row) => !moonIds.includes(row.actorId))
-    expect(standard).toHaveLength(55)
+    expect(standard).toHaveLength(54)
     expect(standard.every((row) => row.data.macroStrength === 0.25)).toBe(true)
     for (const row of withStructures) {
       const icy = iceMoonIds.includes(row.actorId)
       expect(row.data.macroStrength, `actorId ${row.actorId}`).toBe(icy ? 0.18 : 0.25)
       const explicit = Object.fromEntries(structureKeys.filter((key) => row.data[key] !== undefined).map((key) => [key, row.data[key]]))
-      expect(explicit, `actorId ${row.actorId}`).toEqual({ macroTerraceStrength: icy ? 0.15 : 0.35 })
+      expect(explicit, `actorId ${row.actorId}`).toEqual({ macroTerraceStrength: row.actorId === 19 ? 0.065 : icy ? 0.15 : 0.35 })
     }
   })
 

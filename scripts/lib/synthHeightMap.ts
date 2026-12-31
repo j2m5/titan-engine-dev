@@ -71,7 +71,7 @@ function texelDirection(x: number, y: number, width: number, height: number): [n
 }
 
 /** Фактический min/max поля — реальный диапазон данных для заголовка TEHM. */
-function rangeOf(heights: Float64Array): { minMeters: number; maxMeters: number } {
+export function rangeOf(heights: Float64Array): { minMeters: number; maxMeters: number } {
   let minMeters = Infinity
   let maxMeters = -Infinity
 

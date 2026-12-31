@@ -126,7 +126,7 @@ describe('Дальние материалы тел с картами', () => {
     }
     const frag = sphere.fragmentShader
     const call = frag.indexOf('discBands(diffuseSample, discDir, uv, discPixel, discWeight);')
-    expect(call).toBeGreaterThan(frag.indexOf('discAlbedo(diffuseSample, uv,'))
+    expect(call).toBeGreaterThan(frag.indexOf('discAlbedo(diffuseSample, diffuseUv,'))
     expect(call).toBeLessThan(frag.indexOf('applyGiantDetail(albedoMul'))
     sphere.dispose()
   })
@@ -153,7 +153,7 @@ describe('Дальние материалы тел с картами', () => {
       expect(m.defines.USE_DISC_BANDS).toBeUndefined()
       expect(m.uniforms.uDiscTone.value.x).toBe(discMaterialFor(id)!.pivot)
       expect(m.uniforms.uDiscResponse.value).toEqual(sphere.uniforms.uDiscResponse.value)
-      expect(m.fragmentShader).toContain('discAlbedo(diffuseSample, uv,')
+      expect(m.fragmentShader).toContain('discAlbedo(diffuseSample, diffuseUv,')
       expect(m.fragmentShader.indexOf('directWeight = discReflectance(')).toBeGreaterThan(
         m.fragmentShader.indexOf('directWeight = asteroidRegolithDiffuse('))
       m.dispose()

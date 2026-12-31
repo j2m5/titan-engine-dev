@@ -2,14 +2,15 @@ import { Vector3 } from 'three'
 import { boulderRandom as random } from './boulderScatter'
 import { ICE_CRATER_FEATHER, impactCraters } from './impactCraters'
 import { derivative, fieldNoise, smooth } from './landformNoise'
-import type { IceLandform } from './landformProfiles'
+import { ICE_SURFACES, ICE_WORLD, type IceLandform } from './landformProfiles'
+import { beltCoverage, ICE_PROVINCES } from './iceProvinces'
 
-/** Signed tag stored in uIceAxis.w. Only the matching map and profile
+const regionalWorlds = new Set<number>(Object.values(ICE_WORLD))
+
+/** Owner tag stored in uIceAxis.w. Only the matching map and profile
  * may use a geographic mask, even after an explicit profile override. */
 export function iceRegion(profile: IceLandform, owner: number) {
-  if (owner === 14 && profile === 'ice-plains') return 1
-  if (owner === 21 && profile === 'ice-ridges') return -1
-  return 0
+  return regionalWorlds.has(owner) && ICE_SURFACES[owner] === profile ? owner : 0
 }
 
 type IceBand = readonly [period: number, wavelength: number, peak: number]
@@ -44,12 +45,15 @@ const clamp = (x: number) => Math.min(1, Math.max(0, x))
  * respect to sphere position in cells, never with respect to patch UV. */
 export class IceRelief {
   private readonly region: number
+  private readonly belt: (typeof ICE_PROVINCES)[number]
+  public readonly wallAttenuation: number
   public readonly selectionWeight: number
   public readonly bands: IceBands
   private readonly bend = new Vector3()
   private readonly noise = new Vector3()
   private readonly province = new Vector3()
   private readonly drift = new Vector3()
+  private readonly floes = new Vector3()
   private readonly first = new Vector3()
   private readonly second = new Vector3()
   private derivative = 0
@@ -61,6 +65,8 @@ export class IceRelief {
     this.bands = ICE_BANDS[profile]
     this.selectionWeight = ICE_SELECTION[profile]
     this.region = iceRegion(profile, owner)
+    this.belt = ICE_PROVINCES[this.region]
+    this.wallAttenuation = this.region === ICE_WORLD.GANYMEDE ? 0.98 : profile === 'ice-craters' ? 0.82 : 0.54
   }
 
   /** Compact C1 pulse. The derivative accumulates for an entire cross section. */
@@ -78,6 +84,18 @@ export class IceRelief {
       return this.pulse(q - 0.057, 0.066, 0.0157 * (1 - Math.max(0, flank)))
         + this.pulse(q + 0.057, 0.066, 0.0157 * (1 + Math.min(0, flank)))
         + this.pulse(q, 0.174, 0.003) + this.pulse(q, 0.033, -0.006)
+    }
+    if (this.region === ICE_WORLD.MIRANDA) {
+      // Asymmetric steps along the edges of the coronae, not sinusoidal furrows.
+      return this.pulse(q + 0.106, 0.126, 0.012) + this.pulse(q + 0.017, 0.057, 0.009)
+        + this.pulse(q - 0.08, 0.09, -0.013)
+    }
+    if (this.profile === 'ice-faults' && this.belt) {
+      // The walls of a graben meet a flat floor. Ariel has the widest floors.
+      const flat = this.region === ICE_WORLD.ARIEL ? 0.061 : 0.024
+      const floor = Math.sign(q) * Math.max(0, Math.abs(q) - flat)
+      return this.pulse(floor, 0.072, -0.017) + this.pulse(q + flat + 0.084, 0.107, 0.011)
+        + this.pulse(q - flat - 0.085, 0.067, 0.0065)
     }
     if (this.profile === 'ice-faults') {
       return this.pulse(q + 0.092, 0.13, 0.017) + this.pulse(q - 0.021, 0.068, -0.026)
@@ -104,27 +122,47 @@ export class IceRelief {
     // A broad shear zone breaks a ring into unequal, locally curved segments.
     const c = fieldNoise(d.x * k * 0.088, d.y * k * 0.088, d.z * k * 0.088, seed + 239, this.province)
     const paired = this.profile === 'ice-ridges'
-    const arc = paired ? 0.91 : 0.57
+    // Ganymede's old crust attenuates the existing pattern without
+    // changing the spacing or introducing the forks used on the faults.
+    const regional = (this.profile === 'ice-faults' && this.region !== 0) || this.region === ICE_WORLD.MIRANDA
+    // Retain the original fault traces on Ariel. The flat floor, broken
+    // flanks and offshoots change, but the major valleys keep their course.
+    const anchored = this.region === ICE_WORLD.ARIEL
+    const frequency = !regional || anchored ? 1 : this.region === ICE_WORLD.TITANIA ? 0.32 : 0.56
+    const arc = paired ? 0.91 : regional && !anchored ? 0.81 : 0.57
     const shear = paired ? 3.15 : 1.6
-    const phase = k * alignment + arc * a + 0.048 * b + shear * c
+    const phase = k * alignment * frequency + arc * a + 0.048 * b + shear * c
     const line = Math.floor(phase + 0.5)
     const key = seed ^ Math.imul(line, 73856093)
+    const gap = paired ? 0.2 : anchored ? 0.54 : regional ? 0.34 : 0
+    if (gap && random(key + 5) < gap) {
+      g.set(0, 0, 0)
+      return 0
+    }
     let offset = 0.34 * (random(key) - 0.5)
     let width = 1, flank = 0, wearAlong = 0
-    if (paired) {
-      // Neighbouring fissures wander and break at different points. Even
-      // at maximum drift the support stays in this cell (.14+.10+1.4*.174).
-      if (random(key + 5) < 0.2) {
-        g.set(0, 0, 0)
-        return 0
-      }
-      const drift = fieldNoise(d.x * k * 0.53, d.y * k * 0.53, d.z * k * 0.53, key + 17, this.drift)
-      offset = 0.28 * (random(key) - 0.5) + 0.1 * drift
-      width = 0.94 + 0.46 * random(key + 3)
+    const wander = anchored ? 0.035 : 0.1
+    let drift = 0
+    if (paired || regional) {
+      // Support including the fork stays inside its cell. Even on
+      // Ariel .13 + .021 + .035 + 1.11 * .27 < .50.
+      drift = fieldNoise(d.x * k * 0.53, d.y * k * 0.53, d.z * k * 0.53, key + 17, this.drift)
+      offset = anchored ? 0.26 * (random(key) - 0.5) - 0.021 : (paired ? 0.28 : 0.2) * (random(key) - 0.5)
+      offset += wander * drift
+      width = paired ? 0.94 + 0.46 * random(key + 3) : 0.68 + 0.43 * random(key + 3)
       flank = 1.16 * (random(key + 4) - 0.5)
       wearAlong = 0.95 * drift
     }
-    const shape = this.section((phase - line + offset) / width, flank)
+    const q = (phase - line + offset) / width
+    let shape = this.section(q, flank)
+    let fork = 0
+    if (regional && this.region !== ICE_WORLD.MIRANDA && random(key + 6) < 0.55) {
+      // A secondary fissure splits off, then rejoins its parent as drift varies.
+      const side = Math.sign(flank)
+      const before = this.derivative
+      shape += this.pulse(q - side * (0.092 + 0.112 * drift), 0.059, -0.008)
+      fork = -side * 0.112 * (this.derivative - before)
+    }
     const age = clamp(0.65 + a + 0.23 * b + 1.7 * c + 0.86 * (random(key + 2) - 0.5) + wearAlong)
     const height = 0.55 + 0.45 * random(key + 1)
     const strength = height * smooth(age)
@@ -132,11 +170,13 @@ export class IceRelief {
     const slope = (this.derivative * strength * taper) / width
     const wear = shape * height * derivative(age) * taper
     g.copy(axis)
-      .multiplyScalar(slope - (shape * strength * Math.sign(alignment) * derivative(cap)) / (0.18 * k))
+      .multiplyScalar(frequency * slope - (shape * strength * Math.sign(alignment) * derivative(cap)) / (0.18 * k))
       .addScaledVector(this.bend, 0.31 * (arc * slope + wear))
       .addScaledVector(this.noise, 1.65 * (0.048 * slope + 0.23 * wear))
       .addScaledVector(this.province, 0.088 * (shear * slope + 1.7 * wear))
-    if (paired) g.addScaledVector(this.drift, 0.53 * (0.1 * slope + 0.95 * wear))
+    if (paired || regional) {
+      g.addScaledVector(this.drift, 0.53 * (wander * slope + 0.95 * wear + fork * strength * taper))
+    }
     return shape * strength * taper
   }
 
@@ -160,13 +200,26 @@ export class IceRelief {
     const face = this.noise.set(x, y, z).sub(this.first)
     face.set(face.x - Math.round(face.x), face.y - Math.round(face.y), face.z - Math.round(face.z))
     face.multiplyScalar(0.011)
-    const lip = clamp((f2 - f1) / 0.14)
+    let gap = 0, width = 0.14
+    let top = 0.018 + face.dot(this.first)
+    if (this.region === ICE_WORLD.EUROPA) {
+      // A floe inherits an orientation and a degree of breakup from its
+      // site. Grooves end at its edge. Gap + width stays below 1.02 - 0.83.
+      gap = 0.044 + 7 * face.y
+      width = 0.092 + 3 * face.x
+      const intact = 0.25 + 0.75 * smooth(clamp((face.z + 0.0049) / 0.0043))
+      const u = 3300 * face.x + 5.5, v = 4200 * face.y
+      const mark = u * this.first.x + v * this.first.y + 620 * face.z
+      top = intact * (top - 0.003 + 0.38 * face.z + 0.0025 * Math.sin(mark))
+      const tilt = 0.0025 * Math.cos(mark)
+      face.set(face.x + u * tilt, face.y + v * tilt, face.z).multiplyScalar(intact)
+    }
+    const lip = clamp((f2 - f1 - gap) / width)
     const edge = clamp((f1 - 0.62) / 0.21)
     const keep = 1 - smooth(edge)
-    const top = 0.018 + face.dot(this.first)
     const raised = top * smooth(lip) - 0.01
     g.subVectors(this.second, this.first)
-      .multiplyScalar((2 * top * keep * derivative(lip)) / 0.14)
+      .multiplyScalar((2 * top * keep * derivative(lip)) / width)
       .addScaledVector(face, keep * smooth(lip))
       .addScaledVector(this.first, (-2 * raised * derivative(edge)) / 0.21)
     return keep * raised
@@ -254,22 +307,55 @@ export class IceRelief {
     return 1 - smooth(t)
   }
 
+  /** Conamara has tilted rafts of different sizes separated by crushed ice.
+   * Keep the regional mask intact in this.province during both cell queries. */
+  private chaos(d: Vector3, k: number, seed: number, g: Vector3): number {
+    const large = this.cells(d, 0.49 * k, seed, g, true)
+    const small = this.cells(d, 0.93 * k, seed + 347, this.floes, true)
+    const rubble = this.chips(d, 1.46 * k, seed + 659, true, this.second)
+    const f = 0.39 * k
+    const v = fieldNoise(d.x * f, d.y * f, d.z * f, seed + 59, this.first)
+    const split = clamp(0.46 + 1.75 * v)
+    const weather = smooth(split)
+    // Let fragments fill wide gaps where the old surface has collapsed.
+    const gap = clamp((0.002 - large) / 0.012), fill = 0.69 * smooth(gap)
+    const broken = weather + (1 - weather) * fill
+    const debris = 0.54 * small + 0.46 * rubble
+    const weight = (1 - weather) * (0.69 / 0.012) * derivative(gap)
+    g.multiplyScalar(0.49 * (1 - broken - weight * (debris - large)))
+      .addScaledVector(this.floes, 0.93 * 0.54 * broken)
+      .addScaledVector(this.second, 1.46 * 0.46 * broken)
+      .addScaledVector(this.first, 0.39 * 1.75 * (1 - fill) * derivative(split) * (debris - large))
+    return large + broken * (debris - large)
+  }
+
   /** Blend a regional field into the second band, including the spatial
    * derivative of the mask in this.province. Cells use a different scale. */
   private blendSlabs(d: Vector3, k: number, seed: number, base: number, mask: number, g: Vector3): number {
     if (mask === 0) return base
-    const h = this.cells(d, 0.55 * k, seed, this.drift, true)
+    const chaos = this.region === ICE_WORLD.EUROPA
+    const h = chaos ? this.chaos(d, k, seed, this.drift) : this.cells(d, 0.55 * k, seed, this.drift, true)
     g.multiplyScalar(1 - mask)
-      .addScaledVector(this.drift, 0.55 * mask)
+      .addScaledVector(this.drift, (chaos ? 1 : 0.55) * mask)
       .addScaledVector(this.province, (h - base) / k)
     return base + mask * (h - base)
+  }
+
+  /** Fraction of relief surviving resurfacing. The same province spans
+   * different scales of pits. Crater degradation varies between generations. */
+  private erode(d: Vector3, k: number, seed: number, h: number, g: Vector3, f: number, floor: number): number {
+    const v = fieldNoise(d.x * f, d.y * f, d.z * f, seed, this.bend)
+    const t = clamp(0.42 + 1.48 * v)
+    const fraction = floor + (1 - floor) * smooth(t)
+    g.multiplyScalar(fraction).addScaledVector(this.bend, (1 - floor) * 1.48 * derivative(t) * h * (f / k))
+    return h * fraction
   }
 
   /** Returns a height in cells and writes its spatial gradient. */
   public sample(
     d: Vector3, band: number, k: number, seed: number, provinceSeed: number, axis: Vector3, g: Vector3
   ): number {
-    const local = this.region === 1
+    const local = this.region === ICE_WORLD.PLUTO
     const extent = local ? this.sputnik(d) : 1
     if (band === 2) {
       const value = this.chips(d, k, seed, false, g)
@@ -280,6 +366,7 @@ export class IceRelief {
     if (this.profile === 'ice-plains' || this.profile === 'ice-pits') {
       if (band === 1) {
         const pits = this.chips(d, k, seed, true, g)
+        if (this.region === ICE_WORLD.TRITON) return this.erode(d, k, provinceSeed, pits, g, 43, 0.32)
         if (!local || extent === 0 || extent === 1) return pits
         // Fractured blocks at Sputnik's margins. The middle of the plain
         // and the highlands beyond the basin retain the original pits.
@@ -292,16 +379,34 @@ export class IceRelief {
         return 0
       }
       const value = this.cells(d, k, seed, g)
+      if (this.region === ICE_WORLD.TRITON) return this.erode(d, k, provinceSeed, value, g, 43, 0.07)
+      if (this.region === ICE_WORLD.MAKEMAKE) return this.erode(d, k, provinceSeed, value, g, 17, 0.12)
       if (local) g.multiplyScalar(extent).addScaledVector(this.province, value / k)
       return value * extent
     }
     if (this.profile === 'ice-craters') {
       const value = impactCraters(d, k, seed, provinceSeed, band === 0 ? 0.78 : 0.91, g, ICE_CRATER_FEATHER)
       g.multiplyScalar(0.75)
+      if (this.region === ICE_WORLD.CALLISTO) return this.erode(d, k, seed + 107, value * 0.75, g, 3.2 * k, 0.47)
+      if (this.region === ICE_WORLD.RHEA) return this.erode(d, k, seed + 107, value * 0.75, g, 0.7 * k, 0.24)
       return value * 0.75
     }
     const stripes = this.stripes(d, k, seed, axis, g)
-    return this.region === -1 && band === 1
+    if (this.belt) {
+      const area = beltCoverage(this.belt, d, this.province)
+      g.multiplyScalar(area).addScaledVector(this.province, stripes / k)
+      const faults = area * stripes
+      if (this.region !== ICE_WORLD.CHARON || d.y <= 0.08) return faults
+      // Old bowls replace fractured crust north of the canyon system.
+      // With the smaller faults-band budget, .48 * .05 < .026.
+      const t = clamp((d.y - 0.08) / 0.26)
+      const pits = impactCraters(d, k, seed, provinceSeed, 0.86, this.drift, ICE_CRATER_FEATHER)
+      const north = smooth(t)
+      g.multiplyScalar(1 - north).addScaledVector(this.drift, 0.48 * north)
+      g.y += (0.48 * pits - faults) * derivative(t) / (0.26 * k)
+      return faults + north * (0.48 * pits - faults)
+    }
+    return this.region === ICE_WORLD.EUROPA && band === 1
       ? this.blendSlabs(d, k, seed, stripes, this.conamara(d), g)
       : stripes
   }

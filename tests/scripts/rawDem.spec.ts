@@ -39,6 +39,30 @@ describe('readRawInt16Dem: чтение PDS IMG (сырой int16 LE)', () => {
 })
 
 describe('resampleDemGrid: area-average даунсемпл', () => {
+  it('сохраняет центр и шаг проекции при неполном крайнем пикселе DEM', () => {
+    // Угловой охват пяти пикселей при ширине растра шесть. С каждой стороны остаётся половина.
+    const source = Float32Array.from([
+      100, 0, 0, 0, 0, -50,
+      100, 0, 0, 0, 0, -50,
+      100, 0, 0, 0, 0, -50
+    ])
+    expect(Array.from(resampleDemGrid(source, 6, 3, 2, 1, 2.5))).toEqual([20, -10])
+  })
+
+  it('исключает обрамление по обеим осям и сохраняет пропуски внутри области съёмки', () => {
+    const source = Float32Array.from([
+      99, 99, 99, 99, 99, 99,
+      99,  1,  3,  0,  1, 99,
+      99,  5,  7,  3, NaN, 99,
+      99, 99, 99, 99, 99, 99
+    ])
+    expect(Array.from(resampleDemGrid(source, 6, 4, 2, 1, 2))).toEqual([4, NaN])
+  })
+
+  it.each([0, -1, NaN, 3.1])('отклоняет шаг %s, для которого растр не покрывает сетку', step => {
+    expect(() => resampleDemGrid(new Float32Array(18), 6, 3, 2, 1, step)).toThrow()
+  })
+
   it('2×2 → 1×1 даёт среднее четырёх пикселей', () => {
     const out = resampleDemGrid(new Float32Array([0, 100, 200, 300]), 2, 2, 1, 1)
 

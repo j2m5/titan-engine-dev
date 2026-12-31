@@ -2,9 +2,10 @@ import { waterRegion, type WaterCaps } from './waterRegions'
 import { Vector3 } from 'three'
 import { boulderRandom as random } from './boulderScatter'
 import { IMPACT_BAND_CELLS, IMPACT_DENSITY, impactCraters } from './impactCraters'
+import { blendTitanDunes, hasTitanDunes } from './titanDunes'
 import { IceRelief } from './iceRelief'
 import { BASIN_HEADROOM, BASIN_SOFT_LIMIT, basinBands, sampleBasins, type BasinBands } from './proceduralBasins'
-import { isIceLandform } from './landformProfiles'
+import { isIceLandform, LANDFORM_BAND_CELLS } from './landformProfiles'
 import { smooth, derivative, mix, fieldNoise } from './landformNoise'
 import { midbandOctaveWeight, type MidbandSample } from './midbandField'
 import type { MidbandParams } from './midbandParams'
@@ -65,6 +66,7 @@ export class LandformField {
   private readonly bend = new Vector3()
   private readonly noise = new Vector3()
   private readonly gradient = new Vector3()
+  private readonly duneSlope?: Vector3
   private readonly sum = new Vector3()
   private bandDelta = 0
   private basinHeight = 0
@@ -76,6 +78,7 @@ export class LandformField {
     public readonly step: number
   ) {
     this.profile = params.landform
+    if (hasTitanDunes(params)) this.duneSlope = new Vector3()
     this.provinceSeed = provinceSeed(params.landformSeed)
     this.gain = landformGain(params)
     this.water = params.waterLevelMeters
@@ -85,7 +88,7 @@ export class LandformField {
     this.selectionWeight = this.ice?.selectionWeight ?? (impact ? 0.36 : 0.89)
     this.slopeStart = impact ? 0.14 : 0.035
     this.slopeWidth = impact ? 0.38 : 0.21
-    const periods = this.ice?.bands.map(([cells]) => cells) ?? (impact ? IMPACT_BAND_CELLS : [32, 13, 6.6])
+    const periods = this.ice?.bands.map(([cells]) => cells) ?? (impact ? IMPACT_BAND_CELLS : LANDFORM_BAND_CELLS)
     this.bands = periods.map((cells, i) => {
       const seed = bandSeed(params.landformSeed, i)
       const length = cells * step
@@ -179,6 +182,7 @@ export class LandformField {
         .addScaledVector(g, 0.12)
         .multiplyScalar(2 * Math.PI * amplitude * slope)
         .addScaledVector(this.bend, 0.009 * wave)
+      if (this.duneSlope && b === this.bands[0]) low = blendTitanDunes(dir, low, grad, this.duneSlope)
     } else {
       low = 0.026 * n + 0.011 * bend
       grad.copy(g).multiplyScalar(0.026).addScaledVector(this.bend, 0.011)
@@ -213,7 +217,7 @@ export class LandformField {
         const h = this.ice.sample(dir, i, this.radius / band.length, band.seed, this.provinceSeed, band.axis, this.gradient)
         // Old bowls and pressure lanes soften on broken walls. Small angular
         // fragments do the opposite. Both depend affinely on the same weight.
-        const change = i === 2 ? 0.48 : this.profile === 'ice-craters' ? -0.82 : -0.54
+        const change = i === 2 ? 0.48 : -this.ice.wallAttenuation
         const scale = (i === 2 ? 0.52 : 1) + change * steep
         this.gradient.multiplyScalar(scale)
         this.bandDelta = change * h
@@ -303,12 +307,11 @@ export class LandformField {
     // combined, plus at most 0.055 * 1.44 * sqrt(3) along the rim.
     // For rock, |grad noise| <= 3 sqrt(3), |grad bend| < 3.54,
     // |grad warped noise| < 15 and the steepest cut has derivative < 0.283.
-    // The strongest shear is on Europa. Including the local drift gives
-    // |grad phase| <= 1 + 3 sqrt(3) * (.31*.91 + 1.65*.048 + .088*3.15
-    // + .53*.1) < 4.60. Each section has |dH/dq| < .84, width >= .94,
-    // plus < .30 from wear, caps and regional masks. Even two such bands
-    // and the warped chips (< 2.9) fit under 14. The alternate second
-    // band of tilted slabs has a smaller gradient at its .55 frequency.
+    // Ice bands are bounded together. Europa: |grad phase| < 4.60,
+    // |dH/dq| < .84, width >= .94. Regional faults: |grad phase| < 3.6,
+    // |dH/dq| < .86 including the branch, width >= .68. With wear, masks
+    // and drift each stays below 5.5. Chips add < 2.9. The slab mixture
+    // is gentler (maximum frequency .93, minimum trench width .077).
     const onlyBowls = this.profile === 'impact' && slope.max <= this.slopeStart
     // The additional five bands have combined gain < 1.6. A collapsed
     // floor has radial gradient <= 1.5 * .18 / .48, its rim adds < .49.

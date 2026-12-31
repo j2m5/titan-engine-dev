@@ -76,14 +76,14 @@ describe('midbandParams: ручки геометрии средней полос
     expect(midbandCacheKey(MIDBAND_DEFAULTS)).not.toBe(midbandCacheKey({ ...MIDBAND_DEFAULTS, midbandWavelengthKm: 2 }))
   })
 
-  it('midbandParamsOf combines lunar class geometry with the unchanged noise defaults', () => {
+  it('midbandParamsOf combines the finer lunar regolith profile with the unchanged noise defaults', () => {
     expect(midbandParamsOf(Actor.find(19)!)).toEqual({
       ...MIDBAND_DEFAULTS,
       landform: 'impact',
       landformSeed: 19,
       bedrockStrength: 0.3,
-      bedrockWeathering: 0.85,
-      bedrockStepMeters: 416.6328
+      bedrockWeathering: 0.32,
+      bedrockStepMeters: 92
     })
   })
 

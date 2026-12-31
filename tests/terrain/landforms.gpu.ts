@@ -23,6 +23,7 @@ import { terrainLandformFunctions } from '@/core/materials/shaders/lib/chunks/Te
 import { terrainDetailFunctions, terrainDetailUniforms } from '@/core/materials/shaders/lib/chunks/TerrainDetail'
 import { triplanarDetailFunctions } from '@/core/materials/shaders/lib/chunks/TriplanarDetail'
 import { landformAxis } from '@/core/terrain/landformField'
+import { titanDunes } from '@/core/terrain/titanDunes'
 import { WRAP_TILES } from '@/core/terrain/detailWrap'
 
 /** Actual GLSL readback. The reference relief is a cosine with its tangent slope encoded in R. */
@@ -83,7 +84,7 @@ export function checkTerrainLandforms() {
   }
   const material = new ShaderMaterial({
     uniforms,
-    defines: { USE_TERRAIN_DETAIL: 1, USE_ROCK_DETAIL: 1 },
+    defines: { USE_TERRAIN_DETAIL: 1, USE_ROCK_DETAIL: 1, USE_TITAN_DUNES: 1 },
     vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }',
     fragmentShader: `
       ${noiseFunctions}
@@ -103,6 +104,10 @@ export function checkTerrainLandforms() {
       uniform vec3 uShift, uAcrossSlope;
       void main() {
         vec2 uv = gl_FragCoord.xy / ${size}.0;
+        if (uVariant == -11.0) {
+          gl_FragColor = titanDunes(normalize(vec3(uv.x - 0.1, uv.y - 0.5, 1.0)));
+          return;
+        }
         if (uVariant == -9.0) {
           float x = gl_FragCoord.x + uShift.x;
           float incidence = 0.125 * sin(x * 1.7) + 0.051 * cos(x * 0.49);
@@ -190,6 +195,18 @@ export function checkTerrainLandforms() {
   }
 
   try {
+    uniforms.uVariant.value = -11
+    const dune = read(), gradient = new Vector3(), direction = new Vector3()
+    let duneError = 0
+    for (let y = 0; y < size; ++y) for (let x = 0; x < size; ++x) {
+      direction.set((x + 0.5) / size - 0.1, (y + 0.5) / size - 0.5, 1).normalize()
+      const h = titanDunes(direction, gradient)
+      const i = 4 * (y * size + x)
+      duneError = Math.max(duneError, Math.abs(dune[i + 3] - h),
+        Math.hypot(dune[i] - gradient.x, dune[i + 1] - gradient.y, dune[i + 2] - gradient.z))
+    }
+    if (duneError > 0.001) throw new Error('Dune orientation / height mismatch ' + duneError)
+    uniforms.uVariant.value = -1
     let seam = 0,
       slopeError = 0,
       rotated = 0,

@@ -1,17 +1,22 @@
 import process from 'node:process'
 import path from 'node:path'
 import { Buffer } from 'node:buffer'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { gunzipSync } from 'node:zlib'
 import sharp from 'sharp'
 import type { HeightMapData } from '@/core/terrain/heightMapFormat'
 import { encodeHeightMap } from './lib/heightMapEncode'
 import { buildSlopeMap } from './lib/slopeMapEncode'
-import { synthesizeElevationHeightAndSlope, synthesizeHeightAndSlope } from './lib/synthesizeSlope'
+import { assembleSlope, synthesizeElevationHeightAndSlope, synthesizeHeightAndSlope } from './lib/synthesizeSlope'
+import { buildElevationHeightField, rangeOf } from './lib/synthHeightMap'
+import { combinePlutoHeights, decodePlutoStereo, PLUTO_DEM_NAME } from './lib/plutoTerrain'
+import { loadDownsampledGreyscale } from './lib/greyscaleRaster'
+import { calibrateRelativeTerrain, reliefProfiles } from './lib/relativeTerrain'
+import { taperPolarRows } from './lib/sphericalBandFilter'
 import { autoCalibrateAmplitude, type CalibrationSample } from './lib/autoCalibrate'
 import { argument } from './lib/cliArguments'
 import {
   bandLowKmFor,
-  boxDownsampleGreyscale,
   elevationHighPassSigmaTexels,
   elevationPeakMeters,
   elevationPeakPercentile,
@@ -48,28 +53,17 @@ import { Resources } from '@storage/database/resources'
  * повторную генерацию с пропорционально рескейленными bump- И base-
  * амплитудами (see `generateBody`).
  *
- * Вид входа `elevation` (Плутон, Европа, Эрида, Дисномия, Харон, Диона, Седна,
- * Ганимед, Ио, Макемаке, Тритон) —
- * настоящая карта высот вместо bump/диффуза: ни подложки-шума, ни калибровки
- * по RMS — амплитуду задаёт бюджет высоты тела либо явная ручка `peakMeters`
- * на генерацию (Европа: пик занижен до 1800 м, бюджет 0.7% радиуса не
- * тронут), см. `elevationField`/`elevationPeakMeters`. Сглаживание входа —
- * дефолт `ELEVATION_SMOOTH_SIGMA_TEXELS` (0.7) либо явная ручка
- * `smoothSigmaTexels` на тело (Эрида: 1.5, Седна: 2.0 — зернистый вход; Харон:
- * 1.0 — 111 уровней яркости, ступени вдвое грубее обычного), см.
- * `elevationSmoothSigmaTexels`. Высокочастотный фильтр — явная ручка
- * `highPassKm` на тело (км волны, переводится в тексели формулой края
- * band-фильтра bump-входа): вычитает крупномасштабный тренд карты высот перед
- * нормировкой по пику, без ручки не применяется (Ганимед: 800 км — половина
- * дисперсии его карты лежит на масштабах шире 800 км, без фильтра пик 6000 м
- * уходил в широкие светлые/тёмные пятна вместо кратеров/борозд), см.
- * `elevationHighPassSigmaTexels`. Квантиль нормировки пика — явная ручка
- * `peakPercentile` на тело (0.9..1, дефолт 1 — максимум модуля, без клампа):
- * p<1 ставит на `peakMeters` не абсолютный максимум, а квантиль |h| — редкие
- * тексели-выбросы (шум скана/сшивки) не отъедают весь бюджет высоты у
- * типичного рельефа, превышение клампится в ±`peakMeters` (Ганимед: 0.999 —
- * замер показал, что верхние 0.1% текселей карты задавали половину амплитуды
- * нормировки), см. `elevationPeakPercentile`.
+ * Вход `elevation` хранит относительные высоты. Фоновый шум и калибровка
+ * по RMS ему не нужны. Масштаб задаёт `peakMeters` или доля радиуса тела.
+ * `smoothSigmaTexels` смягчает ступени яркости на сетке результата,
+ * `highPassKm` убирает широкую подложку до нормировки. При `peakPercentile`
+ * меньше 1 превышения обрезаются до заданного пика.
+ *
+ * У Ио, Ганимеда, Каллисто, Мимаса, Тритона, Макемаке и Седны профили
+ * вынесены в `reliefProfiles`. Они используют весь диапазон без отсечения,
+ * затем `calibrateRelativeTerrain` уточняет локальную форму и привязку.
+ * На Плутоне относительные высоты дополняют стереосъёмку New Horizons.
+ * Карты `height.aux` строятся отдельным запуском `build:terrain-aux`.
  *
  * Даунсемпл входа — до потолка по радиусу тела (или явного `ceilingWidth`), area-average (box) для
  * 8-бит растра (`boxDownsampleGreyscale`, тонкая самостоятельная реализация:
@@ -88,6 +82,8 @@ import { Resources } from '@storage/database/resources'
  *   npm run build:moon-heightmaps
  * Перегенерировать одно тело:
  *   npm run build:moon-heightmaps -- --only rhea
+ * Для Плутона нужен также GeoTIFF New Horizons (путь по умолчанию в plutoDemPath).
+ *   npm run build:moon-heightmaps -- --only pluto --pluto-dem <файл .tif или .tif.gz>
  * В сторонний каталог (сверка, живые карты не трогаются):
  *   npm run build:moon-heightmaps -- --only rhea --out-dir <каталог>
  *
@@ -109,13 +105,14 @@ const ELEVATION_SMOOTH_SIGMA_TEXELS = 0.7
 interface BodyGeneration {
   /** Колонка «Генерация» — имя выходных файлов и ключ `--only`. */
   name: string
+  relativeTerrain?: keyof typeof reliefProfiles
   /** Обязателен для входов bump/diffuse/elevation (файл читается); `procedural` физического источника не имеет — см. `outputDir`. */
   inputPath?: string
   inputKind: BodyInputKind
   radiusMeters: number
   /** seed синтеза — actorId тела. */
   seedActorId: number
-  /** actorId, ссылающийся на эту генерацию (по одному на генерацию — см. фикс-раунд 1, находка 2). */
+  /** Объекты, использующие эту карту. Список для отчёта, на синтез влияет только seedActorId. */
   actorIds: readonly number[]
   /** Явный потолок разрешения вместо правила по радиусу (честный вход тянет больше текселей). */
   ceilingWidth?: number
@@ -138,42 +135,32 @@ const TEXTURES_ROOT = 'storage/images/textures/planets'
 /** Входы конвейера вне манифеста бакета; вывод — в тот же относительный каталог под `TEXTURES_ROOT`. */
 const LOCAL_TEXTURES_ROOT = 'storage/local/textures/planets'
 
+function relativeBody(name: keyof typeof reliefProfiles, actor: number, file: string): BodyGeneration {
+  return {
+    name,
+    relativeTerrain: name,
+    inputPath: `${LOCAL_TEXTURES_ROOT}/${name}/${name}_${file}`,
+    inputKind: 'elevation',
+    seedActorId: actor,
+    actorIds: name === 'mimas' ? [actor, 161] : [actor], // Надир также использует карту Мимаса.
+    ...reliefProfiles[name]
+  }
+}
+
 /**
  * Список генераций — изначально см. «Список генераций (12 уникальных карт →
  * 18 тел)» в плане арки (`docs/superpowers/plans/2026-08-16-terrain-moons-batch.md`);
  * фикс-раунд 1 (находка 2, рулинг контроллера) развёл общую карту Коррибана
  * на семь ПЕР-ТЕЛО генераций — общий бюджет 0.7% радиуса I (1740 км),
  * откалиброванный под неё height/slope, давал VII (175 км) 577% ЕЁ бюджета.
- * Пути и радиусы — константы из инвентаризации/resources.ts, БД не читается.
+ * Пути и радиусы зафиксированы здесь, диапазон уклонов берётся из Resources.
  * Земля и Явин IV собирают глобальную глубину в канале A через build:slopemaps-all.
  * У Титана локальные озёра. Им достаточно исходной карты высот и обычных RGB-уклонов.
  */
 const BODIES: readonly BodyGeneration[] = [
-  {
-    // Настоящая карта высот владельца (16384×8192, яркость = высота) — путь elevation вместо синтеза из диффуза; блочность JPEG-происхождения — σ 2.0, 41% дисперсии шире 560 км — highPassKm 600.
-    name: 'io',
-    inputPath: `${LOCAL_TEXTURES_ROOT}/io/io_elevation_16k.png`,
-    inputKind: 'elevation',
-    radiusMeters: 1_821_500,
-    seedActorId: 20,
-    actorIds: [20],
-    smoothSigmaTexels: 2.0,
-    highPassKm: 600,
-    peakPercentile: 0.999
-  },
-  {
-    // Настоящая карта высот (= ganymede_bump, корреляция 0.999) — путь elevation вместо синтеза из диффуза; пик занижен до 6000 м (реальный рельеф Ганимеда ±1-2 км, бюджет 18.4 км неправдоподобен); highPassKm 800 — половина дисперсии карты на масштабах шире 800 км (широкие светлые/тёмные пятна), без фильтра съедала бы бюджет высоты у кратеров/борозд; peakPercentile 0.999 — верхние 0.1% текселей задавали половину амплитуды нормировки, не типичный рельеф.
-    name: 'ganymede',
-    inputPath: `${LOCAL_TEXTURES_ROOT}/ganymede/ganymede_elevation_11k.png`,
-    inputKind: 'elevation',
-    radiusMeters: 2_631_200,
-    seedActorId: 22,
-    actorIds: [22],
-    smoothSigmaTexels: 1.0,
-    peakMeters: 6_000,
-    highPassKm: 800,
-    peakPercentile: 0.999
-  },
+  relativeBody('io', 20, 'elevation_16k.png'),
+  relativeBody('ganymede', 22, 'elevation_11k.png'),
+  relativeBody('callisto', 23, 'bump.jpg'),
   {
     name: 'rhea',
     inputPath: `${LOCAL_TEXTURES_ROOT}/rhea/rhea_bump.jpg`,
@@ -206,20 +193,7 @@ const BODIES: readonly BodyGeneration[] = [
     // экваториальный хребет до 13 км (~1.5 % R) — дефолт 0.7 % занижает вдвое (решение владельца)
     peakMeters: 11_000
   },
-  {
-    // Настоящая карта высот (= triton_bump, корреляция 1.0) — путь elevation вместо синтеза; сильно альбедная (80% дисперсии шире ~415 км) — highPassKm 400; пик занижен до 4000 м (реальный рельеф Тритона < 1 км, бюджет 9.5 км неправдоподобен).
-    name: 'triton',
-    inputPath: `${LOCAL_TEXTURES_ROOT}/triton/triton_elevation_16k.png`,
-    inputKind: 'elevation',
-    radiusMeters: 1_352_600,
-    seedActorId: 36,
-    actorIds: [36],
-    ceilingWidth: 8192,
-    smoothSigmaTexels: 1.5,
-    highPassKm: 400,
-    peakPercentile: 0.999,
-    peakMeters: 4_000
-  },
+  relativeBody('triton', 36, 'elevation_16k.png'),
   {
     // Настоящая карта высот (= charon_bump_16k, корреляция 1.0) — путь elevation вместо синтеза; 111 уровней яркости, ступени вдвое грубее обычного.
     name: 'charon',
@@ -321,18 +295,18 @@ const BODIES: readonly BodyGeneration[] = [
     seedActorId: 99,
     actorIds: [99]
   },
-  // Карликовые планеты пояса Койпера/рассеянного диска — вход diffuse (DEM
-  // нет), потолок разрешения 4096 у всех пяти (500–1500 км по resolutionCeiling).
+  // Карликовые планеты пояса Койпера и рассеянного диска.
   {
-    // Единственное тело батча с настоящей картой высот (16384×8192, яркость =
-    // высота): ни подложки, ни полосы — и потолок поднят до 8192 вместо 4096
-    // по радиусу, вход это оправдывает. Файл локальный, в git не хранится.
+    // Вне стереосъёмки сохраняем привязку к мозаике. Пик 4.9 км калибрует
+    // только эту подложку. Измеренные высоты в метрах не нормируются.
     name: 'pluto',
     inputPath: `${LOCAL_TEXTURES_ROOT}/pluto/pluto_elevation_16k.png`,
     inputKind: 'elevation',
     radiusMeters: 1_188_300,
     seedActorId: 14,
     actorIds: [14],
+    peakMeters: 4900,
+    smoothSigmaTexels: 1.2,
     ceilingWidth: 8192
   },
   {
@@ -355,20 +329,10 @@ const BODIES: readonly BodyGeneration[] = [
     seedActorId: 15,
     actorIds: [15]
   },
+  relativeBody('makemake', 16, 'elevation_16k.png'),
   {
-    // Настоящая карта высот владельца (16384×8192, яркость = высота) — путь elevation вместо синтеза из диффуза; независимый зернистый вход (32% энергии мельче 8 px) — σ 2.0, highPassKm 300 против крупномасштабного тренда (40% дисперсии шире ~230 км).
-    name: 'makemake',
-    inputPath: `${LOCAL_TEXTURES_ROOT}/makemake/makemake_elevation_16k.png`,
-    inputKind: 'elevation',
-    radiusMeters: 739_000,
-    seedActorId: 16,
-    actorIds: [16],
-    smoothSigmaTexels: 2.0,
-    highPassKm: 300,
-    peakPercentile: 0.999
-  },
-  {
-    // Вход зернистый (35% энергии мельче 4 px) — σ 1.5 против зерна, сильнее дефолта.
+    // У Эриды художественная адаптация Плутона. Сохраняем крупные формы
+    // и привязку к цвету, сдерживаем высоту и резкость ледяных выступов.
     name: 'eris',
     inputPath: `${LOCAL_TEXTURES_ROOT}/eris/eris_elevation_16k.png`,
     inputKind: 'elevation',
@@ -376,18 +340,10 @@ const BODIES: readonly BodyGeneration[] = [
     seedActorId: 17,
     actorIds: [17],
     ceilingWidth: 8192,
-    smoothSigmaTexels: 1.5
+    peakMeters: 4300,
+    smoothSigmaTexels: 1.65
   },
-  {
-    // Настоящая карта высот владельца (16384×8192, яркость = высота) — путь elevation вместо синтеза из диффуза; зернистый вход (51% энергии мельче 8 px) — σ 2.0 против зерна.
-    name: 'sedna',
-    inputPath: `${LOCAL_TEXTURES_ROOT}/sedna/sedna_elevation_16k.png`,
-    inputKind: 'elevation',
-    radiusMeters: 800_000,
-    seedActorId: 18,
-    actorIds: [18],
-    smoothSigmaTexels: 2.0
-  },
+  relativeBody('sedna', 18, 'elevation_16k.png'),
   // Арка terrain-standardization (Task 1) — финальные 19 твёрдых тел без DEM:
   // луны Сатурна/Урана, оставшиеся тела Звёздных Войн и безымянные планеты.
   // Радиусы/входы/потолки — таблица плана арки; потолок у всех, кроме
@@ -395,20 +351,7 @@ const BODIES: readonly BodyGeneration[] = [
   // (не форсируется отдельно). Мимас/Тефия/Гуермесса/Ченини — источники не
   // делятся нацело на потолок, тянут нецелый скейл в `boxDownsampleGreyscale`
   // (обобщён под area-average с дробным перекрытием, см. `batchBodyRules.ts`).
-  {
-    name: 'mimas',
-    inputPath: `${LOCAL_TEXTURES_ROOT}/mimas/mimas_bump.jpg`,
-    inputKind: 'elevation',
-    radiusMeters: 198_800,
-    seedActorId: 24,
-    actorIds: [24],
-    ceilingWidth: 4096,
-    smoothSigmaTexels: 1.5,
-    highPassKm: 80,
-    peakPercentile: 0.999,
-    // Гершель: стенки 5 км, горка 6 км — рельеф ~3 % R, дефолт 0.7 % врёт (решение владельца)
-    peakMeters: 6_000
-  },
+  relativeBody('mimas', 24, 'bump.jpg'),
   {
     name: 'tethys',
     inputPath: `${LOCAL_TEXTURES_ROOT}/tethys/tethys_bump.jpg`,
@@ -593,7 +536,8 @@ interface ReportRow {
   amplitudeMeters: number
   rmsTan: number
   peakMeters: number
-  budgetMeters: number
+  /** Только для входов с автоматической калибровкой по RMS. */
+  budgetMeters: number | null
   minMeters: number
   maxMeters: number
   /** Отчётный флаг: пик-рескейл (peakClamped) ИЛИ подгонка амплитуды упёрлась в потолок бюджета (amplitudeClamped) — любой из двух означает, что число в колонке «RMS(tan)» не свободная подгонка к цели. */
@@ -614,52 +558,14 @@ function peakMetersOf(map: HeightMapData): number {
   return Math.max(Math.abs(map.minMeters), Math.abs(map.maxMeters))
 }
 
-/** Отображаемый «путь» входа в отчёте/логе: физический файл, либо `procedural://<seedActorId>` (нет физического источника у `procedural`, ключ по конвенции `ProceduralSurfaceGenerator.ts`). */
+function plutoDemPath(): string {
+  return argument('pluto-dem') ?? `${LOCAL_TEXTURES_ROOT}/pluto/${PLUTO_DEM_NAME}.gz`
+}
+
+/** Источники растра или ключ процедурного генератора для отчёта. */
 function inputLabel(body: BodyGeneration): string {
+  if (body.name === 'pluto') return `${body.inputPath} + ${plutoDemPath()}`
   return body.inputPath ?? `procedural://${body.seedActorId}`
-}
-
-/**
- * Вход → яркость [0..1] в целевом (даунсемпленном) разрешении. 2:1 проверяется
- * до ресемпла — источник должен быть честной эквиректангулярной картой.
- * Ресемпл (`boxDownsampleGreyscale`) — только если целевая ширина меньше
- * исходной (без апсемпла).
- */
-async function loadDownsampledGreyscale(
-  inputPath: string,
-  ceilingWidth: number
-): Promise<{ width: number; height: number; luminance: Float64Array }> {
-  const metadata = await sharp(inputPath, { limitInputPixels: false }).metadata()
-  const sourceWidth = metadata.width
-  const sourceHeight = metadata.height
-
-  if (!sourceWidth || !sourceHeight) {
-    throw new Error(`Не удалось прочитать размеры входа: ${inputPath}`)
-  }
-  if (sourceWidth !== 2 * sourceHeight) {
-    throw new Error(`Вход должен быть 2:1 (ширина=2×высота), получено ${sourceWidth}×${sourceHeight}: ${inputPath}`)
-  }
-
-  const width = Math.min(sourceWidth, ceilingWidth)
-  const height = width / 2
-
-  const { data } = await sharp(inputPath, { limitInputPixels: false })
-    .greyscale()
-    .raw()
-    .toBuffer({ resolveWithObject: true })
-
-  const luminance =
-    width < sourceWidth ? boxDownsampleGreyscale(data, sourceWidth, sourceHeight, width, height) : normalizeBytes(data)
-
-  return { width, height, luminance }
-}
-
-/** Байты [0..255] → яркость [0..1], без ресемпла. */
-function normalizeBytes(data: Buffer): Float64Array {
-  const out = new Float64Array(data.length)
-  for (let i = 0; i < out.length; i++) out[i] = data[i] / 255
-
-  return out
 }
 
 // measureRmsTan и synthesizeHeightAndSlope (синтез поля высот → нормировка →
@@ -683,12 +589,10 @@ interface BodyField {
 }
 
 /**
- * Вход `elevation`: карта высот честная, поэтому ни автокалибровки по RMS, ни
- * пост-коррекции по пику (`peakClamped`/`amplitudeClamped` этого пути всегда
- * `false` — иной кламп, см. ниже) — амплитуда равна `peakMeters` по
- * построению (`buildElevationHeightField` нормирует пик ровно на него —
- * бюджет тела по умолчанию, либо явная ручка `body.peakMeters`, см.
- * `elevationPeakMeters`), а RMS(tan) — отчётная величина, а не цель подгонки.
+ * Для входа `elevation` нормируем относительные высоты растра по `peakMeters`.
+ * На Плутоне поверх него добавляем измеренные высоты в метрах, на Мимасе
+ * уточняем глубину Гершеля. Амплитуда относится к исходному растру,
+ * пик и RMS(tan) в отчёте — к готовой карте.
  *
  * `body.highPassKm` (км волны) переводится в тексели экватора той же
  * формулой, что и края band-фильтра bump-входа (`equatorTexelMeters` —
@@ -698,31 +602,42 @@ interface BodyField {
  * `buildElevationHeightField` сама клампит превышение в ±`peakMeters`
  * (внутренний кламп функции, НЕ `peakClamped` этой генерации).
  */
-function elevationField(
+async function elevationField(
   body: BodyGeneration,
   luminance: Float64Array,
   width: number,
   height: number,
   peakMeters: number
-): BodyField {
+): Promise<BodyField> {
   const smoothSigmaTexels = elevationSmoothSigmaTexels(ELEVATION_SMOOTH_SIGMA_TEXELS, body.smoothSigmaTexels)
   const equatorTexelMeters = (2 * Math.PI * body.radiusMeters) / width
   const highPassSigmaTexels = elevationHighPassSigmaTexels(equatorTexelMeters, body.highPassKm)
   const peakPercentile = elevationPeakPercentile(body.peakPercentile)
 
-  // { cavity: false }: полость B пересчитывается единственным финальным
-  // проходом ниже, здесь она была бы чистой потерей времени (как и в калибровке).
-  const result = synthesizeElevationHeightAndSlope(
-    luminance,
-    width,
-    height,
-    body.radiusMeters,
+  const field = buildElevationHeightField(luminance, {
+    widthTexels: width,
+    heightTexels: height,
     peakMeters,
     smoothSigmaTexels,
     highPassSigmaTexels,
-    peakPercentile,
-    { cavity: false }
-  )
+    peakPercentile
+  })
+  let heights = field.heights
+  if (body.name === 'pluto') {
+    const file = plutoDemPath()
+    const source = await readFile(file)
+    const stereo = decodePlutoStereo(file.endsWith('.gz') ? gunzipSync(source) : source, width, height)
+    heights = combinePlutoHeights(heights, stereo, width, height)
+  } else if (body.relativeTerrain) {
+    heights = calibrateRelativeTerrain(body.relativeTerrain, heights, width, height, equatorTexelMeters)
+  } else if (body.name === 'eris') {
+    taperPolarRows(heights, width, height, 9000 / equatorTexelMeters)
+  }
+  const { minMeters, maxMeters } = body.relativeTerrain || body.name === 'pluto' || body.name === 'eris'
+    ? rangeOf(heights)
+    : field
+  // Полость пересчитывается единственным финальным проходом в generateBody.
+  const result = assembleSlope(heights, minMeters, maxMeters, width, height, body.radiusMeters, { cavity: false })
 
   return {
     map: result.map,
@@ -926,7 +841,7 @@ async function generateBody(body: BodyGeneration, outDir: string | undefined): P
 
   const field =
     body.inputKind === 'elevation'
-      ? elevationField(body, luminance, width, height, elevationPeakMeters(body.radiusMeters, body.peakMeters))
+      ? await elevationField(body, luminance, width, height, elevationPeakMeters(body.radiusMeters, body.peakMeters))
       : body.inputKind === 'procedural'
         ? proceduralHeightField(body, luminance, width, height, elevationPeakMeters(body.radiusMeters, body.peakMeters))
         : calibratedField(body, luminance, width, height, maxHeightBudgetMeters)
@@ -963,7 +878,7 @@ async function generateBody(body: BodyGeneration, outDir: string | undefined): P
     amplitudeMeters: field.amplitudeMeters,
     rmsTan: field.rmsTan,
     peakMeters: field.peakMeters,
-    budgetMeters: maxHeightBudgetMeters,
+    budgetMeters: body.inputKind === 'bump' || body.inputKind === 'diffuse' ? maxHeightBudgetMeters : null,
     minMeters: field.map.minMeters,
     maxMeters: field.map.maxMeters,
     clamped: field.peakClamped || field.amplitudeClamped,
@@ -987,6 +902,8 @@ async function run(): Promise<void> {
     process.exit(1)
   }
 
+  // Проверяем новый обязательный вход до перезаписи карт остальных тел.
+  if (selected.some(body => body.name === 'pluto')) await access(plutoDemPath())
   const rows: ReportRow[] = []
 
   for (const body of selected) {
@@ -997,7 +914,8 @@ async function run(): Promise<void> {
     console.log(
       `  ${row.width}×${row.height} (вход ${row.inputKind}), амплитуда ${row.amplitudeMeters.toFixed(0)} м (${row.iterations} прогонов калибровки` +
         `${row.peakClamped ? ' + рескейл под пик' : ''}), RMS(tan) ${row.rmsTan.toFixed(4)}, ` +
-        `пик ${row.peakMeters.toFixed(0)} м / бюджет ${row.budgetMeters.toFixed(0)} м` +
+        `пик ${row.peakMeters.toFixed(0)} м` +
+        (row.budgetMeters === null ? '' : ` / бюджет ${row.budgetMeters.toFixed(0)} м`) +
         `${row.peakClamped ? ' [КЛАМП: пик поля превышал бюджет — bump и подложка рескейлены]' : ''}` +
         `${row.amplitudeClamped ? ' [АМПЛИТУДА НА ПОТОЛКЕ: RMS цель недостигнута, подгонка упёрлась в бюджет]' : ''}, ` +
         `высоты ${row.minMeters.toFixed(0)}..${row.maxMeters.toFixed(0)} м`
@@ -1014,7 +932,7 @@ async function run(): Promise<void> {
       'амплитуда, м': Math.round(row.amplitudeMeters),
       'RMS(tan)': row.rmsTan.toFixed(4),
       'пик, м': Math.round(row.peakMeters),
-      'бюджет, м': Math.round(row.budgetMeters),
+      'бюджет, м': row.budgetMeters === null ? '—' : Math.round(row.budgetMeters),
       'высоты, м': `${row.minMeters.toFixed(0)}..${row.maxMeters.toFixed(0)}`,
       'height, МиБ': (row.heightBytes / (1024 * 1024)).toFixed(2),
       'slope VRAM, МиБ': row.slopeVramMiB.toFixed(2),

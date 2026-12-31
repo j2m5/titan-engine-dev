@@ -13,6 +13,9 @@ export const LANDFORM_ID = {
   'ice-pits': 10
 } as const
 
+/** Periods in mesh cells for the aeolian, volcanic and eroded profiles. */
+export const LANDFORM_BAND_CELLS = [32, 13, 6.6] as const
+
 export type Landform = keyof typeof LANDFORM_ID
 export type IceLandform = Extract<Landform, `ice-${string}`>
 
@@ -26,20 +29,41 @@ export function isIceLandform(profile: Landform): profile is IceLandform {
 
 /** Catalog IDs refer to the owner of the rendering data. A cloned object may
  * have a different instance ID, and some worlds share a DEM but not its age. */
+export const ICE_WORLD = {
+  PLUTO: 14,
+  MAKEMAKE: 16,
+  EUROPA: 21,
+  GANYMEDE: 22,
+  CALLISTO: 23,
+  ENCELADUS: 25,
+  TETHYS: 26,
+  DIONE: 27,
+  RHEA: 28,
+  MIRANDA: 31,
+  ARIEL: 32,
+  TITANIA: 34,
+  OBERON: 35,
+  TRITON: 36,
+  CHARON: 37
+} as const
+
 export const ICE_SURFACES: Readonly<Partial<Record<number, IceLandform>>> = {
-  14: 'ice-plains', // Pluto
-  16: 'ice-plains', // Makemake
+  [ICE_WORLD.PLUTO]: 'ice-plains',
+  [ICE_WORLD.MAKEMAKE]: 'ice-plains',
   17: 'ice-plains', // Eris
-  21: 'ice-ridges', // Europa
-  22: 'ice-grooves', // Ganymede
-  25: 'ice-faults', // Enceladus
-  26: 'ice-faults', // Tethys
-  27: 'ice-faults', // Dione
-  31: 'ice-grooves', // Miranda
-  32: 'ice-faults', // Ariel
-  34: 'ice-faults', // Titania
-  36: 'ice-pits', // Triton
-  37: 'ice-faults', // Charon
+  [ICE_WORLD.EUROPA]: 'ice-ridges',
+  [ICE_WORLD.GANYMEDE]: 'ice-grooves',
+  [ICE_WORLD.CALLISTO]: 'ice-craters',
+  [ICE_WORLD.ENCELADUS]: 'ice-faults',
+  [ICE_WORLD.TETHYS]: 'ice-faults',
+  [ICE_WORLD.DIONE]: 'ice-faults',
+  [ICE_WORLD.RHEA]: 'ice-craters',
+  [ICE_WORLD.MIRANDA]: 'ice-grooves',
+  [ICE_WORLD.ARIEL]: 'ice-faults',
+  [ICE_WORLD.TITANIA]: 'ice-faults',
+  [ICE_WORLD.OBERON]: 'ice-craters',
+  [ICE_WORLD.TRITON]: 'ice-pits',
+  [ICE_WORLD.CHARON]: 'ice-faults',
   69: 'ice-grooves', // Ohann II
   151: 'ice-grooves', // Vesper
   153: 'ice-faults', // Nacre

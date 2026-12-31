@@ -233,7 +233,7 @@ describe('TerrainDetail: хук в терраформной ветке шабл�
     // готовый diffuseSample — и уже он домножается на albedoMul (альбедо
     // поверхности общее для обеих веток; окклюзия входит в ламберт).
     const dayColorIdx = frag.indexOf('vec3 surfaceAlbedo = diffuseSample * albedoMul;')
-    const sampleIdx = frag.indexOf('vec3 diffuseSample = texture2D(diffuseMap, uv).rgb;')
+    const sampleIdx = frag.indexOf('vec3 diffuseSample = texture2D(diffuseMap, diffuseUv).rgb;')
     expect(sampleIdx).toBeGreaterThan(-1)
     expect(dayColorIdx).toBeGreaterThan(sampleIdx)
   })
@@ -323,13 +323,13 @@ describe('TerrainMaterial: терраформный детальный слой'
     const material = new TerrainMaterial(moon())
     material.updateMaterial()
 
-    // Ручки Луны (storage/database/renderingObjects.ts): 40м / 7м период
-    expect(material.uniforms.uDetailScale.value).toBeCloseTo(1 / toThreeJSUnits(40 / 1000), 10)
-    expect(material.uniforms.uDetailScale2.value).toBeCloseTo(1 / toThreeJSUnits(7 / 1000), 10)
-    expect(material.uniforms.uDetailNormalScale.value).toBe(1)
-    expect(material.uniforms.uDetailSaturation.value).toBeCloseTo(0.15, 10)
+    // Ручки Луны (storage/database/renderingObjects.ts): 20м / 3.5м период
+    expect(material.uniforms.uDetailScale.value).toBeCloseTo(1 / toThreeJSUnits(20 / 1000), 10)
+    expect(material.uniforms.uDetailScale2.value).toBeCloseTo(1 / toThreeJSUnits(3.5 / 1000), 10)
+    expect(material.uniforms.uDetailNormalScale.value).toBe(0.65)
+    expect(material.uniforms.uDetailSaturation.value).toBeCloseTo(0.06, 10)
     expect(material.uniforms.uDetailBrightness.value).toBe(1)
-    expect(material.uniforms.uDetailAoInfluence.value).toBeCloseTo(0.5, 10)
+    expect(material.uniforms.uDetailAoInfluence.value).toBeCloseTo(0.32, 10)
   })
 
   it('fade доезжает в юниформ vec4 (start = 0.4×end, конец из detailFadeMeters/detailFade2Meters) — ручки Луны 30000/5000 м', () => {

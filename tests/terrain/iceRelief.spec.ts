@@ -2,7 +2,7 @@ import { Vector3 } from 'three'
 import { describe, it, expect } from 'vitest'
 import { Actor } from '@/core/models/Actor'
 import { BEDROCK_STEP_RADIANS } from '@/core/terrain/cubeSphere'
-import { IceRelief } from '@/core/terrain/iceRelief'
+import { IceRelief, iceRegion } from '@/core/terrain/iceRelief'
 import { LandformField, impactSeeds, landformAxis } from '@/core/terrain/landformField'
 import { midbandParamsOf } from '@/core/terrain/midbandParams'
 import type { IceLandform } from '@/core/terrain/landformProfiles'
@@ -126,6 +126,61 @@ describe('ice landforms in the shared physical surface', () => {
     }
   )
 
+  it('applies regional terrain only to its own body and ice history', () => {
+    expect(iceRegion('ice-faults', 25)).not.toBe(0)
+    expect(iceRegion('ice-faults', 37)).not.toBe(iceRegion('ice-faults', 25))
+    expect(iceRegion('ice-faults', 153)).toBe(0)
+    expect(iceRegion('ice-pits', 25)).toBe(0)
+    expect(iceRegion('ice-plains', 17)).toBe(0)
+  })
+
+  it('attenuates the same two families of grooves over the old dark crust of Ganymede', () => {
+    const mapped = new IceRelief('ice-grooves', 22)
+    const control = new IceRelief('ice-grooves', 69)
+    const seeds = impactSeeds(22)
+    const d = new Vector3(), g = new Vector3()
+    // Hold the groove axes, spacing, seeds and map slope fixed. Compare
+    // energy in the physical surface against the unmasked profile.
+    for (const band of [0, 1]) {
+      const k = 1 / (BEDROCK_STEP_RADIANS * mapped.bands[band][0])
+      const axis = landformAxis(22, band)
+      const ratio = (lat: number, lon: number) => {
+        let local = 0, unmasked = 0
+        for (let i = 0; i < 2048; ++i) {
+          const phi = (lat + 1.8 * Math.sin(2.4 * i)) * Math.PI / 180
+          const lambda = (lon - 2 + i / 512) * Math.PI / 180
+          d.set(-Math.cos(phi) * Math.cos(lambda), Math.sin(phi), Math.cos(phi) * Math.sin(lambda))
+          local += mapped.sample(d, band, k, seeds[band], seeds[2], axis, g) ** 2
+          unmasked += control.sample(d, band, k, seeds[band], seeds[2], axis, g) ** 2
+        }
+        expect(unmasked).toBeGreaterThan(0)
+        return Math.sqrt(local / unmasked)
+      }
+      expect(ratio(60.7, 61.14)).toBeCloseTo(1, 5)
+      expect(ratio(36, 40)).toBeLessThan(0.2)
+      expect(ratio(11, 269)).toBeLessThan(0.12)
+      expect(ratio(16, 307)).toBeGreaterThan(0.5)
+    }
+  })
+
+  it('concentrates fault relief near the south pole of Enceladus and in Charon’s canyon belt', () => {
+    function roughness(id: number, lat: number) {
+      const relief = new IceRelief('ice-faults', id)
+      const seeds = impactSeeds(id), axis = landformAxis(id)
+      const k = 1 / (BEDROCK_STEP_RADIANS * relief.bands[0][0])
+      const g = new Vector3(), d = new Vector3()
+      let sum = 0
+      for (let i = 0; i < 8192; ++i) {
+        const a = i * 2.399963, b = (lat + 6 * (2 * i / 8192 - 1)) * Math.PI / 180
+        d.set(Math.cos(a) * Math.cos(b), Math.sin(b), Math.sin(a) * Math.cos(b))
+        sum += Math.abs(relief.sample(d, 0, k, seeds[0], seeds[2], axis, g))
+      }
+      return sum / 8192
+    }
+    expect(roughness(25, -78)).toBeGreaterThan(4 * roughness(25, 0))
+    expect(roughness(37, 0)).toBeGreaterThan(4 * roughness(37, -48))
+  })
+
   it('splits the plates at Conamara without copying that landmark onto Veyra', () => {
     const europa = new IceRelief('ice-ridges', 21)
     const veyra = new IceRelief('ice-ridges', 156)
@@ -149,6 +204,29 @@ describe('ice landforms in the shared physical surface', () => {
     expect(delta(87.3)).toBeGreaterThan(10)
     expect(delta(81)).toBe(0)
     expect(delta(-87.3)).toBe(0)
+  })
+
+  it('keeps low relief across Conamara’s floes between the steep broken edges', () => {
+    const ice = new IceRelief('ice-ridges', 21)
+    const axis = landformAxis(21, 1)
+    const seeds = impactSeeds(21)
+    const k = 1 / (BEDROCK_STEP_RADIANS * ice.bands[1][0])
+    let gentle = 0, edges = 0, peak = 0
+    const d = new Vector3(), g = new Vector3()
+    // 38 km across. A grid of level polygons only has appreciable slopes at the seams.
+    for (let i = 0; i < 4096; ++i) {
+      const lat = (9.7 + 1.4 * (Math.floor(i / 64) / 64 - 0.5)) * Math.PI / 180
+      const lon = (87.3 + 1.4 * ((i % 64) / 64 - 0.5)) * Math.PI / 180
+      d.set(-Math.cos(lon) * Math.cos(lat), Math.sin(lat), Math.sin(lon) * Math.cos(lat))
+      const h = ice.sample(d, 1, k, seeds[1], seeds[2], axis, g)
+      peak = Math.max(peak, Math.abs(h))
+      const slope = g.addScaledVector(d, -d.dot(g)).length()
+      if (slope > 0.007 && slope < 0.08) gentle++
+      if (slope >= 0.08) edges++
+    }
+    expect(gentle / 4096).toBeGreaterThan(0.33)
+    expect(edges / 4096).toBeGreaterThan(0.03)
+    expect(peak).toBeLessThan(ice.bands[1][2])
   })
 
   it('breaks Sputnik’s margin into steep-edged slabs without roughening its floor', () => {
@@ -177,8 +255,19 @@ describe('ice landforms in the shared physical surface', () => {
 
   it.each([
     { profile: 'ice-ridges', id: 21, lat: 9.7, lon: 86.0 },
-    { profile: 'ice-plains', id: 14, lat: 14, lon: 160.4 }
-  ] as const)('matches both tangent slopes through the regional slab blend for $profile', ({ profile, id, lat, lon }) => {
+    { profile: 'ice-plains', id: 14, lat: 14, lon: 160.4 },
+    { profile: 'ice-plains', id: 16, lat: 34, lon: -26 },
+    { profile: 'ice-pits', id: 36, lat: -20, lon: 278 },
+    { profile: 'ice-faults', id: 25, lat: -69, lon: 218 },
+    { profile: 'ice-faults', id: 26, lat: -7, lon: 159 },
+    { profile: 'ice-faults', id: 27, lat: -8, lon: 240 },
+    { profile: 'ice-faults', id: 32, lat: -32, lon: 150 },
+    { profile: 'ice-faults', id: 34, lat: -24, lon: 155 },
+    { profile: 'ice-faults', id: 37, lat: 11, lon: 83 },
+    { profile: 'ice-faults', id: 37, lat: 15, lon: 128 },
+    { profile: 'ice-grooves', id: 22, lat: 41, lon: 63 },
+    { profile: 'ice-grooves', id: 31, lat: -19, lon: 165 }
+  ] as const)('matches both tangent slopes through the regional blend for $profile on $id', ({ profile, id, lat, lon }) => {
     const relief = new IceRelief(profile, id)
     const axis = landformAxis(id, 1)
     const seeds = impactSeeds(id)

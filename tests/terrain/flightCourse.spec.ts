@@ -130,7 +130,17 @@ describe('Interactive terrain flight', () => {
     ['pluto/sputnik', 19.51, 178.69],
     ['mimas/herschel', -1.38, 68.24],
     ['umbriel/ring', 4.43, -92.78],
-    ['europa/conamara', 9.7, 87.3]
+    ['europa/conamara', 9.7, 87.3],
+    ['mercury/pit', -77.89, -71.52],
+    ['mercury/north', 87.74, 34.26],
+    ['venus/maxwell', 64.8, -179.2],
+    ['earth/everest', 27.98, -93.08],
+    ['ceres/ahuna', -10.42, -43.9],
+    ['ceres/occator', 19.82, -120.68],
+    ['io/peak', -38.34, -94.42],
+    ['mimas/peak', -1.2, 62.97],
+    ['callisto/asgard', 31, 40.5],
+    ['triton/terrain', -19.4, -81.67]
   ] as const)('aims %s at the landmark in the local map\'s east-positive coordinates', (id, lat, lon) => {
     const route = routes.find((r) => r.id === id)!
     expect(route).toBeDefined()
@@ -138,6 +148,21 @@ describe('Interactive terrain flight', () => {
     const n = target.normalize()
     expect(Math.asin(n.y) * 180 / Math.PI).toBeCloseTo(lat, 6)
     expect(Math.atan2(n.z, -n.x) * 180 / Math.PI).toBeCloseTo(lon, 6)
+  })
+
+  it.each([
+    ['earth/pass', 1100, 9],
+    ['venus/low', 650, 14],
+    ['venus/ground', 11, 12],
+    ['venus/cliff', 65, 15],
+    ['ceres/low', 475, 10],
+    ['ceres/ground', 13, 12],
+    ['ceres/cliff', 100, 30]
+  ] as const)('replays the audit framing on %s', (id, height, pitch) => {
+    const view = routes.find(r => r.id === id)!
+    expect(view, id).toBeDefined()
+    expect(view.pitch).toBe(pitch)
+    expect(altitude(coursePose(view, ground).eye)).toBeCloseTo(height, 4)
   })
 
   it('uses the same east-positive convention as the DEM transects', () => {
@@ -162,7 +187,11 @@ describe('Interactive terrain flight', () => {
     }
   })
 
-  it.each(['mars', 'moon', 'io', 'mercury'])('descends smoothly on %s and stays above the ground', (key) => {
+  it.each(['mars', 'moon', 'io', 'mercury', 'venus', 'ceres'])('descends smoothly on %s and stays above the ground', (key) => {
+    for (const site of ['low', 'ground', 'cliff']) {
+      const id = key + '/' + site
+      expect(routes.find(r => r.id === id)?.body.toLowerCase(), id).toBe(key)
+    }
     const orbit = routes.find((r) => r.id === key + '/descent')!
     let previous = 85001
     for (let frame = 0; frame <= 600; frame++) {

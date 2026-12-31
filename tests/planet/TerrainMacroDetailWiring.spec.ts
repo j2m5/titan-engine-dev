@@ -35,7 +35,7 @@ describe('TerrainShaderTemplate: средняя полоса детали в т�
   it('вызов стоит после USE_CAVITY и до applyTerrainDetail, в терраформной ветке', () => {
     const cavity = frag.indexOf('#ifdef USE_CAVITY')
     const call = frag.indexOf(
-      'applyTerrainMacroDetail(nLocal, albedoMul, occlusion, terraceShadow, dirLocal, eastLocal, sunLocal, macroSlope, length(macroMapSlope), macroCavity, uv, length(vViewPosition));'
+      'applyTerrainMacroDetail(nLocal, albedoMul, occlusion, terraceShadow, dirLocal, eastLocal, sunLocal, macroSlope, length(macroMapSlope), macroCavity, diffuseUv, length(vViewPosition));'
     )
     const detail = frag.indexOf(
       'applyTerrainDetail(nLocal, albedoMul, occlusion, vDetailPos, vDetailPos2, length(vViewPosition), terrainSlopeTan, talusCoverage, terrainRoughness);'
@@ -152,7 +152,7 @@ describe('TerrainShader: ручки средней полосы', () => {
   })
 
   it('юниформы форм склона: дефолты у тела без ручек', () => {
-    const shader = new TerrainShader(Actor.find(19)!) // Луна: ручек форм в data нет
+    const shader = new TerrainShader(Actor.find(5)!) // У Меркурия нет переопределений форм склона
     expect(shader.uniforms.uMacroStreakStrength.value).toBe(0.6)
     expect(shader.uniforms.uMacroStreakPeriodUnits.value).toBeCloseTo(toThreeJSUnits(0.8), 12)
     expect(shader.uniforms.uMacroStructureSlope.value.x).toBe(0.2)

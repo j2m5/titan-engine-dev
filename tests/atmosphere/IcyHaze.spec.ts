@@ -19,8 +19,8 @@ function hazeOf(bodyId: number): AtmosphereConfig {
 
 describe('Дымка ледяных миров', () => {
   it.each([
-    { name: 'Pluto', id: 14, au: 39.4892, floor: -9137.83, surface: 'ice-plains' },
-    { name: 'Triton', id: 36, au: 30.0723, floor: -5176.61, surface: 'ice-pits' }
+    { name: 'Pluto', id: 14, au: 39.4892, floor: -4095.29, surface: 'ice-plains' },
+    { name: 'Triton', id: 36, au: 30.0723, floor: -752.20, surface: 'ice-pits' }
   ])('$name — прозрачный столб над рельефом и угловой размер далёкого Солнца', ({ id, au, floor, surface }) => {
     const config = hazeOf(id)
     const radius = PhysicalObjects.find(p => p.actorId === id)!.radius

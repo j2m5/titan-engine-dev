@@ -24,6 +24,7 @@ export const planetSurfaceDefaultUniforms = {
   uDiscStorm: new Uniform(new Vector3()),
   uDiscVortex: new Uniform(new Vector4(0, 0, 0, 0)),
   diffuseMap: new Uniform(null),
+  uDiffuseCorrection: new Uniform(new Vector3()),
   nightMap: new Uniform(null),
   emission: new Uniform(1),
   uNightThreshold: new Uniform(0.06),
@@ -108,6 +109,7 @@ export const planetSurfaceFragmentPars = `
     ${ShaderChunk['logdepthbuf_pars_fragment']}
 
     uniform sampler2D diffuseMap;
+    uniform vec3 uDiffuseCorrection;
     uniform sampler2D nightMap;
     uniform float emission;
     uniform float uNightThreshold;
@@ -144,17 +146,39 @@ export const planetSurfaceFragmentPars = `
 `
 
 export const planetSurfaceDiffuse = `
+      // RepeatWrapping leaves screen derivatives continuous across the shifted meridian.
+      vec2 diffuseUv = uv + vec2(uDiffuseCorrection.x, 0.0);
       #if defined(VENUS_CLOUD_TOPS) && defined(SCENE_CLOUD_NEAR)
         // Linear mean of resource 22. Leave terrain relief, AO and shadowing intact.
         vec3 diffuseSample = vec3(0.71247, 0.50645, 0.23394);
       #else
-        vec3 diffuseSample = texture2D(diffuseMap, uv).rgb;
+        vec3 diffuseSample = texture2D(diffuseMap, diffuseUv).rgb;
+        // Mercury's mosaic contains long black shadows at the poles.
+        // Fade towards the regional albedo from 78° to 87° and let the
+        // live terrain cast shadows. At the pole use one longitude-independent tone.
+        float poleDegrees = 180.0 * min(uv.y, 1.0 - uv.y);
+        if (uDiffuseCorrection.z > 0.0 && poleDegrees < 12.0) {
+          float cap = 1.0 - smoothstep(3.0, 12.0, poleDegrees);
+          float lod = log2(float(textureSize(diffuseMap, 0).x)) - min(2.0, poleDegrees);
+          vec3 tone = textureLod(diffuseMap, diffuseUv, max(0.0, lod)).rgb;
+          diffuseSample = mix(diffuseSample, tone, cap * uDiffuseCorrection.z);
+        }
+        if (uDiffuseCorrection.y > 0.0) {
+          // Lift only local dark outliers on the two artistic mosaics.
+          // Keep the broad regional colours and fade at orbital pixel sizes.
+          float size = float(textureSize(diffuseMap, 0).x);
+          float detail = 1.0 - smoothstep(0.001, 0.004, max(length(dFdx(diffuseUv)), length(dFdy(diffuseUv))));
+          vec3 surround = textureLod(diffuseMap, diffuseUv, max(0.0, log2(size / 256.0))).rgb;
+          const vec3 lum = vec3(0.2126, 0.7152, 0.0722);
+          float dark = 1.0 - dot(diffuseSample, lum) / max(dot(surround, lum), 0.001);
+          diffuseSample = mix(diffuseSample, surround, uDiffuseCorrection.y * detail * smoothstep(0.0, 0.66, dark));
+        }
       #endif
       #ifdef USE_DISC_MATERIAL
         float discWeight = smoothstep(1.13, 2.15, vDiscDistance / max(uBodyRadiusUnits, 1e-9));
         vec3 discDir = normalize(vLocalDir);
         float discPixel = max(length(dFdx(discDir)), length(dFdy(discDir)));
-        diffuseSample = discAlbedo(diffuseSample, uv, discPixel, discWeight);
+        diffuseSample = discAlbedo(diffuseSample, diffuseUv, discPixel, discWeight);
       #endif
 `
 
