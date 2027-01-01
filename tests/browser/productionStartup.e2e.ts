@@ -47,6 +47,25 @@ for (const [lab, budget] of [['cloud-lab', 1_150_000], ['earth-cloud-lab', 1_500
     try {
       await page.goto(new URL(`${lab}.html`, appURL).href, { waitUntil: 'domcontentloaded' })
       await expect(page.locator(`#${lab} [data-view="orbit"]`)).toHaveCount(1)
+      const panel = page.locator('.cloud-panel.titan-container')
+      await expect(panel.locator('.titan-button[data-view]')).toHaveCount(5)
+      await expect(panel.locator('#sun-angle.titan-slider')).toHaveAttribute('aria-valuetext', '35°')
+      await expect(panel.locator('#clouds-enabled.titan-toggle-input')).toHaveCount(1)
+      await expect(panel.locator('.titan-select')).toHaveCount(lab === 'cloud-lab' ? 1 : 2)
+      await page.evaluate(() => document.fonts.ready)
+      for (const [width, height] of [[320, 480], [640, 320]]) {
+        await page.setViewportSize({ width, height })
+        const layout = await panel.evaluate(el => {
+          const controls = el.querySelector('.cloud-scroll')!.getBoundingClientRect()
+          const views = el.querySelector('.view-buttons')!.getBoundingClientRect()
+          const rect = el.getBoundingClientRect()
+          return {
+            visible: views.bottom <= controls.bottom && views.right <= controls.right,
+            centreFree: rect.right <= innerWidth / 2 || rect.bottom <= innerHeight / 2
+          }
+        })
+        expect(layout).toEqual({ visible: true, centreFree: true })
+      }
       const loaded = await scripts.take()
       expect(loaded.length).toBeGreaterThan(0)
       expect(loaded.reduce((sum, script) => sum + script.bytes, 0)).toBeLessThan(budget)
@@ -103,7 +122,9 @@ test('production home loads without the simulation and requests it only on Run',
     const runtimeRequest = page.waitForRequest(request => /simulationRuntime-.*\.js/.test(request.url()))
     await page.getByRole('button', { name: 'Run Solar system', exact: true }).click()
     await runtimeRequest
-    await expect(page.locator('.loading-screen')).toBeVisible()
+    const loading = page.locator('.loading-screen')
+    await expect(loading.getByRole('progressbar', { name: 'Loading scenario' })).toBeInViewport({ ratio: 1 })
+    await expect(loading.locator('.titan-container, .corner')).toHaveCount(0)
     await expect.poll(contextCount, { timeout: 30_000 }).toBeGreaterThan(0)
     // At this point the dynamic import and all its static dependencies have executed.
     const runtime = await scripts.take()

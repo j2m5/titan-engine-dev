@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const state = vi.hoisted(() => ({
   loads: [] as { resolve: (value: unknown) => void }[],
-  labs: [] as { dispose: ReturnType<typeof vi.fn>; setView: ReturnType<typeof vi.fn> }[]
+  labs: [] as { dispose: ReturnType<typeof vi.fn>; setView: ReturnType<typeof vi.fn>; setSunAngle: ReturnType<typeof vi.fn> }[]
 }))
 vi.mock('@/labs/earth-clouds/earthAssets', () => ({
   loadEarthTextures: () => new Promise((resolve) => state.loads.push({ resolve }))
@@ -11,6 +11,7 @@ vi.mock('@/labs/earth-clouds/EarthCloudLab', () => ({
     canvas = document.createElement('canvas')
     dispose = vi.fn(() => this.canvas.remove())
     setView = vi.fn()
+    setSunAngle = vi.fn()
     constructor(container: HTMLElement) {
       container.append(this.canvas)
       state.labs.push(this)
@@ -61,6 +62,25 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 describe('Earth page lifecycle', () => {
+  it('keeps TitanUI controls disabled until ready, then synchronizes the Sun readout and track', async () => {
+    const sun = document.querySelector<HTMLInputElement>('.titan-slider#sun-angle')
+    expect(sun?.disabled).toBe(true)
+    expect(document.querySelectorAll('.titan-button[data-view]')).toHaveLength(5)
+    expect(document.querySelectorAll('.titan-select')).toHaveLength(2)
+    expect(document.querySelector('.titan-toggle-input:checked')).not.toBeNull()
+    state.loads[0].resolve({ dispose: vi.fn() })
+    await flush()
+    expect(sun?.disabled).toBe(false)
+    sun!.value = '-90'
+    sun!.dispatchEvent(new Event('input'))
+    expect(state.labs[0].setSunAngle).toHaveBeenCalledWith(-90)
+    expect(sun!.style.getPropertyValue('--titan-value')).toBe('25%')
+    expect(sun!.getAttribute('aria-valuetext')).toBe('-90°')
+    expect(document.querySelector('#sun-value')?.textContent).toBe('-90°')
+    transition('pagehide', true)
+    sun!.dispatchEvent(new Event('input'))
+    expect(state.labs[0].setSunAngle).toHaveBeenCalledTimes(1)
+  })
   it('recreates a usable page after persisted departure, once per restore', async () => {
     state.loads[0].resolve({ dispose: vi.fn() })
     await flush()

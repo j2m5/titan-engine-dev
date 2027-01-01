@@ -1,0 +1,122 @@
+@use "@titanui/assets/styles/index";
+
+:root {
+  color-scheme: dark;
+  font-family: index.$font-family;
+  color: index.$text;
+  background: #000;
+  --lab-offset: 20px;
+}
+
+body { margin: 0; }
+
+#cloud-lab, #earth-cloud-lab, .cloud-viewport {
+  position: fixed;
+  inset: 0;
+}
+
+.cloud-viewport canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  outline: none;
+  touch-action: none;
+}
+
+.cloud-panel {
+  top: var(--lab-offset);
+  left: var(--lab-offset);
+  width: min(328px, 100% - 2 * var(--lab-offset));
+  max-height: calc(100dvh - 2 * var(--lab-offset));
+  font-variant-numeric: tabular-nums;
+
+  .cloud-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 10px;
+  }
+
+  a {
+    text-decoration: none;
+    &:hover { text-decoration: underline; }
+    &:focus-visible { @include index.titan-focus-ring; }
+  }
+
+  summary { cursor: pointer; }
+  summary:focus-visible { @include index.titan-focus-ring; }
+  h1 {
+    display: inline;
+    margin: 0;
+    font-size: 17px;
+    font-weight: normal;
+    span { font-size: 12px; }
+  }
+
+  .cloud-scroll {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    max-height: calc(100dvh - 2 * var(--lab-offset) - 84px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: index.$muted transparent;
+    padding: 4px;
+    margin: 8px -4px -4px;
+
+    > * { flex-shrink: 0; }
+    > p { margin: 0; }
+  }
+
+  .view-buttons, .telemetry {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .view-buttons .titan-button:last-child { grid-column: 1 / -1; }
+
+  .distance-controls .titan-field + .titan-field { margin-top: 12px; }
+  .telemetry span { display: block; }
+  .telemetry .titan-label { margin-bottom: 4px; }
+}
+
+.cloud-status {
+  position: absolute;
+  bottom: var(--lab-offset);
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 90vw;
+  max-height: 40vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  background-color: index.$overlay;
+  font-size: 14px;
+
+  &[hidden] { display: none; }
+  &[role="alert"] { border-color: #c96a6a; }
+}
+
+@media (max-width: 700px), (max-height: 560px) {
+  :root { --lab-offset: 10px; }
+  .cloud-panel {
+    // Three 36px camera rows plus two gaps and room for the focus outline.
+    .cloud-scroll { max-height: min(max(132px, 36dvh), 100dvh - 110px); }
+    .view-buttons .titan-button { min-height: 36px; padding: 8px 4px; }
+    .description, .flight-help, .credits { display: none; }
+  }
+}
+
+@media (min-width: 610px) and (max-width: 700px) {
+  .cloud-panel { width: calc(50% - 18px); }
+}
+
+@media (max-width: 609px) {
+  .cloud-panel .cloud-scroll { max-height: clamp(72px, 50dvh - 100px, 36dvh); }
+}
+
+@media (max-width: 360px) {
+  .cloud-panel h1 { font-size: 14px; }
+}
