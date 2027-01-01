@@ -39,8 +39,8 @@ const ATTACHED: CategoryRules = {
 const CATEGORY_RULES: Record<string, CategoryRules> = {
   // алиасы-задел: в AllowedCategories их пока нет, поведение сохранено прежним
   universe: ANCHOR,
-  galaxy: ANCHOR,
   starSystem: ANCHOR,
+  galaxy: ANCHOR,
   barycenter: ANCHOR,
 
   star: CENTRAL,

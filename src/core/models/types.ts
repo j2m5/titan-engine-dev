@@ -33,7 +33,8 @@ export enum AllowedCategories {
   giantStar = 10,
   asteroidBelt = 11,
   pulsar = 12,
-  comet = 13
+  comet = 13,
+  galaxy = 14
 }
 
 export type AllowedCategory = keyof typeof AllowedCategories

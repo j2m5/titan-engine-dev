@@ -171,5 +171,6 @@ export const Actors: IActor[] = [
   { id: 167, categoryId: 9, parentId: 164, name: "WD 0806−661", description: "Белый карлик с атмосферой, в которой преобладает гелий.", color: "#b8d5ff" },
   { id: 168, categoryId: 13, parentId: 4, name: "1P/Halley", description: "Периодическая комета Галлея. Движется по вытянутой ретроградной орбите вокруг Солнца.", color: "#9de6ea" },
   { id: 169, categoryId: 5, parentId: 14, name: "Pluto", description: "", color: "#ffffff" },
-  { id: 170, categoryId: 5, parentId: 36, name: "Triton", description: "", color: "#ffffff" }
+  { id: 170, categoryId: 5, parentId: 36, name: "Triton", description: "", color: "#ffffff" },
+  { id: 171, categoryId: 14, parentId: null, name: "Milky Way", description: "Fly from the barred spiral into the Local Arm, past the Sun and a young star cluster. A procedural reconstruction.", color: "#ffe3c3" }
 ]

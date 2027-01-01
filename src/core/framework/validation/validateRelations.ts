@@ -191,6 +191,12 @@ export function checkRelations(db: DatabaseSnapshot, issues: ValidationIssue[]) 
       { collection: 'actors', entity: actor.id, field: 'parentId', nullable: true },
       issues
     )
+    if (actor.parentId != null && (aliasByActor.get(actor.id) === 'galaxy' || aliasByActor.get(actor.parentId) === 'galaxy')) {
+      issues.push({
+        level: 'error', collection: 'actors', entity: actor.id,
+        message: `Actor ${actor.id} cannot have parentId=${actor.parentId}. A galaxy must be a standalone root`
+      })
+    }
   }
   const rootByActor = checkActorTree(db.actors, issues)
 
@@ -255,11 +261,17 @@ export function checkScenarioReferences(
         message: `Actor ${root.id} is scenario ${sc.id} root and must not have parentId=${root.parentId}`
       })
     }
-    // Only Barycenter.accept dispatches visitRoot; other categories stay detached.
-    if (root && aliasByActor.get(root.id) !== 'barycenter') {
+    const category = aliasByActor.get(sc.rootId)
+    if (root && category !== 'barycenter' && category !== 'galaxy') {
       issues.push({
         level: 'error', collection: 'actors', entity: root.id,
-        message: `Actor ${root.id} is scenario ${sc.id} root and must have category barycenter`
+        message: `Actor ${root.id} is scenario ${sc.id} root and must have category barycenter or galaxy`
+      })
+    }
+    if (category === 'galaxy' && (sc.initialTargetId !== undefined || sc.skybox.length || sc.lightSources.length)) {
+      issues.push({
+        level: 'error', collection: 'scenarios', entity: sc.id,
+        message: `Galaxy scenario ${sc.id} cannot have a system skybox, light sources or initial target`
       })
     }
     if (sc.initialTargetId !== undefined && rootByActor.get(sc.initialTargetId) !== sc.rootId) {

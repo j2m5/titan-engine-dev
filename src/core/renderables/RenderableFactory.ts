@@ -8,6 +8,7 @@ import { disposeSceneTree } from '@/core/lifecycle/disposeSceneTree'
 import { Actor } from '@/core/models/Actor'
 import { AllowedCategories } from '@/core/models/types'
 import { Barycenter } from '@/core/renderables/Barycenter'
+import { Galaxy } from '@/core/renderables/Galaxy'
 import { BlackHole } from '@/core/renderables/BlackHole'
 import { BlackHoleImpostor } from '@/core/renderables/BlackHole/BlackHoleImpostor'
 import { StaticNode } from '@/core/renderables/utils/StaticNode'
@@ -137,6 +138,8 @@ class RenderableFactory {
     switch (actor.getAttribute('categoryId', -1)) {
       case AllowedCategories.barycenter:
         return this.createBarycenter(actor)
+      case AllowedCategories.galaxy:
+        return new Galaxy(actor)
       case AllowedCategories.blackHole:
         return this.createBlackHole(actor)
       case AllowedCategories.star:

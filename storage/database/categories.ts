@@ -16,5 +16,6 @@ export const Categories: ICategory[] = [
   { id: 10, alias: "giantStar", name: "Giant star" },
   { id: 11, alias: "asteroidBelt", name: "Asteroid belt" },
   { id: 12, alias: "pulsar", name: "Pulsar" },
-  { id: 13, alias: "comet", name: "Comet" }
+  { id: 13, alias: "comet", name: "Comet" },
+  { id: 14, alias: "galaxy", name: "Galaxy" }
 ]

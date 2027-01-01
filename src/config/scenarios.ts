@@ -214,5 +214,16 @@ export const Scenarios: ScenarioConfig[] = [
     lightSources: [167],
     orbitFadeRadii: 8,
     reflectedLightExposure: 5e9
+  },
+  {
+    id: 18,
+    rootId: 171,
+    name: 'Milky Way',
+    description: 'Fly from the barred spiral into the Local Arm, past the Sun and a young star cluster. A procedural reconstruction.',
+    preview: 'scenarios/milky-way.webp',
+    skybox: [],
+    // У галактики своя камера в килопарсеках. Системная камера остаётся в начале координат.
+    defaultCameraPosition: [0, 0, 0],
+    lightSources: []
   }
 ]
