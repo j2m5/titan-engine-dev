@@ -2,7 +2,15 @@
 
 Titan Engine is a browser based space simulator built with TypeScript, Three.js, WebGL and a custom React interface in [TitanUI](src/ui/TitanUI). It includes custom GLSL rendering and tools for managing 3D simulations.
 
-Explore the live scenario list in [`src/config/scenarios.ts`](src/config/scenarios.ts). The application includes Solar System, exoplanet and fictional scenarios.
+Explore the live scenario list in [`src/config/scenarios.ts`](src/config/scenarios.ts). It includes the Milky Way, the Solar System, exoplanets and fictional systems.
+
+## Milky Way
+
+Open **Milky Way** to see the disk from above the galactic plane. **Play tour** starts a 90-second flight past the Sun and along the Local Arm to a young cluster. The timeline and keys **1–7** jump to specific views. **Space** pauses or resumes the tour.
+
+Drag to look around or use **WASD** to leave the route. **R/F** move up and down, **Q/E** roll the camera and the arrow keys change the viewing direction. Scroll to adjust speed, hold **Shift** to boost and press **Esc** to return to the saved tour position. **H** hides or reveals the controls.
+
+The [galaxy model](docs/superpowers/specs/2027-01-01-milky-way-design.md) uses kiloparsecs. Nearby arm segments follow astronomical measurements. Individual stars, distant arms, dust and nebulae are procedural. The scenario needs WebGL 2 with floating-point render targets and uses no external star catalog. Choose **High** in Settings for full-resolution volume rendering. PNG captures always use the high-quality settings.
 
 ## Screenshots
 
@@ -234,6 +242,8 @@ $env:TITAN_SOAK_SCENARIOS = '1,2,13'
 npm run benchmark:browser
 Remove-Item Env:TITAN_BROWSER_CHANNEL, Env:TITAN_SOAK_ROUNDS, Env:TITAN_SOAK_DWELL_MS, Env:TITAN_SOAK_SCENARIOS
 ```
+
+Include scenario 18 to exercise the Milky Way. The benchmark fits the complete tour into the measurement window for each visit.
 
 The first screen loads independently of the simulation runtime. Its production browser check enforces zero WebGL contexts before selection and a 600 kB uncompressed JavaScript budget; selecting a scenario requests the deferred runtime. See [hardening results](docs/project-hardening-2026-10-18.md) for the measured before/after comparison and dependency audit.
 

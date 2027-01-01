@@ -33,11 +33,11 @@ export class Galaxy extends Object3D implements Acceptable<IObject3DVisitor> {
     const gl = renderer.getContext()
     canvas.addEventListener('webglcontextlost', event => {
       event.preventDefault()
+      this.pipeline?.invalidate()
       this.flight.setContextLost(true)
       this.syncInput()
     }, { signal })
     canvas.addEventListener('webglcontextrestored', () => {
-      this.pipeline?.invalidate()
       this.flight.setContextLost(false)
       this.syncInput()
       this.requestFrame()

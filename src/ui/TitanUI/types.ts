@@ -102,7 +102,7 @@ export interface TitanSliderProps extends Customizable {
   step?: number
   buffer?: number
   disabled?: boolean
-  onChange(event: React.ChangeEvent): void
+  onChange(event: React.ChangeEvent<HTMLInputElement>): void
 }
 
 export interface TitanToastProps extends HasChildren, Customizable {

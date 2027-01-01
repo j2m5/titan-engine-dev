@@ -25,9 +25,9 @@ export class GalaxyFlight {
   hidden = false
   contextLost = false
   scrubbing = false
-  boosted = false
   frameVersion = 0
 
+  private boosted = false
   private readonly direction = new Vector3()
   private gear = 1
   private readonly listeners = new Set<() => void>()
@@ -43,6 +43,10 @@ export class GalaxyFlight {
 
   private changed(continuous = false): void {
     this.frameVersion++
+    this.publish(continuous)
+  }
+
+  private publish(continuous = false): void {
     // Camera motion is sampled every frame. Telemetry only needs ~12 Hz.
     const now = performance.now()
     if (continuous && now - this.lastUpdate < 80) return
@@ -58,12 +62,18 @@ export class GalaxyFlight {
 
   toggleUI(): void {
     this.hidden = !this.hidden
-    this.changed()
+    this.publish()
   }
 
   setContextLost(lost: boolean): void {
     this.contextLost = lost
-    this.changed()
+    this.publish()
+  }
+
+  setBoost(active: boolean, stopped = false): void {
+    const changed = this.boosted !== active
+    this.boosted = active
+    if (this.manual && (changed || stopped)) this.publish()
   }
 
   seek(seconds: number): void {
@@ -102,32 +112,32 @@ export class GalaxyFlight {
     return Math.min(6.8, base) * this.gear * (this.boosted ? 5 : 1)
   }
 
-  private takeControl(): void {
-    if (this.manual) return
+  private takeControl(): boolean {
+    if (this.manual) return false
     this.manual = true
     this.playing = false
     this.gear = 1
-    this.changed()
+    return true
   }
 
   changeSpeed(delta: number): void {
     this.takeControl()
     const factor = Math.exp(-MathUtils.clamp(delta / 110, -1, 1) * 0.41)
     this.gear = MathUtils.clamp(this.gear * factor, 1 / 6000, 50)
-    this.changed()
+    this.publish()
   }
 
   look(yaw: number, pitch: number, roll: number): void {
-    this.takeControl()
+    const first = this.takeControl()
     this.view.rotate(yaw, pitch, roll)
-    this.changed(true)
+    this.changed(!first)
   }
 
   move(right: number, up: number, forward: number, seconds: number): void {
-    this.takeControl()
+    const first = this.takeControl()
     const view = this.view
     this.direction.copy(view.right).multiplyScalar(right).addScaledVector(view.up, up).addScaledVector(view.forward, forward)
     view.eye.addScaledVector(this.direction.normalize(), seconds * this.speed)
-    this.changed(true)
+    this.changed(!first)
   }
 }

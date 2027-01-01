@@ -1,5 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import { observer } from 'mobx-react-lite'
+import { Tokens } from '@/core/providers/tokens'
+import GalaxyNavigation from '@/ui/components/galaxy/GalaxyNavigation'
+import GalaxySettings from '@/ui/components/galaxy/GalaxySettings'
+import GalaxyTutorial from '@/ui/components/galaxy/GalaxyTutorial'
 import MainAppBar from '@/ui/components/layout/MainAppBar'
 import AudioPlayer from '@/ui/components/common/audio/AudioPlayer'
 import TutorialContent from '@/ui/components/common/TutorialContent'
@@ -57,17 +61,29 @@ const SimulationUI = observer(() => {
     if (audioWindowVisible) void audioPlayerStore.ensureMetadata()
   }, [audioWindowVisible])
 
-  const whenAppIsLoaded = (
-    <div className="simulation-ui">
-      <SceneNavigation />
-      <BodyInfoPanel />
-      <CameraSpeed />
+  const ready = !!engineStore.scenario && !engineStore.appLoadingStatus
+  const galaxy = ready ? engineStore.runtime?.container.get(Tokens.SceneManager).galaxy : null
+  const modalOpen = modalWindowStore.tutorialWindowState || modalWindowStore.settingsWindowState || audioWindowVisible
+  useLayoutEffect(() => {
+    galaxy?.setModalOpen(modalOpen)
+  }, [galaxy, modalOpen])
+
+  if (!ready) return null
+  return (
+    <div className={galaxy ? 'simulation-ui galaxy-ui' : 'simulation-ui'}>
+      {galaxy ? <GalaxyNavigation flight={galaxy.flight} /> : (
+        <>
+          <SceneNavigation />
+          <BodyInfoPanel />
+          <CameraSpeed />
+        </>
+      )}
       <ModalWindow
         title="Tutorial"
         visible={modalWindowStore.tutorialWindowState}
         onClose={() => modalWindowStore.setTutorialWindowState(false)}
       >
-        <TutorialContent />
+        {galaxy ? <GalaxyTutorial /> : <TutorialContent />}
       </ModalWindow>
       <ModalWindow
         title="Audio player"
@@ -91,12 +107,11 @@ const SimulationUI = observer(() => {
         visible={modalWindowStore.settingsWindowState}
         onClose={() => modalWindowStore.setSettingsWindowState(false)}
       >
-        <SettingsContent />
+        {galaxy ? <GalaxySettings flight={galaxy.flight} /> : <SettingsContent />}
       </ModalWindow>
     </div>
   )
 
-  return engineStore.scenario && !engineStore.appLoadingStatus ? whenAppIsLoaded : null
 })
 
 export default SimulationUI

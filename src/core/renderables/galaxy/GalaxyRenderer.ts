@@ -1,6 +1,7 @@
 import {
   Camera, Matrix3, Uniform, Vector2, Vector3, Vector4, type Texture, type WebGLRenderer, type WebGLRenderTarget
 } from 'three'
+import { captureShaderCompilation } from '@/core/graphic/effects/atmosphere/shaderCompilationScope'
 import type { GalaxySettings } from './GalaxyFlight'
 import type { GalaxyView } from './route'
 import { captureSize, profile } from './quality'
@@ -56,6 +57,9 @@ export class GalaxyRenderer {
   }
 
   invalidate(): void {
+    // Drop Three's disposal listeners while their original context is still lost.
+    // The CPU objects remain valid and will upload again on the next draw.
+    this.dispose()
     this.baked = false
     this.lattice.needsUpdate = true
   }
@@ -127,16 +131,14 @@ export class GalaxyRenderer {
     const { autoClear } = renderer
     const scissor = renderer.getScissorTest()
     renderer.getViewport(this.viewport)
+    const compilation = this.baked ? null : captureShaderCompilation(renderer, 'Milky Way')
     try {
       renderer.autoClear = false
       renderer.setScissorTest(false)
       renderer.getSize(this.size)
       renderer.setViewport(0, 0, this.size.x, this.size.y)
       targets.resize(frame)
-      if (!this.baked) {
-        this.draw(passes.field, targets.field)
-        this.baked = true
-      }
+      if (!this.baked) this.draw(passes.field, targets.field)
       this.draw(passes.volume, targets.volume)
       this.copy(targets.volume, targets.light, 0.51)
       if (settings.stars) this.stars(Math.abs(eye.z), settings)
@@ -150,7 +152,10 @@ export class GalaxyRenderer {
         this.copy(targets.bloom[i + 1], targets.bloom[i], 0.67, true)
       }
       this.draw(passes.post, null)
+      compilation?.check()
+      this.baked = true
     } finally {
+      compilation?.restore()
       renderer.autoClear = autoClear
       renderer.setScissorTest(scissor)
       renderer.setViewport(this.viewport)

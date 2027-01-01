@@ -63,9 +63,9 @@ export class GalaxyControls {
     if (event.repeat) return
     if (motion.has(code)) {
       this.held.add(code)
-      this.flight.boosted = event.shiftKey
+      this.flight.setBoost(event.shiftKey)
     } else if (code === 'ShiftLeft' || code === 'ShiftRight') {
-      this.flight.boosted = true
+      this.flight.setBoost(true)
     } else if (code === 'KeyH') {
       this.flight.toggleUI()
     } else if (code === 'Escape' && this.flight.hidden) {
@@ -83,8 +83,8 @@ export class GalaxyControls {
   }
 
   private keyUp = (event: KeyboardEvent): void => {
-    this.held.delete(event.code)
-    this.flight.boosted = event.shiftKey
+    const stopped = this.held.delete(event.code) && this.held.size === 0
+    if (this.active) this.flight.setBoost(event.shiftKey, stopped)
   }
 
   private wheel = (event: WheelEvent): void => {
@@ -130,8 +130,9 @@ export class GalaxyControls {
 
   private reset = (): void => {
     this.releasePointer()
+    this.flight.setBoost(false, this.held.size > 0)
     this.held.clear()
-    this.flight.boosted = this.flight.scrubbing = false
+    this.flight.scrubbing = false
   }
 
   dispose(): void {

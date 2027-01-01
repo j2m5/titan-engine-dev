@@ -105,6 +105,7 @@ class Engine {
     document.body.appendChild(this.overlay)
 
     if (this.stats) {
+      this.stats.dom.id = 'titan-stats'
       this.stats.dom.style.zIndex = '9999999999999'
       document.body.appendChild(this.stats.dom)
     }

@@ -1,6 +1,6 @@
 import { Engine } from '@/core/Engine'
 
-function createEngineWithMocks() {
+function createEngineWithMocks(galaxy: { requestFrame(): void } | null = null) {
   const renderer = {
     domElement: document.createElement('canvas'),
     setSize: vi.fn(),
@@ -12,7 +12,7 @@ function createEngineWithMocks() {
   const postprocessing = { setSize: vi.fn() }
 
   const engine = new Engine(
-    null as never, // sceneManager — в onResize не участвует
+    { galaxy } as never,
     null as never, // sceneObserver
     null as never, // clock
     null as never, // camera (CameraController)
@@ -40,5 +40,14 @@ describe('Engine: ресайз окна', () => {
     expect(labelRenderer.setSize).toHaveBeenCalledWith(window.innerWidth, window.innerHeight)
     expect(postprocessing.setSize).toHaveBeenCalledWith(window.innerWidth, window.innerHeight)
     expect(renderCamera.updateProjectionMatrix).toHaveBeenCalled()
+  })
+
+  it('обновляет неподвижный кадр галактики без запуска системного композера', () => {
+    const galaxy = { requestFrame: vi.fn() }
+    const { renderer, postprocessing } = createEngineWithMocks(galaxy)
+    window.dispatchEvent(new Event('resize'))
+    expect(renderer.setSize).toHaveBeenCalledWith(window.innerWidth, window.innerHeight)
+    expect(galaxy.requestFrame).toHaveBeenCalledOnce()
+    expect(postprocessing.setSize).not.toHaveBeenCalled()
   })
 })

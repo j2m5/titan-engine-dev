@@ -9,8 +9,8 @@ import { getFullURL } from '@/core/helpers'
 import { TakeScreenshot } from '@/core/commands/TakeScreenshot'
 
 interface MainAppBarProps {
-  objectsOpen: boolean
-  onToggleObjects: () => void
+  objectsOpen?: boolean
+  onToggleObjects?: () => void
 }
 
 const MainAppBar = observer(({ objectsOpen, onToggleObjects }: MainAppBarProps) => {
@@ -20,17 +20,19 @@ const MainAppBar = observer(({ objectsOpen, onToggleObjects }: MainAppBarProps) 
         <img src={getFullURL('logo_white.png')} height="60" width="60" alt="" />
         <span>{engineStore.scenario?.name}</span>
       </div>
-      <TimeSpeed />
+      {onToggleObjects && <TimeSpeed />}
       <div className="scenario-actions">
-        <TitanIconButton
-          title={objectsOpen ? 'Hide object list' : 'Show object list (/)'}
-          ariaLabel="Object list"
-          ariaControls="object-list"
-          ariaExpanded={objectsOpen}
-          onClick={onToggleObjects}
-        >
-          <ListMagnifyingGlassIcon size={24} weight={objectsOpen ? 'fill' : 'regular'} />
-        </TitanIconButton>
+        {onToggleObjects && (
+          <TitanIconButton
+            title={objectsOpen ? 'Hide object list' : 'Show object list (/)'}
+            ariaLabel="Object list"
+            ariaControls="object-list"
+            ariaExpanded={objectsOpen}
+            onClick={onToggleObjects}
+          >
+            <ListMagnifyingGlassIcon size={24} weight={objectsOpen ? 'fill' : 'regular'} />
+          </TitanIconButton>
+        )}
         <TitanIconButton title="Help" onClick={() => modalWindowStore.setTutorialWindowState(true)}>
           <QuestionIcon size={24} />
         </TitanIconButton>

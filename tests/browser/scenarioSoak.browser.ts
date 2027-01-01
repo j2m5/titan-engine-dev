@@ -1,6 +1,7 @@
 import { Scenarios } from '@/config/scenarios'
 import { config } from '@/core/framework/config'
 import { Tokens } from '@/core/providers/tokens'
+import { tourDuration } from '@/core/renderables/galaxy/route'
 import { engineStore } from '@/ui/mobx/EngineStore'
 import { getInitializedSimulationRuntime } from '@/ui/runtime/simulationRuntime'
 import type { WebGLRenderer } from 'three'
@@ -56,7 +57,9 @@ export function snapshot() {
 
 /** A repeatable far-field orbit, with modest radial motion to exercise streaming decisions. */
 export async function exerciseScenario(durationMs: number) {
-  const camera = runtime().container.get(Tokens.Camera)
+  const { container } = runtime()
+  const camera = container.get(Tokens.Camera)
+  const flight = container.get(Tokens.Engine).galaxy?.flight
   const origin = camera.position.clone()
   const startFrame = snapshot().frame
   const intervals: number[] = []
@@ -67,21 +70,30 @@ export async function exerciseScenario(durationMs: number) {
       if (previous !== undefined) intervals.push(now - previous)
       previous = now
       const progress = Math.min(1, (now - start) / durationMs)
-      const angle = progress * Math.PI * 2
-      const radius = 1 + 0.15 * Math.sin(angle * 2)
-      camera.position.set(
-        (origin.x * Math.cos(angle) + origin.z * Math.sin(angle)) * radius,
-        origin.y * radius,
-        (origin.z * Math.cos(angle) - origin.x * Math.sin(angle)) * radius
-      )
-      camera.lookAt(0, 0, 0)
+      if (flight) {
+        // Cover the whole disk-to-cluster route even in a short measurement window.
+        flight.scrubbing = true
+        flight.seek(progress * tourDuration)
+      } else {
+        const angle = progress * Math.PI * 2
+        const radius = 1 + 0.15 * Math.sin(angle * 2)
+        camera.position.set(
+          (origin.x * Math.cos(angle) + origin.z * Math.sin(angle)) * radius,
+          origin.y * radius,
+          (origin.z * Math.cos(angle) - origin.x * Math.sin(angle)) * radius
+        )
+        camera.lookAt(0, 0, 0)
+      }
       if (progress >= 1) resolve()
       else requestAnimationFrame(tick)
     }
     requestAnimationFrame(tick)
   })
-  camera.position.copy(origin)
-  camera.lookAt(0, 0, 0)
+  if (flight) flight.scrubbing = false
+  else {
+    camera.position.copy(origin)
+    camera.lookAt(0, 0, 0)
+  }
   const resources = snapshot()
   if (resources.frame <= startFrame || intervals.length < 2) {
     throw new Error('The scenario stopped rendering during its measurement window')

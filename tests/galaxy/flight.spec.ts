@@ -148,6 +148,37 @@ describe('galaxy input on the shared canvas', () => {
     expect(controls.moving).toBe(false)
   })
 
+  it('updates the displayed speed immediately on boost and publishes the last short movement', () => {
+    const { controls, flight } = setup()
+    flight.seek(50)
+    flight.changeSpeed(0)
+    const speed = flight.speed
+    const changed = vi.fn()
+    const unsubscribe = flight.subscribe(changed)
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ShiftLeft', shiftKey: true }))
+    expect(flight.speed).toBeCloseTo(speed * 5)
+    expect(changed).toHaveBeenCalledOnce()
+    key('ShiftLeft', 'keyup')
+    expect(flight.speed).toBeCloseTo(speed)
+    expect(changed).toHaveBeenCalledTimes(2)
+    key('KeyW')
+    controls.update(0.01)
+    changed.mockClear()
+    key('KeyW', 'keyup')
+    expect(changed).toHaveBeenCalledOnce()
+    unsubscribe()
+    flight.seek(0)
+    expect(changed).toHaveBeenCalledOnce()
+  })
+
+  it('does not wake the GPU to hide the dashboard or adjust the speed of an idle camera', () => {
+    const { flight } = setup()
+    const before = flight.frameVersion
+    flight.toggleUI()
+    flight.changeSpeed(100)
+    expect(flight.frameVersion).toBe(before)
+  })
+
   it('distinguishes a click from a camera drag, respects suspension and releases capture', () => {
     const { controls, flight, canvas } = setup()
     canvas.setPointerCapture = vi.fn()
