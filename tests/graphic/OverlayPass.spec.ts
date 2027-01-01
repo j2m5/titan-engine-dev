@@ -1,9 +1,9 @@
 import { describe, it, expect, vi } from 'vitest'
-import { PerspectiveCamera, Scene, Vector2, WebGLRenderTarget } from 'three'
+import { DepthTexture, PerspectiveCamera, Scene, Vector2, WebGLRenderTarget } from 'three'
 import type { WebGLRenderer } from 'three'
 import { OverlayPass } from '@/core/graphic/passes/OverlayPass'
 import { OVERLAY_LAYER } from '@/core/graphic/passes/DepthVolume'
-import { OrbitLine } from '@/core/renderables/utils/OrbitLine'
+import { OrbitLine, orbitSceneDepth } from '@/core/renderables/utils/OrbitLine'
 import { Actor } from '@/core/models/Actor'
 
 /** Рендерер-заглушка: запоминает, что рисовали, куда и с какой маской слоёв */
@@ -116,14 +116,24 @@ describe('OverlayPass: оверлеи поверх лензированного 
     const pass = new OverlayPass(new Scene(), camera, () => true)
     const { renderer } = makeRenderer(camera)
     renderer.shadowMap.autoUpdate = shadows
+    const depth = new DepthTexture(4, 4)
+    const dispose = vi.spyOn(depth, 'dispose')
+    pass.setDepthTexture(depth)
     const error = new Error('overlay draw')
-    vi.mocked(renderer.render).mockImplementationOnce(() => { throw error })
+    vi.mocked(renderer.render).mockImplementationOnce(() => {
+      expect(orbitSceneDepth.value).toBe(depth)
+      throw error
+    })
     expect(() => pass.render(renderer, null)).toThrow(error)
+    expect(orbitSceneDepth.value).toBeNull()
     expect(camera.layers.mask).toBe(0x25)
     expect(renderer.shadowMap.autoUpdate).toBe(shadows)
     expect(() => pass.render(renderer, null)).not.toThrow()
     expect(camera.layers.mask).toBe(0x25)
     expect(renderer.shadowMap.autoUpdate).toBe(shadows)
+    pass.dispose()
+    expect(dispose).not.toHaveBeenCalled()
+    depth.dispose()
   })
   const camera = new PerspectiveCamera(50, 1, 1e-6, 1000)
   const scene = new Scene()
@@ -153,6 +163,9 @@ describe('OverlayPass: оверлеи поверх лензированного 
     const line = new OrbitLine(actor)
 
     expect(line.layers.mask).toBe(1 << OVERLAY_LAYER)
-    expect(line.material.depthTest).toBe(false)
+    expect(line.material.depthTest).toBe(true)
+    expect(line.material.depthWrite).toBe(false)
+    line.geometry.dispose()
+    line.material.dispose()
   })
 })

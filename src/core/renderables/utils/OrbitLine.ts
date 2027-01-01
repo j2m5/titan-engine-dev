@@ -6,6 +6,8 @@ import {
   LineBasicMaterial,
   PerspectiveCamera,
   Sphere,
+  type Texture,
+  Uniform,
   Vector3
 } from 'three'
 import { Actor } from '@/core/models/Actor'
@@ -20,6 +22,25 @@ import { tessellateOrbit } from './orbitTessellation'
 
 const SCENE_UNITS_PER_AU = AU * SpaceScale
 const CHORD_ERROR_PIXELS = 0.25
+
+// Bound only while OverlayPass draws. The same lines are shared by the
+// live composer and the screenshot composer, with different depth targets.
+export const orbitSceneDepth = new Uniform<Texture | null>(null)
+
+/** When the lens pass swaps buffers, sample the original scene depth and
+ * ignore the unrelated depth attachment. When drawing into the scene itself,
+ * test against the far plane in hardware to avoid a texture feedback loop. */
+function prepareOrbitMaterial(shader: Parameters<LineBasicMaterial['onBeforeCompile']>[0]): void {
+  shader.uniforms.uOrbitSceneDepth = orbitSceneDepth
+  shader.uniforms.uUseSceneDepth = { get value() { return orbitSceneDepth.value !== null } }
+  shader.fragmentShader = `
+    uniform sampler2D uOrbitSceneDepth;
+    uniform bool uUseSceneDepth;
+  ` + shader.fragmentShader.replace('#include <logdepthbuf_fragment>', `
+    if (uUseSceneDepth && texelFetch(uOrbitSceneDepth, ivec2(gl_FragCoord.xy), 0).r < 1.0) discard;
+    gl_FragDepth = uUseSceneDepth ? 0.0 : 1.0;
+  `)
+}
 
 class OrbitLine extends Line<BufferGeometry, LineBasicMaterial> implements Acceptable<IObject3DVisitor> {
   public readonly model: Actor
@@ -38,9 +59,10 @@ class OrbitLine extends Line<BufferGeometry, LineBasicMaterial> implements Accep
       registerRestorableGeometry(new BufferGeometry()),
       new LineBasicMaterial({
         color: model.getAttribute('color', '#ffffff'),
-        depthTest: false
+        depthWrite: false
       })
     )
+    this.material.onBeforeCompile = prepareOrbitMaterial
     this.model = model
     this.name = model.getAttribute('name', '') + 'OrbitLine'
     this.userData.type = 'orbit'

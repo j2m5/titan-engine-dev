@@ -66,14 +66,14 @@ describe('SceneManager orbit lifecycle', () => {
     manager.dispose()
   })
 
-  it('fades only the nearby orbit in close-up scenarios and restores it at a distance', () => {
+  it.each([undefined, 5])('fades a body’s own orbit and restores it at a distance (orbitFadeRadii = %s)', (override) => {
     const { manager, node, camera } = fixture(true)
     const radius = toThreeJSUnits(60000)
     Object.defineProperty(node.model, 'physicalObject', { value: { getAttribute: () => 60000 } })
-    scenarioContext.set({ ...Scenarios[0], orbitFadeRadii: 8 })
+    if (override !== undefined) scenarioContext.set({ ...Scenarios[0], orbitFadeRadii: override })
     camera.position.z = 3 * radius
     expect(manager.prepareOrbitLines(camera, 1080)).toBe(false)
-    camera.position.z = 12 * radius
+    camera.position.z = 1.5 * (override ?? 8) * radius
     expect(manager.prepareOrbitLines(camera, 1080)).toBe(true)
     expect(node.allocatedOrbit?.material.opacity).toBeCloseTo(0.5)
     camera.position.z = 25 * radius
@@ -82,6 +82,9 @@ describe('SceneManager orbit lifecycle', () => {
     camera.position.z = 3 * radius
     expect(manager.prepareOrbitLines(camera, 1080)).toBe(false)
     expect(node.allocatedOrbit?.visible).toBe(false)
+    scenarioContext.set({ ...Scenarios[0], orbitFadeRadii: 0 })
+    expect(manager.prepareOrbitLines(camera, 1080)).toBe(true)
+    expect(node.allocatedOrbit?.material.opacity).toBe(1)
     manager.dispose()
   })
 

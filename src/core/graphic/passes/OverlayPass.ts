@@ -1,8 +1,8 @@
-import type { PerspectiveCamera, Scene, WebGLRenderer, WebGLRenderTarget } from 'three'
+import type { PerspectiveCamera, Scene, Texture, WebGLRenderer, WebGLRenderTarget } from 'three'
 import { Vector2 } from 'three'
 import { Pass } from 'postprocessing'
 import { OVERLAY_LAYER } from '@/core/graphic/passes/DepthVolume'
-import { OrbitLine } from '@/core/renderables/utils/OrbitLine'
+import { OrbitLine, orbitSceneDepth } from '@/core/renderables/utils/OrbitLine'
 
 export type PrepareOrbitLines = (camera: PerspectiveCamera, viewportHeight: number) => boolean
 
@@ -20,12 +20,24 @@ export class OverlayPass extends Pass {
   private readonly overlayScene: Scene
   private readonly sceneCamera: PerspectiveCamera
   private readonly drawingSize = new Vector2()
+  private sceneDepth: Texture | null = null
 
   public constructor(scene: Scene, camera: PerspectiveCamera, private readonly prepareOrbitLines?: PrepareOrbitLines) {
     super('OverlayPass')
     this.overlayScene = scene
     this.sceneCamera = camera
     this.needsSwap = false
+    this.needsDepthTexture = true
+  }
+
+  public override setDepthTexture(depthTexture: Texture | null): void {
+    this.sceneDepth = depthTexture
+  }
+
+  public override dispose(): void {
+    // Pass.dispose releases texture properties. The composer owns this one.
+    this.sceneDepth = null
+    super.dispose()
   }
 
   public override render(
@@ -46,6 +58,7 @@ export class OverlayPass extends Pass {
     }
     const mask = camera.layers.mask
     const shadowMapAutoUpdate = renderer.shadowMap.autoUpdate
+    const previousDepth = orbitSceneDepth.value
 
     try {
       // Three submits even a zero-length LINE_STRIP. Standalone scenes can
@@ -53,9 +66,12 @@ export class OverlayPass extends Pass {
       if (empty) for (const line of empty) line.layers.disable(OVERLAY_LAYER)
       camera.layers.set(OVERLAY_LAYER)
       renderer.shadowMap.autoUpdate = false
-      renderer.setRenderTarget(this.renderToScreen ? null : inputBuffer)
+      const target = this.renderToScreen ? null : inputBuffer
+      orbitSceneDepth.value = target?.depthTexture === this.sceneDepth ? null : this.sceneDepth
+      renderer.setRenderTarget(target)
       renderer.render(this.overlayScene, camera)
     } finally {
+      orbitSceneDepth.value = previousDepth
       camera.layers.mask = mask
       renderer.shadowMap.autoUpdate = shadowMapAutoUpdate
       if (empty) for (const line of empty) line.layers.enable(OVERLAY_LAYER)
