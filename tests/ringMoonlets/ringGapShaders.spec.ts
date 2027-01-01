@@ -16,12 +16,11 @@ import { toThreeJSUnits } from '@/core/helpers/scaling'
 import { resourceStorage } from '@/core/services/ResourceStorage'
 
 describe('чанк RingGap', () => {
-  it('слотов столько же, сколько лунок на кольцо; маска — smoothstep по |r − r₀|, произведение', () => {
+  it('слотов столько же, сколько лунок на кольцо, есть маски для тени и геометрии', () => {
     expect(ringGapUniforms).toContain(`uniform vec3 uRingGaps[${RING_MOONLETS_MAX}];`)
     expect(ringGapUniforms).toContain('uniform int uRingGapCount;')
-    expect(ringGapFunctions).toContain('float ringGapMask(float r)')
+    expect(ringGapFunctions).toContain('float ringGapShadowMask(float r, float footprint)')
     expect(ringGapFunctions).toContain('if (i >= uRingGapCount) break;')
-    expect(ringGapFunctions).toContain('mask *= smoothstep(g.y - g.z, g.y, abs(r - g.x));')
     // Сглаживание издали: край не уже пикселя, глубина щели — доля покрытия пикселя
     expect(ringGapFunctions).toContain('float ringGapMaskAA(float r, float fw)')
     expect(ringGapFunctions).toContain('float e = max(g.z, fw);')
@@ -89,7 +88,7 @@ describe('потребители альфы кольца умножают её �
     ['сфера', SphereSurfaceShaderTemplate.fragmentShader],
     ['рельеф', TerrainShaderTemplate.fragmentShader]
   ])('тень на планете (%s): каждый из 5 тапов — альфа × маска радиуса тапа; чанк подключён под USE_RING до функций тени', (_path, frag) => {
-    expect(ringShadowFunctions).toContain('* ringGapMask(shadowRingsInnerRadius + uk * span)')
+    expect(ringShadowFunctions).toContain('ringGapShadowMask(')
     const ringBlock = frag.indexOf('#ifdef USE_RING')
     expect(frag.indexOf('#include <ringGapUniforms>')).toBeGreaterThan(ringBlock)
     expect(frag.indexOf('#include <ringGapFunctions>')).toBeLessThan(frag.indexOf('#include <ringShadowFunctions>'))

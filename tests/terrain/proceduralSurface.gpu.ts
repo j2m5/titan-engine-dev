@@ -1,9 +1,10 @@
 import '@/core/framework/TitanThree'
 import {
-  Mesh, OrthographicCamera, PlaneGeometry, Scene, ShaderMaterial,
+  DataTexture, LinearMipmapLinearFilter, Mesh, OrthographicCamera, PlaneGeometry, RepeatWrapping, Scene, ShaderMaterial,
   Uniform, Vector3, WebGLRenderer, WebGLRenderTarget
 } from 'three'
-import { planetSurfaceDirectGain } from '@/core/materials/shaders/lib/chunks/PlanetSurfaceCommon'
+import { planetSurfaceDiffuse, planetSurfaceDirectGain } from '@/core/materials/shaders/lib/chunks/PlanetSurfaceCommon'
+import { terrainUvFunctions } from '@/core/materials/shaders/lib/chunks/TerrainUv'
 import { impactPlacement } from '@/core/materials/shaders/lib/chunks/TerrainOrbitalImpacts'
 import { proceduralDiffuseVertex, proceduralStyleChunk } from '@/core/materials/shaders/lib/chunks/ProceduralSurface'
 import { terrainProceduralFunctions, surfaceWeatheringFunctions } from '@/core/materials/shaders/lib/chunks/TerrainProcedural'
@@ -46,6 +47,7 @@ export function checkProceduralSurface(fullCatalog = false) {
       }
       generator.dispose()
     }
+    checkSurfaceFootprint(renderer)
     checkRockDetail(renderer)
     return rows
   } finally {
@@ -53,6 +55,70 @@ export function checkProceduralSurface(fullCatalog = false) {
     previous.dispose()
     generator.dispose()
     renderer.dispose()
+  }
+}
+
+/** Colour-code the mip levels. The same angular footprint should keep the
+ * same detail at both poles and at the equator, even astride the UV seam. */
+function checkSurfaceFootprint(renderer: WebGLRenderer): void {
+  const width = 512
+  const mipmaps = Array.from({ length: 10 }, (_, level) => {
+    const w = width >> level, h = Math.max(1, w >> 1)
+    const data = new Uint8Array(w * h * 4).fill(24 + level * 24)
+    // At the pole, a footprint spanning all longitudes averages this wave to 128.
+    for (let i = 0; i < w * h; i++)
+      data[4 * i + 1] = Math.round(128 + 100 * Math.cos(2 * Math.PI * (i + 0.5) / w))
+    return { width: w, height: h, data }
+  })
+  const map = new DataTexture(mipmaps[0].data, width, width / 2)
+  map.mipmaps = mipmaps
+  map.wrapS = RepeatWrapping
+  map.minFilter = LinearMipmapLinearFilter
+  map.needsUpdate = true
+  const uniforms = {
+    diffuseMap: new Uniform(map), uDiffuseCorrection: new Uniform(new Vector3()),
+    uAxis: new Uniform(new Vector3()), uStep: new Uniform(0)
+  }
+  const material = new ShaderMaterial({
+    defines: { USE_BASIN_RELIEF: 1 }, uniforms,
+    vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: `
+      uniform sampler2D diffuseMap;
+      uniform vec3 uDiffuseCorrection, uAxis;
+      uniform float uStep;
+      ${terrainUvFunctions}
+      void main() {
+        vec2 p = (gl_FragCoord.xy - 2.4) * uStep;
+        vec3 east = vec3(0.0, 0.0, 1.0);
+        vec3 vLocalDir = uAxis + p.x * east + p.y * cross(uAxis, east);
+        vec2 uv = terrainUv(normalize(vLocalDir));
+        ${planetSurfaceDiffuse}
+        gl_FragColor = vec4(diffuseSample, 1.0);
+      }
+    `
+  })
+  const scene = new Scene(), camera = new OrthographicCamera()
+  const geometry = new PlaneGeometry(2, 2), target = new WebGLRenderTarget(4, 4)
+  const previous = renderer.getRenderTarget()
+  scene.add(new Mesh(geometry, material))
+  const pixel = new Uint8Array(4)
+  try {
+    renderer.setRenderTarget(target)
+    for (const y of [0, 1, -1]) {
+      uniforms.uAxis.value.set(y === 0 ? -1 : 0, y, 0)
+      for (const level of [0, 2, 3]) {
+        uniforms.uStep.value = 2 * Math.PI * 2 ** level / width
+        renderer.render(scene, camera)
+        renderer.readRenderTargetPixels(target, 2, 2, 1, 1, pixel)
+        if (Math.abs(pixel[0] - (24 + 24 * level)) > 2)
+          throw new Error(`Procedural albedo at y=${y}: expected mip ${level}, got ${pixel[0] / 24 - 1}`)
+        if (y && Math.abs(pixel[1] - 128) > 3)
+          throw new Error(`Polar footprint depends on longitude at y=${y}, mip ${level}: ${pixel[1]}`)
+      }
+    }
+  } finally {
+    renderer.setRenderTarget(previous)
+    target.dispose(); geometry.dispose(); map.dispose(); material.dispose()
   }
 }
 

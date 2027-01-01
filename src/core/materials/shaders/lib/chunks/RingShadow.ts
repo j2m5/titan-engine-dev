@@ -9,7 +9,7 @@ export const ringShadowFunctions = `
   // Тень кольца с полутенью: ширина по радиусу кольца растёт с расстоянием d до плоскости
   // вдоль луча к солнцу (d·tg углового радиуса солнца); 5 выборок треугольным ядром
   // (CPU-зеркало — src/core/eclipse/ringPenumbraMath.ts; щелей лунок оно не моделирует —
-  // маска ringGapMask тапа есть только здесь); вне кольца — прозрачно
+  // маска ringGapShadowMask тапа есть только здесь); вне кольца — прозрачно
   vec3 getShadowFromRings(vec3 lightColor, vec3 lightDir) {
     vec3 ringNormal = vec3(0.0, 1.0, 0.0);
     float directionOnNormal = dot(lightDir, ringNormal);
@@ -36,11 +36,12 @@ export const ringShadowFunctions = `
       float weight = k == 2 ? 3.0 : (k == 1 || k == 3 ? 2.0 : 1.0);
       float offset = (float(k) - 2.0) * 0.5;
       float uk = u + offset * du;
-      // Щели лунок — маска радиуса тапа, чанк RingGap.
+      // Тот же градиент задаёт и уровень mip, и радиальную ширину пикселя для щелей.
+      vec2 gradient = vec2(ringDx.x + offset * ringDx.y, ringDy.x + offset * ringDy.y);
       float a = texture2DGradEXT(shadowRingsTexture, vec2(uk, 0.0),
-        vec2(ringDx.x + offset * ringDx.y, 0.0),
-        vec2(ringDy.x + offset * ringDy.y, 0.0)).a
-        * step(0.0, uk) * step(uk, 1.0) * ringGapMask(shadowRingsInnerRadius + uk * span);
+        vec2(gradient.x, 0.0), vec2(gradient.y, 0.0)).a
+        * step(0.0, uk) * step(uk, 1.0)
+        * ringGapShadowMask(shadowRingsInnerRadius + uk * span, length(gradient) * span);
       opacity += weight * a;
     }
     return d > 0.0 ? lightColor * (1.0 - opacity / 9.0) : lightColor;

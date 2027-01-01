@@ -152,6 +152,27 @@ export const planetSurfaceDiffuse = `
       #if defined(VENUS_CLOUD_TOPS) && defined(SCENE_CLOUD_NEAR)
         // Linear mean of resource 22. Leave terrain relief, AO and shadowing intact.
         vec3 diffuseSample = vec3(0.71247, 0.50645, 0.23394);
+      #elif defined(USE_BASIN_RELIEF)
+        // The procedural field is sampled on a sphere. Near a pole neighbouring
+        // rays span many longitudes but still cover a small patch of terrain.
+        // Match the angular footprint used by basinSlope on both meshes.
+        vec3 surfaceDir = normalize(vLocalDir);
+        float surfacePixel = max(length(dFdx(surfaceDir)), length(dFdy(surfaceDir)));
+        float mapWidth = float(textureSize(diffuseMap, 0).x);
+        float footprint = max(1.0, surfacePixel * mapWidth / 6.28318530718);
+        float surfaceLod = log2(footprint);
+        vec3 diffuseSample = textureLod(diffuseMap, diffuseUv, surfaceLod).rgb;
+        // Meridians converge. Average across their share of the footprint
+        // without coarsening the latitude mip or stretching grain into rays.
+        float cosLat = length(surfaceDir.xz);
+        if (cosLat < 0.6) {
+          float turns = footprint / max(footprint, mapWidth * cosLat);
+          vec2 offset = vec2(turns / 3.0, 0.0);
+          vec3 sides = textureLod(diffuseMap, diffuseUv - offset, surfaceLod).rgb
+                     + textureLod(diffuseMap, diffuseUv + offset, surfaceLod).rgb;
+          float weight = 1.0 - smoothstep(0.2, 0.6, cosLat);
+          diffuseSample = mix(diffuseSample, (diffuseSample + sides) / 3.0, weight);
+        }
       #else
         vec3 diffuseSample = texture2D(diffuseMap, diffuseUv).rgb;
         // Mercury's mosaic contains long black shadows at the poles.

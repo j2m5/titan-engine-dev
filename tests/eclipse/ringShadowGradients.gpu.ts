@@ -6,12 +6,26 @@ import { ringShadowFunctions, ringShadowUniforms } from '@/core/materials/shader
 import { ringGapFunctions, ringGapUniforms } from '@/core/materials/shaders/lib/chunks/RingGap'
 
 // Independent reference: all five implicit samples execute before deciding whether
-// the ray intersects the ring plane. No derivatives occur after a divergent return.
+// the ray intersects the ring plane. Integrate the soft-edged gaps numerically,
+// sampling their point response independently of the production filter.
 const reference = /* glsl */ `
+  uniform int sampleCount;
   float density(float coordinate, float center) {
     float alpha = texture2D(shadowRingsTexture, vec2(coordinate, 0.0)).a;
-    return alpha * step(0.0, coordinate) * step(coordinate, 1.0)
-      * ringGapMask(mix(shadowRingsInnerRadius, shadowRingsOuterRadius, coordinate));
+    float span = shadowRingsOuterRadius - shadowRingsInnerRadius;
+    float width = length(vec2(dFdx(coordinate), dFdy(coordinate))) * span;
+    float radius = mix(shadowRingsInnerRadius, shadowRingsOuterRadius, coordinate);
+    float mask = 1.0;
+    for (int j = 0; j < uRingGapCount; j++) {
+      vec3 gap = uRingGaps[j];
+      float sum = 0.0;
+      for (int i = 0; i < sampleCount; i++) {
+        float r = radius + width * ((float(i) + 0.5) / float(sampleCount) - 0.5);
+        sum += smoothstep(gap.y - gap.z, gap.y, abs(r - gap.x));
+      }
+      mask *= sum / float(sampleCount);
+    }
+    return alpha * step(0.0, coordinate) * step(coordinate, 1.0) * mask;
   }
   vec3 referenceShadow(vec3 light, vec3 direction) {
     float distance = vPosition.y / (direction.y == 0.0 ? 1.0 : direction.y);
@@ -65,6 +79,7 @@ export function checkRingShadowGradients() {
   }
   const maps = { density: texture('density'), mips: texture('mips'), flat: texture('flat') }
   const uniforms = {
+    sampleCount: { value: 256 },
     origin: { value: new Vector3(2, 1, 0) },
     axisX: { value: new Vector3() }, axisY: { value: new Vector3() },
     lightDirection: { value: new Vector3(0, 1, 0) },
@@ -98,6 +113,7 @@ export function checkRingShadowGradients() {
   const camera = new Camera()
   const cases: { name: string; maxError: number; minimum: number; maximum: number; fixedLodDelta?: number; missingWidthDelta?: number }[] = []
   const readbacks: { name: string; actual: number[]; reference: number[] }[] = []
+  const gapWidths: number[] = []
   const maxDifference = (a: Float32Array, b: Float32Array): number => {
     let maximum = 0
     for (let i = 0; i < a.length; i++) {
@@ -142,6 +158,22 @@ export function checkRingShadowGradients() {
       cases.push(result)
       readbacks.push({ name: input.name, actual: [...actual], reference: [...referencePixels] })
     }
+    // One gap spans 0.20 pixels including its two soft edges. Sweep across
+    // pixel centres and boundaries: the total transmitted light must hold.
+    uniforms.axisX.value.set(0.66, 0, 0)
+    uniforms.axisY.value.set(0, 0, 0)
+    uniforms.lightDirection.value.set(0, 1, 0)
+    uniforms.shadowRingsTexture.value = maps.flat
+    uniforms.uRingSunTan.value = 0
+    uniforms.uRingGapCount.value = 1
+    uniforms.uRingGaps.value[0].set(2, 0.004, 0.0006)
+    for (let i = 0; i < 8; i++) {
+      uniforms.origin.value.set(2 + 0.04 * i / 8, 1, 0)
+      const pixels = draw(candidate)
+      let total = 0
+      for (let x = 0; x < 33; x++) total += (pixels[4 * x] - 0.32) / 0.48
+      gapWidths.push(total)
+    }
   } finally {
     renderer.setRenderTarget(null)
     target.dispose(); geometry.dispose()
@@ -151,9 +183,11 @@ export function checkRingShadowGradients() {
     else delete (gl as unknown as Record<string, unknown>).getProgramInfoLog
     renderer.dispose(); renderer.forceContextLoss()
   }
-  const results = { warnings, cases, readbacks, texturesAfterDispose: renderer.info.memory.textures }
+  const results = { warnings, cases, readbacks, gapWidths, texturesAfterDispose: renderer.info.memory.textures }
   const check = (condition: boolean, message: string) => { if (!condition) throw Object.assign(Error(message), { results }) }
   check(warnings.length === 0, `Ring shadow compiler warnings: ${JSON.stringify(warnings)}`)
+  // (0.008 - 0.0006) / 0.04 = 0.185 pixels of integrated clear gap.
+  check(gapWidths.every(width => Math.abs(width - 0.185) < 0.0001), `Subpixel gap flickers: ${gapWidths}`)
   for (const item of cases) check(item.maxError <= 0.00002, `${item.name}: coherent reference error ${item.maxError}`)
   check(Math.abs(cases[0].minimum - 0.32) < 0.000001 && Math.abs(cases[0].maximum - 0.32) < 0.000001, 'Five-tap kernel normalizes constant alpha')
   check(cases.find(item => item.name === 'mip-filtering')!.fixedLodDelta! > 0.05, 'LOD0 negative control must change the image')
