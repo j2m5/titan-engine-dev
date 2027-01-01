@@ -13,7 +13,7 @@ function terminatorProbe(group: TerminatorGroup) {
 
 const probes: { title: string; path: string; name: string; args?: unknown[]; timeout?: number }[] = [
   // Playwright splits @slow-gpu in declaration order. Pair the cheaper ice catalog
-  // with three LUT bakes and the larger rocky catalog with the remaining two.
+  // with the giants, which require the most atmosphere LUT bakes.
   {
     title: 'ice catalog terrain and boulder shaders',
     path: 'terrain/rockyTerrainRollout',

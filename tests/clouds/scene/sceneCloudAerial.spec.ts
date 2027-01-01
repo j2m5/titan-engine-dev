@@ -13,6 +13,7 @@ describe('main scene aerial compatibility', () => {
     expect(kernel).toContain('Number sceneCloudGetProfileDensity(')
     expect(kernel).toContain('sceneCloudGetCombinedScattering(')
     expect(kernel).toContain('sceneCloudGetExtrapolatedSingleMieScattering(')
+    expect(kernel).toContain('bool sceneCloudUseThinHazeSpectrum(')
     expect(kernel).toContain('if (!(scattering.r > 0.0))')
     expect(kernel).not.toContain('smoothstep(Number(0.0), Number(0.01), mu_s)')
     expect(kernel).not.toMatch(/\b(?:IN|OUT)\(/)

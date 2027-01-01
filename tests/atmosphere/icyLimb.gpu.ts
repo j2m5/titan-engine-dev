@@ -79,6 +79,13 @@ export function checkIcyLimb(
     if (name === 'Pluto') {
       // Лучи фиксированы. Меняя угол обзора, приближаем серп из ракурса pluto/haze.
       const smooth = view(50, false, 160)
+      // По обе стороны касательной к дну LUT лучи всё ещё попадают в видимый диск.
+      // На стыке половин таблицы оттенок дымки должен оставаться непрерывным.
+      const tangent = width / 2 + Math.floor(config.bottomRadius - radiusKm)
+      const blueToRed = (x: number) => smooth[x * 4 + 2] / smooth[x * 4]
+      const colorStep = Math.abs(blueToRed(tangent + 1) / blueToRed(tangent) - 1)
+      if (!(colorStep < 0.02)) throw Error(`Pluto: haze color jumps at the LUT horizon (${colorStep})`)
+
       function peakContrast(fov: number, depth = hd): number {
         const pixels = view(fov, true, 160, depth)
         let peak = 0

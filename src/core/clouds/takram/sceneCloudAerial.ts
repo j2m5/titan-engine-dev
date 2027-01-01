@@ -15,6 +15,7 @@ export function buildMainCloudAerialKernel(source = atmosphereShader): string {
     'SafeTransmittanceRatio',
     'GetTransmittance',
     'GetSegmentTransmittance',
+    'UseThinHazeSpectrum',
     'GetExtrapolatedSingleMieScattering',
     'GetCombinedScattering',
     'GetSegmentRadiance',
@@ -25,7 +26,7 @@ export function buildMainCloudAerialKernel(source = atmosphereShader): string {
       const matches = [
         ...core.matchAll(
           new RegExp(
-            `\\b(?:Number|vec3|DimensionlessSpectrum|IrradianceSpectrum|RadianceSpectrum)\\s+${name}\\s*\\(`,
+            `\\b(?:bool|Number|vec3|DimensionlessSpectrum|IrradianceSpectrum|RadianceSpectrum)\\s+${name}\\s*\\(`,
             'g'
           )
         )

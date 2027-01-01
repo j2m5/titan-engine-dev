@@ -1024,16 +1024,19 @@ export const atmosphereShader = /* glsl */ `
     return IrradianceSpectrum(texture(irradiance_texture, uv));
   }
   #ifdef COMBINED_SCATTERING_TEXTURES
-  vec3 GetExtrapolatedSingleMieScattering(
-      IN(AtmosphereParameters) atmosphere, IN(vec4) scattering) {
+  bool UseThinHazeSpectrum(IN(AtmosphereParameters) atmosphere) {
     // У Плутона и Тритона вклад Рэлея меньше 1% от Ми. На краю диска
     // разность слабых RGB-сэмплов теряет каналы вплоть до нуля. Для тонкой
     // дымки (вертикальная оптическая толщина βH < 0.02) берём спектр
     // однократного рассеяния в первом приближении. Интенсивность красного
     // канала Ми LUT хранит напрямую в альфе, в том числе для коротких лучей.
     Number inverse_height = -atmosphere.mie_density.layers[1].exp_scale;
-    if (all(lessThan(atmosphere.rayleigh_scattering, 0.01 * atmosphere.mie_scattering)) &&
-        all(lessThan(atmosphere.mie_extinction, vec3(0.02 * inverse_height)))) {
+    return all(lessThan(atmosphere.rayleigh_scattering, 0.01 * atmosphere.mie_scattering)) &&
+        all(lessThan(atmosphere.mie_extinction, vec3(0.02 * inverse_height)));
+  }
+  vec3 GetExtrapolatedSingleMieScattering(
+      IN(AtmosphereParameters) atmosphere, IN(vec4) scattering) {
+    if (UseThinHazeSpectrum(atmosphere)) {
       vec3 spectrum = atmosphere.mie_scattering * atmosphere.solar_irradiance;
       return scattering.a > 0.0 && spectrum.r > 0.0 ? scattering.a * (spectrum / spectrum.r) : vec3(0.0);
     }
@@ -1188,19 +1191,19 @@ export const atmosphereShader = /* glsl */ `
         atmosphere, scattering_texture, single_mie_scattering_texture,
         r_p, mu_p, mu_s_p, nu, ray_r_mu_intersects_ground,
         single_mie_scattering_p);
-    IrradianceSpectrum single_mie_scattering_full = single_mie_scattering;
-    // Интерполяция близких LUT-сэмплов может дать отрицательную разность
-    // на коротком луче у заката. Ограничиваем физически неотрицательный вклад
-    // сегмента до экстраполяции Ми, которая иначе усиливает погрешность.
+    // GetCombinedScattering уже восстановил RGB Ми на обоих концах луча.
+    // Вычитаем хвост поканально. Повторная экстраполяция по разности
+    // Рэлея делила на её красный канал. У терминатора он может обнулиться
+    // раньше вклада Ми, обрывая освещённую часть серпа.
     scattering = max(scattering - shadow_transmittance * scattering_p, vec3(0.0));
-    single_mie_scattering = max(
-        single_mie_scattering - shadow_transmittance * single_mie_scattering_p, vec3(0.0));
+    DimensionlessSpectrum mie_transmittance = shadow_transmittance;
   #ifdef COMBINED_SCATTERING_TEXTURES
-    // При почти нулевой красной разности восстановление остальных каналов
-    // может завысить вклад. Часть луча не может рассеять больше всего луча.
-    single_mie_scattering = min(GetExtrapolatedSingleMieScattering(
-        atmosphere, vec4(scattering, single_mie_scattering.r)), single_mie_scattering_full);
+    // У тонкой дымки спектр Ми фиксирован, а его амплитуду задаёт красный
+    // канал. Сохраняем тот же спектр и при вычитании хвоста луча.
+    if (UseThinHazeSpectrum(atmosphere)) mie_transmittance = shadow_transmittance.rrr;
   #endif
+    single_mie_scattering = max(
+        single_mie_scattering - mie_transmittance * single_mie_scattering_p, vec3(0.0));
     // Освещённость вдоль луча уже учтена в LUT через GetTransmittanceToSun.
     // Отсечка Ми по mu_s начала луча (hack оригинала для земного горизонта)
     // гасила и его освещённую часть: с орбиты начало лежит на top_radius,
