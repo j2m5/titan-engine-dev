@@ -1,4 +1,5 @@
 import { FC } from 'react'
+import TitanField from './TitanField'
 import { TitanSelectProps } from '@titanui/types'
 
 /**
@@ -10,6 +11,8 @@ const TitanSelect: FC<TitanSelectProps> = ({
   value,
   options,
   label,
+  ariaLabel,
+  ariaDescribedBy,
   placeholder,
   placeholderValue = '',
   invalid = false,
@@ -18,12 +21,14 @@ const TitanSelect: FC<TitanSelectProps> = ({
   onChange
 }) => {
   return (
-    <label className={`titan-field ${invalid ? 'invalid' : ''}`} style={style}>
-      {label && <span className="titan-field-label">{label}</span>}
+    <TitanField label={label} invalid={invalid} style={style}>
       <select
         className="titan-input titan-select"
         value={value}
         disabled={disabled}
+        aria-label={ariaLabel}
+        aria-describedby={ariaDescribedBy}
+        aria-invalid={invalid || undefined}
         onChange={(e) => onChange(e.target.value)}
       >
         {placeholder !== undefined && <option value={placeholderValue}>{placeholder}</option>}
@@ -33,7 +38,7 @@ const TitanSelect: FC<TitanSelectProps> = ({
           </option>
         ))}
       </select>
-    </label>
+    </TitanField>
   )
 }
 

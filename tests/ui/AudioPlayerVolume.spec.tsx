@@ -44,6 +44,8 @@ describe('AudioPlayer cached volume', () => {
     else vi.spyOn(Storage.prototype, 'getItem').mockImplementation(deny)
 
     expect(mountPlayer().volume).toBe(0.1)
+    expect(container.querySelector('.titan-slider[aria-label="Volume"]')?.getAttribute('aria-valuetext')).toBe('10%')
+    expect(container.querySelector('.titan-slider[aria-label="Track position"]')).toBeTruthy()
   })
 
   it('keeps mute usable without an uncaught error when the write quota is exhausted', () => {

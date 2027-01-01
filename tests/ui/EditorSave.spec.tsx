@@ -603,7 +603,7 @@ describe('JSON field and editor save integration', () => {
     act(() => inputJson('{ second'))
     click('First')
     expect(container.querySelector('textarea')?.value).toBe('{ first')
-    expect(container.textContent).toContain('JSON error')
+    expect(container.querySelector('.titan-hint.error')?.textContent).toContain('JSON error')
     click('Switch table')
     await act(async () => editor.save())
     expect(saveSpy).not.toHaveBeenCalled()
@@ -689,6 +689,7 @@ it('редактор сохраняет введённый JSON, блокиру�
   act(() => inputJson(invalid))
   expect(save.disabled).toBe(true)
   expect(container.querySelector('.titan-issue.error')?.textContent).toContain('landform')
+  expect(container.querySelector('.titan-alert.titan-issue.error')?.hasAttribute('role')).toBe(false)
   expect(container.querySelector('textarea')!.value).toBe(invalid)
 
   act(() => inputJson(original))

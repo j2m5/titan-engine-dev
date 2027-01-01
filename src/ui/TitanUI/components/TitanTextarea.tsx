@@ -1,4 +1,5 @@
 import { FC } from 'react'
+import TitanField from './TitanField'
 import { TitanTextareaProps } from '@titanui/types'
 
 /**
@@ -8,6 +9,8 @@ import { TitanTextareaProps } from '@titanui/types'
 const TitanTextarea: FC<TitanTextareaProps> = ({
   value,
   label,
+  ariaLabel,
+  ariaDescribedBy,
   placeholder,
   rows = 3,
   invalid = false,
@@ -16,17 +19,19 @@ const TitanTextarea: FC<TitanTextareaProps> = ({
   onChange
 }) => {
   return (
-    <label className={`titan-field ${invalid ? 'invalid' : ''}`} style={style}>
-      {label && <span className="titan-field-label">{label}</span>}
+    <TitanField label={label} invalid={invalid} style={style}>
       <textarea
         className="titan-input titan-textarea"
         value={value}
         placeholder={placeholder}
         rows={rows}
         disabled={disabled}
+        aria-label={ariaLabel}
+        aria-describedby={ariaDescribedBy}
+        aria-invalid={invalid || undefined}
         onChange={(e) => onChange(e.target.value)}
       />
-    </label>
+    </TitanField>
   )
 }
 

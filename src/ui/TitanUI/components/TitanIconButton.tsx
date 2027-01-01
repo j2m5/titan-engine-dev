@@ -1,8 +1,8 @@
 import { FC } from 'react'
 import { formatCssValue as fcv } from '@titanui/utils/helpers'
-import { TitanButtonProps } from '@titanui/types'
+import { TitanIconButtonProps } from '@titanui/types'
 
-const TitanIconButton: FC<TitanButtonProps> = ({
+const TitanIconButton: FC<TitanIconButtonProps> = ({
   children,
   height = 40,
   width = 40,
@@ -11,6 +11,7 @@ const TitanIconButton: FC<TitanButtonProps> = ({
   ariaLabel,
   ariaExpanded,
   ariaControls,
+  ariaPressed,
   onClick
 }) => {
   return (
@@ -19,6 +20,7 @@ const TitanIconButton: FC<TitanButtonProps> = ({
       disabled={disabled}
       title={title}
       aria-label={ariaLabel}
+      aria-pressed={ariaPressed}
       aria-expanded={ariaExpanded}
       aria-controls={ariaControls}
       className="titan-icon-button"

@@ -1,5 +1,7 @@
 import { FC, useMemo, useState, ReactNode } from 'react'
 import { Closable } from '@titanui/types'
+import TitanHint from '@titanui/components/TitanHint'
+import TitanAlert from '@titanui/components/TitanAlert'
 import TitanModal from '@titanui/components/TitanModal'
 import TitanTabs, { TitanTab } from '@titanui/components/TitanTabs'
 import TitanButton from '@titanui/components/TitanButton'
@@ -42,12 +44,14 @@ const DataEditorModal: FC<Closable & { visible: boolean }> = ({ visible, onClose
 
   const actions = (
     <TitanFlex align="center" style={{ gap: '10px' }}>
-      <span style={{ fontSize: '12px', color: validation.ok && !hasFieldErrors ? '#bbbbbb' : '#c0392b' }}>
-        {hasSaveConflict && <span role="alert" style={{ display: 'block', color: '#ffac90' }}>{saveStatus}</span>}
-        {hasFieldErrors ? 'Invalid input — cannot save' : !validation.ok
-          ? `${validation.errors.length} error(s) — cannot save`
-          : !hasSaveConflict && (saveStatus || `${validation.warnings.length} warning(s)`)}
-      </span>
+      <div>
+        {hasSaveConflict && <TitanHint role="alert" type="warning">{saveStatus}</TitanHint>}
+        <TitanHint type={validation.ok && !hasFieldErrors ? 'info' : 'error'}>
+          {hasFieldErrors ? 'Invalid input — cannot save' : !validation.ok
+            ? `${validation.errors.length} error(s) — cannot save`
+            : !hasSaveConflict && (saveStatus || `${validation.warnings.length} warning(s)`)}
+        </TitanHint>
+      </div>
       <TitanButton onClick={save} disabled={saving || hasFieldErrors || !validation.ok}>
         {saving ? 'Saving…' : 'Save to generated'}
       </TitanButton>
@@ -57,14 +61,12 @@ const DataEditorModal: FC<Closable & { visible: boolean }> = ({ visible, onClose
 
   return (
     <ModalWindowWide visible={visible} title="Data Editor" actions={actions} onClose={onClose}>
-      <TitanTabs tabs={tabs} active={activeTable} onChange={setActiveTable} />
-
-      <div style={{ height: '14px' }} />
+      <TitanTabs tabs={tabs} active={activeTable} onChange={setActiveTable} style={{ marginBottom: 14 }} />
 
       {activeSpec ? (
         <TablePanel spec={activeSpec} editor={editor} />
       ) : (
-        <div style={{ color: '#888', padding: '30px', textAlign: 'center' }}>“{activeTable}” editor — coming next.</div>
+        <TitanHint>“{activeTable}” editor — coming next.</TitanHint>
       )}
 
       {tableIssues.length > 0 && (
@@ -72,9 +74,7 @@ const DataEditorModal: FC<Closable & { visible: boolean }> = ({ visible, onClose
           <TitanDivider offsetTop={14} offsetBottom={10} />
           <div className="titan-editor-issues">
             {tableIssues.map((issue, i) => (
-              <div key={i} className={`titan-issue ${issue.level}`}>
-                [{issue.level}] {issue.message}
-              </div>
+              <TitanAlert key={i} type={issue.level} compact message={`[${issue.level}] ${issue.message}`} />
             ))}
           </div>
         </>

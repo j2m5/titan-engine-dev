@@ -4,6 +4,7 @@ import { XIcon } from '@phosphor-icons/react'
 import TitanButton from '@titanui/components/TitanButton'
 import TitanCard from '@titanui/components/TitanCard'
 import TitanFlex from '@titanui/components/TitanFlex'
+import TitanHint from '@titanui/components/TitanHint'
 import TitanIconButton from '@titanui/components/TitanIconButton'
 import { hasOpenModal, isEditable } from '@titanui/components/modalStack'
 import { bodyInfoStore } from '@/ui/mobx/BodyInfoStore'
@@ -135,7 +136,7 @@ const BodyInfoPanel = observer(() => {
     <TitanFlex align="center" justify="between" width="100%">
       <div>
         <div>{reference.name}</div>
-        <div style={{ fontSize: '12px', opacity: 0.7 }}>{subtitle}</div>
+        <TitanHint>{subtitle}</TitanHint>
       </div>
       <TitanIconButton
         title="Close"
@@ -153,7 +154,7 @@ const BodyInfoPanel = observer(() => {
   const canVisit = actor?.category?.getAttribute('alias') === 'comet' && period > 0 && Number.isFinite(period)
   const footer = (
     <div style={{ width: '100%' }}>
-      <div style={{ fontSize: '12px', opacity: 0.7 }}>Now</div>
+      <TitanHint>Now</TitanHint>
       <Rows rows={liveRows(live, reference.primaryName)} />
       {canVisit && (
         <TitanFlex justify="center" style={{ marginTop: '12px' }}>

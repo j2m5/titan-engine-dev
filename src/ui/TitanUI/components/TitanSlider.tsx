@@ -1,4 +1,5 @@
 import { FC } from 'react'
+import TitanField from './TitanField'
 import { TitanSliderProps } from '@titanui/types'
 import { sliderFill } from '@titanui/utils/helpers'
 
@@ -7,37 +8,44 @@ const TitanSlider: FC<TitanSliderProps> = ({
   min = 0,
   max = 100,
   step = 1,
-  buffer = 0,
-  disabled = false,
-  style = {},
-  onChange
+  buffer = min,
+  label,
+  ariaLabel,
+  ariaValueText,
+  marks,
+  style,
+  ...inputProps
 }) => {
   const { percent, bufferPercent } = sliderFill(value, min, max, buffer)
+  const fill = { '--titan-value': `${percent}%`, '--titan-buffer': `${bufferPercent}%` }
 
-  return (
+  const input = (
     <input
+      {...inputProps}
       className="titan-slider"
-      style={{
-        ...style,
-        background: `linear-gradient(
-          to right,
-          #222222 0%,
-          #222222 ${percent}%,
-          #888888 ${percent}%,
-          #888888 ${bufferPercent}%,
-          #444444 ${bufferPercent}%,
-          #444444 100%
-        )`
-      }}
+      style={{ ...style, ...fill }}
       type="range"
       min={min}
       max={max}
       step={step}
       value={value}
-      disabled={disabled}
-      onChange={onChange}
+      aria-label={ariaLabel ?? label}
+      aria-valuetext={ariaValueText}
     />
   )
+
+  const slider = marks?.length ? (
+    <span className="titan-slider-control">
+      {input}
+      <span className="titan-slider-marks" aria-hidden="true">
+        {marks.map(mark => (
+          <span key={mark} style={{ left: `${sliderFill(mark, min, max, min).percent}%` }} />
+        ))}
+      </span>
+    </span>
+  ) : input
+
+  return label ? <TitanField label={label} valueText={ariaValueText}>{slider}</TitanField> : slider
 }
 
 export default TitanSlider

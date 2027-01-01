@@ -317,7 +317,7 @@ export class AsteroidImpostorLibrary {
     const generation = this.sceneGeneration, gpu = this.gpuGeneration, boundary = this.queue.watermark, started = this.now()
     const valid = (): boolean => generation === this.sceneGeneration && gpu === this.gpuGeneration && !this.isLost()
     const total = this.queue.size + Number(this.active !== null) + this.warmups.size
-    this.progress?.setAsset('Подготовка астероидов')
+    this.progress?.setAsset('Asteroids · rendering views')
     this.progress?.setTotal(total)
     this.progress?.setProgress(0)
     // Программы не используют средние цвета. Ждём карты только перед запеканием атласа.

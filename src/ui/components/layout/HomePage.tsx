@@ -4,6 +4,7 @@ import TitanTopbar from '@titanui/components/TitanTopbar'
 import TitanDivider from '@titanui/components/TitanDivider'
 import TitanCard from '@titanui/components/TitanCard'
 import TitanButton from '@titanui/components/TitanButton'
+import TitanAlert from '@titanui/components/TitanAlert'
 import TitanGrid from '@titanui/components/TitanGrid'
 import TitanFlex from '@titanui/components/TitanFlex'
 import { ScenarioConfig, Scenarios } from '@/config/scenarios'
@@ -64,9 +65,7 @@ function ScenarioMenu({ editor, onOpenEditor }: ScenarioMenuProps) {
         )}
       </TitanTopbar>
       {loadEditor && status === 'failed' && (
-        <div role="alert" style={{ padding: '0 10px 10px', color: '#ffac90' }}>
-          Data Editor failed to load. Select Data Editor to try again.
-        </div>
+        <TitanAlert type="error" role="alert" compact message="Data Editor failed to load. Select Data Editor to try again." />
       )}
       <TitanDivider offsetTop={0} />
       <TitanGrid min={272} gap={20}>

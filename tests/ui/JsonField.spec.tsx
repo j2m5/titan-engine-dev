@@ -57,6 +57,10 @@ describe('JsonField: ввод не переформатируется', () => {
     type('{"seed": ')
 
     expect(textarea().value).toBe('{"seed": ')
+    expect(textarea().getAttribute('aria-label')).toBe('data')
+    expect(textarea().getAttribute('aria-invalid')).toBe('true')
+    const description = textarea().getAttribute('aria-describedby')
+    expect(document.getElementById(description!)?.textContent).toContain('JSON error')
     expect(container.textContent).toContain('JSON error')
   })
 
@@ -73,6 +77,8 @@ describe('JsonField: ввод не переформатируется', () => {
 
     type('{"seed": 3}')
     expect(textarea().value).toBe('{"seed": 3}')
+    expect(textarea().hasAttribute('aria-describedby')).toBe(false)
+    expect(textarea().getAttribute('aria-invalid')).not.toBe('true')
     expect(container.textContent).not.toContain('JSON error')
   })
 })

@@ -1,4 +1,6 @@
-import { FC, useEffect, useState } from 'react'
+import { FC, useEffect, useId, useState } from 'react'
+import TitanLabel from '@titanui/components/TitanLabel'
+import TitanHint from '@titanui/components/TitanHint'
 import TitanTextarea from '@titanui/components/TitanTextarea'
 import TitanSelect from '@titanui/components/TitanSelect'
 import { TitanSelectOption } from '@titanui/types'
@@ -35,6 +37,7 @@ function describesValue(text: string, value: unknown): boolean {
 }
 
 const JsonField: FC<JsonFieldProps> = ({ label, value, cloneOptions, templates, rows = 10, inputState, onInputChange, onChange }) => {
+  const errorId = useId()
   const [localInput, setLocalInput] = useState<JsonInputState>(() => ({
     text: JSON.stringify(value ?? {}, null, 2), error: null
   }))
@@ -105,36 +108,37 @@ const JsonField: FC<JsonFieldProps> = ({ label, value, cloneOptions, templates, 
   }))
 
   return (
-    <div className="titan-field" style={{ gridColumn: '1 / -1' }}>
-      <div className="json-field-toolbar" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-        <span className="titan-field-label">{label}</span>
-        <div className="json-field-actions" style={{ display: 'flex', gap: '8px' }}>
+    <div className="titan-form-full json-field">
+      <div className="json-field-toolbar">
+        <TitanLabel>{label}</TitanLabel>
+        <div className="json-field-actions">
           {templates && templates.length > 0 && (
-            <div style={{ minWidth: '180px' }}>
-              <TitanSelect
-                value={templateId}
-                placeholder="— template… —"
-                options={templateOptions}
-                onChange={handleTemplate}
-              />
-            </div>
+            <TitanSelect
+              ariaLabel="Template"
+              value={templateId}
+              placeholder="— template… —"
+              options={templateOptions}
+              onChange={handleTemplate}
+            />
           )}
           {cloneOptions && cloneOptions.length > 0 && (
-            <div style={{ minWidth: '220px' }}>
-              <TitanSelect
-                value={cloneId}
-                placeholder="— clone from… —"
-                options={selectOptions}
-                onChange={handleClone}
-              />
-            </div>
+            <TitanSelect
+              ariaLabel="Clone from"
+              value={cloneId}
+              placeholder="— clone from… —"
+              options={selectOptions}
+              onChange={handleClone}
+            />
           )}
         </div>
       </div>
 
-      <TitanTextarea label="" value={text} rows={rows} invalid={error !== null} onChange={handleText} />
-
-      {error && <span style={{ color: '#e74c3c', fontSize: '12px' }}>JSON error: {error}</span>}
+      <TitanTextarea
+        ariaLabel={label}
+        ariaDescribedBy={error ? errorId : undefined}
+        value={text} rows={rows} invalid={error !== null} onChange={handleText}
+      />
+      {error && <TitanHint id={errorId} type="error">JSON error: {error}</TitanHint>}
     </div>
   )
 }

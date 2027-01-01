@@ -121,6 +121,30 @@ describe('AudioPlayer playback lifecycle', () => {
     expect(container.querySelector('button[title="Pause"]')).not.toBeNull()
   })
 
+  it('exposes repeat mode through the same pressed state as the audio element', () => {
+    const audio = renderTrack()
+    act(() => audio.dispatchEvent(new Event('canplay')))
+    const repeat = container.querySelector<HTMLButtonElement>('.titan-icon-button[title="Repeat"]')!
+    expect(repeat.getAttribute('aria-pressed')).toBe('false')
+    for (const pressed of [true, false]) {
+      act(() => repeat.click())
+      expect(audio.loop).toBe(pressed)
+      expect(repeat.getAttribute('aria-pressed')).toBe(String(pressed))
+    }
+  })
+
+  it('opens the hidden file input through the named TitanUI button', () => {
+    renderTrack()
+    const field = container.querySelector<HTMLInputElement>('input[type="file"]')!
+    expect(field.hidden).toBe(true)
+    expect(field.accept).toBe('audio/mpeg,audio/wav,audio/ogg')
+    const open = vi.spyOn(field, 'click').mockImplementation(() => {})
+    const add = Array.from(container.querySelectorAll<HTMLButtonElement>('.titan-button'))
+      .find(button => button.textContent?.includes('Add a track'))!
+    act(() => add.click())
+    expect(open).toHaveBeenCalledOnce()
+  })
+
   it('ignores an empty file selection without changing the playlist', async () => {
     renderTrack()
     const originalTracks = [...audioPlayerStore.tracks]

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import TitanHint from '@titanui/components/TitanHint'
+import TitanButton from '@titanui/components/TitanButton'
 import type { NebulaRenderingData } from '@/core/renderables/Nebula/NebulaRenderingData'
 import type { createNebulaPreview } from './nebulaPreviewRenderer'
 
@@ -61,7 +63,7 @@ export default function NebulaPreview({ data }: { data: NebulaRenderingData | nu
     }
   }, [data, lost, supported])
 
-  if (!supported) return <p className="nebula-editor-hint">Preview requires WebGL2. You can still edit and save parameters.</p>
+  if (!supported) return <TitanHint>Preview requires WebGL2. You can still edit and save parameters.</TitanHint>
   const ready = !!data && !lost && status === 'Drag to orbit'
   return <div className="nebula-preview">
     <canvas ref={canvas} width={512} height={256} aria-label="Nebula preview" tabIndex={0}
@@ -79,8 +81,8 @@ export default function NebulaPreview({ data }: { data: NebulaRenderingData | nu
         preview.current?.rotate(...delta)
       }} />
     <div className="nebula-preview-bar">
-      <span role="status">{lost ? 'Waiting for WebGL' : !data ? 'Preview paused' : status}</span>
-      <button type="button" disabled={!ready} className="nebula-editor-reset" onClick={() => preview.current?.reset()}>Reset view</button>
+      <TitanHint role="status">{lost ? 'Waiting for WebGL' : !data ? 'Preview paused' : status}</TitanHint>
+      <TitanButton compact disabled={!ready} onClick={() => preview.current?.reset()}>Reset view</TitanButton>
     </div>
     <span id="nebula-preview-help" className="nebula-editor-legend">Drag or use arrow keys to orbit the nebula.</span>
   </div>

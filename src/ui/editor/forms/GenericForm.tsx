@@ -1,4 +1,5 @@
 import { FC } from 'react'
+import TitanHint from '@titanui/components/TitanHint'
 import TitanInput from '@titanui/components/TitanInput'
 import TitanTextarea from '@titanui/components/TitanTextarea'
 import TitanSelect from '@titanui/components/TitanSelect'
@@ -29,9 +30,9 @@ const GenericForm: FC<GenericFormProps> = ({
   spec, row, draft, actorsById, onChange, onDelete, getJsonInput, onJsonInputChange
 }) => {
   if (!row) {
-    return <div style={{ color: '#888', padding: '20px' }}>
+    return <TitanHint>
       {spec.canCreate === false ? 'Select a record.' : 'Select a record or create a new one.'}
-    </div>
+    </TitanHint>
   }
 
   const update = (key: string, value: unknown): void => {

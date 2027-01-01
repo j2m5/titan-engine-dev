@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import TitanButton from '@titanui/components/TitanButton'
 import TitanIconButton from '@titanui/components/TitanIconButton'
+import TitanSlider from '@titanui/components/TitanSlider'
 import TitanTabs from '@titanui/components/TitanTabs'
 import TitanFlex from '@titanui/components/TitanFlex'
 import TitanContainer from '@titanui/components/TitanContainer'
@@ -34,6 +35,13 @@ describe('TitanButton передаёт disabled', () => {
 })
 
 describe('размеры из style не затираются', () => {
+  it('TitanButton reserves its requested dimensions across text changes', () => {
+    const markup = renderToStaticMarkup(<TitanButton width={132} height={40} ariaPressed>Pause</TitanButton>)
+    expect(markup).toContain('width:132px')
+    expect(markup).toContain('height:40px')
+    expect(markup).toContain('aria-pressed="true"')
+  })
+
   it('TitanFlex: style.width остаётся, пока width не передан пропом', () => {
     expect(renderToStaticMarkup(<TitanFlex style={{ width: 300 }}>x</TitanFlex>)).toContain('width:300px')
   })
@@ -62,6 +70,18 @@ describe('размеры из style не затираются', () => {
 })
 
 describe('sliderFill — заливка слайдера', () => {
+  it('draws only an explicit buffer, including on scales that start below zero', () => {
+    const host = document.createElement('div')
+    host.innerHTML = renderToStaticMarkup(<>
+      <TitanSlider value={-1} min={-2} max={2} onChange={() => {}} />
+      <TitanSlider value={15} max={60} buffer={30} onChange={() => {}} />
+    </>)
+    const [exposure, track] = host.querySelectorAll('input')
+    expect(exposure.style.getPropertyValue('--titan-value')).toBe('25%')
+    expect(exposure.style.getPropertyValue('--titan-buffer')).toBe('25%')
+    expect(track.style.getPropertyValue('--titan-buffer')).toBe('50%')
+  })
+
   it('доля значения и буфера в процентах', () => {
     expect(sliderFill(25, 0, 100, 50)).toEqual({ percent: 25, bufferPercent: 50 })
   })

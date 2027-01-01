@@ -69,6 +69,14 @@ beforeEach(() => {
 })
 afterEach(() => { act(() => root.unmount()); container.remove() })
 
+it('uses native disclosure groups and named TitanUI actions without submitting the form', () => {
+  const summaries = Array.from(container.querySelectorAll('details.titan-details > summary'))
+  expect(summaries.map(item => item.textContent)).toContain('Advanced JSON')
+  const reset = container.querySelector<HTMLButtonElement>('.titan-button[aria-label="Reset Gas density"]')
+  expect(reset?.type).toBe('button')
+  expect(reset?.disabled).toBe(false)
+})
+
 it('edits the gas morphology without replacing the shape or palette', () => {
   expect(field('Morphology').value).toBe('diffuse')
   const original = data()
@@ -97,11 +105,15 @@ it('previews only the most recent valid draft, cancels incomplete work and relea
     selectRow()
     const canvas = container.querySelector('canvas[aria-label="Nebula preview"]')
     expect(canvas).toBeTruthy()
+    const view = container.querySelector<HTMLButtonElement>('.nebula-preview .titan-button')
+    expect(view?.type).toBe('button')
+    expect(view?.disabled).toBe(true)
     edit('Gas density', '0.4')
     edit('Gas density', '0.8')
     await flush()
     expect(preview.start).toHaveBeenCalledTimes(1)
     expect(preview.start).toHaveBeenCalledWith(expect.objectContaining({ density: 0.8 }))
+    expect(view?.disabled).toBe(false)
     click('Reset view')
     expect(preview.reset).toHaveBeenCalled()
     edit('Gas density', '')
@@ -115,7 +127,7 @@ it('previews only the most recent valid draft, cancels incomplete work and relea
     const steps = preview.step.mock.calls.length
     await flush()
     expect(preview.step).toHaveBeenCalledTimes(steps)
-    expect(container.textContent).toContain('Preview paused')
+    expect(container.querySelector('.titan-hint[role=status]')?.textContent).toBe('Preview paused')
     click('Toggle table')
     expect(preview.dispose).toHaveBeenCalledTimes(1)
     expect(saveSpy).not.toHaveBeenCalled()
@@ -182,7 +194,7 @@ it('retains oversized JSON for repair and points to the first unsupported entry'
   await act(async () => { input(container.querySelector('textarea')!, text); await editor.save() })
   expect(saveSpy).not.toHaveBeenCalled()
   expect(container.querySelector('textarea')!.value).toBe(text)
-  expect(container.querySelector('.nebula-editor-error')?.textContent).toContain('lobes[8]')
+  expect(container.querySelector('.nebula-editor [role="alert"]')?.textContent).toContain('lobes[8]')
   act(() => input(container.querySelector('textarea')!, JSON.stringify({ size: 30, lobes: Array(8).fill({}) })))
   expect(editor.hasFieldErrors).toBe(false)
 })

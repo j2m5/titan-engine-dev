@@ -59,6 +59,8 @@ it('не переносит выбор на запись с тем же id из 
 
   act(() => first().click())
   expect(first().getAttribute('aria-pressed')).toBe('true')
+  expect(first().matches('button.titan-list-item[type=button]')).toBe(true)
+  expect(first().style.background).toBe('')
   act(() => tab('Orbits').click())
   expect(first().textContent).toContain('#1 ')
   expect(container.querySelector('.titan-editor-row[aria-pressed=true]')).toBeNull()

@@ -29,6 +29,8 @@ const AudioProgressBar: FC<AudioProgressBarProps> = (props: AudioProgressBarProp
         <TitanLabel>{elapsedDisplay}</TitanLabel>
       </span>
       <TitanSlider
+        ariaLabel="Track position"
+        ariaValueText={elapsedDisplay}
         value={currentProgress}
         buffer={buffered}
         step={1}

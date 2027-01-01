@@ -1,11 +1,24 @@
-import { useEffect, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
   ArrowCounterClockwiseIcon, CornersInIcon, CornersOutIcon, EyeSlashIcon, PauseIcon, PlayIcon
 } from '@phosphor-icons/react'
+import TitanButton from '@titanui/components/TitanButton'
+import TitanLabel from '@titanui/components/TitanLabel'
+import TitanSlider from '@titanui/components/TitanSlider'
+import TitanTabs from '@titanui/components/TitanTabs'
 import TitanIconButton from '@titanui/components/TitanIconButton'
 import MainAppBar from '@/ui/components/layout/MainAppBar'
 import type { GalaxyFlight } from '@/core/renderables/galaxy/GalaxyFlight'
+import { tourStops } from '@/core/renderables/galaxy/route'
 import './galaxy.scss'
+
+const marks = tourStops.map(stop => stop.time)
+const views = tourStops.map((stop, index) => ({
+  key: String(stop.time),
+  label: stop.name,
+  compactLabel: String(index + 1),
+  title: stop.caption + ' (' + (index + 1) + ')'
+}))
 
 function clock(seconds: number): string {
   return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0')
@@ -39,73 +52,78 @@ function FullscreenButton() {
 
 export default function GalaxyNavigation({ flight }: { flight: GalaxyFlight }) {
   useSyncExternalStore(flight.subscribe, flight.getSnapshot)
-  const { time, view, manual, playing, tourDuration, tourStops } = flight
-  if (flight.contextLost) return <div className="galaxy-recovery" role="status">Restoring the Milky Way…</div>
+  const { time, view, manual, playing, tourDuration } = flight
+  if (flight.contextLost) {
+    return <div className="galaxy-recovery" role="status"><TitanLabel>Restoring the Milky Way…</TitanLabel></div>
+  }
   if (flight.hidden) return <div className="galaxy-hidden" />
   const current = flight.overview ? tourStops[1] : tourStops.reduce<typeof tourStops[number]>((nearest, stop) =>
     Math.abs(stop.time - time) <= Math.abs(nearest.time - time) ? stop : nearest, tourStops[0])
   const action = playing ? 'Pause tour' : time >= tourDuration ? 'Replay tour' : 'Play tour'
-  const progress = (seconds: number) => seconds / tourDuration * 100 + '%'
 
   return (
     <>
       <MainAppBar />
       <section className="galaxy-nav" aria-label="Milky Way flight">
         <div className="galaxy-readout">
-          <span>{manual ? 'Free flight' : current.caption}</span>
+          <TitanLabel size="clamp(12px, 4vw, 14px)">{manual ? 'Free flight' : current.caption}</TitanLabel>
           <div className="galaxy-metrics">
-            <span>{distance(view.eye.length())} from centre</span>
-            <span>{manual ? distance(flight.speed) + '/s' : distance(Math.abs(view.eye.z)) + ' from plane'}</span>
+            <TitanLabel>
+              <span>{distance(view.eye.length())}</span> <span className="galaxy-from">from </span>centre
+              {' · '}
+              {manual
+                ? <span>{distance(flight.speed)}/s</span>
+                : <><span>{distance(Math.abs(view.eye.z))}</span> <span className="galaxy-from">from </span>plane</>}
+            </TitanLabel>
           </div>
         </div>
         <div className="galaxy-transport">
-          <button type="button" className="galaxy-play" title={action + ' (Space)'} aria-label={action}
-            onClick={() => flight.togglePlay()}>
+          <TitanButton
+            width="var(--tour-button-width, 132px)"
+            height={40}
+            title={action + ' (Space)'}
+            ariaLabel={action}
+            onClick={() => flight.togglePlay()}
+          >
             {playing ? <PauseIcon weight="fill" size={16} /> : <PlayIcon weight="fill" size={16} />}
             <span>{action}</span>
-          </button>
+          </TitanButton>
           {manual && (
             <TitanIconButton title="Return to tour (Esc)" ariaLabel="Return to tour" onClick={() => flight.returnToTour()}>
               <ArrowCounterClockwiseIcon size={22} />
             </TitanIconButton>
           )}
-          <div className="galaxy-seek">
-            <input
-              type="range" min={0} max={tourDuration} step={0.01} value={time}
-              style={{ '--progress': progress(time) } as CSSProperties}
-              aria-label="Tour position" aria-valuetext={clock(time)}
-              onPointerDown={() => {
-                if (playing) flight.togglePlay()
-                flight.scrubbing = true
-              }}
-              onPointerUp={event => event.currentTarget.blur()}
-              onChange={event => flight.seek(event.currentTarget.valueAsNumber)}
-              onKeyDown={event => {
-                if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-                  event.preventDefault()
-                  flight.seek(time + (event.key === 'ArrowRight' ? 1 : -1))
-                }
-              }}
-            />
-            {tourStops.map(stop => <i key={stop.time} style={{ left: progress(stop.time) }} />)}
-          </div>
-          <span className="galaxy-clock">{clock(time)} <span>/ {clock(tourDuration)}</span></span>
+          <TitanSlider
+            max={tourDuration} step={0.01} value={time} marks={marks}
+            ariaLabel="Tour position" ariaValueText={clock(time)}
+            onPointerDown={() => {
+              if (playing) flight.togglePlay()
+              flight.scrubbing = true
+            }}
+            onPointerUp={event => event.currentTarget.blur()}
+            onPointerCancel={event => event.currentTarget.blur()}
+            onChange={event => flight.seek(event.currentTarget.valueAsNumber)}
+            onKeyDown={event => {
+              if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+                event.preventDefault()
+                flight.seek(time + (event.key === 'ArrowRight' ? 1 : -1))
+              }
+            }}
+          />
+          <TitanLabel>{clock(time)} <span className="galaxy-duration">/ {clock(tourDuration)}</span></TitanLabel>
           <TitanIconButton title="Hide interface (H)" ariaLabel="Hide interface" onClick={() => flight.toggleUI()}>
             <EyeSlashIcon size={21} />
           </TitanIconButton>
           <FullscreenButton />
         </div>
         <nav className="galaxy-stops" aria-label="Tour views">
-          {tourStops.map((stop, index) => (
-            <button type="button" key={stop.time} aria-label={stop.name} title={stop.caption + ' (' + (index + 1) + ')'}
-              aria-current={!manual && current === stop} onClick={event => {
-                // A pointer selection should return Space to the tour. Keep focus for keyboard users.
-                if (event.detail > 0) event.currentTarget.blur()
-                flight.seek(stop.time)
-              }}>
-              <span>{stop.name}</span><span>{index + 1}</span>
-            </button>
-          ))}
+          <TitanTabs
+            tabs={views}
+            active={manual ? '' : String(current.time)}
+            style={{ justifyContent: 'center' }}
+            blurOnPointerSelect
+            onChange={key => flight.seek(Number(key))}
+          />
         </nav>
       </section>
     </>

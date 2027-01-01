@@ -4,7 +4,7 @@ import TitanFlex from '@titanui/components/TitanFlex'
 import TitanLabel from '@titanui/components/TitanLabel'
 import TitanSlider from '@titanui/components/TitanSlider'
 import TitanDivider from '@titanui/components/TitanDivider'
-import TitanButton from '@titanui/components/TitanButton'
+import TitanFileButton from '@titanui/components/TitanFileButton'
 import TitanIconButton from '@titanui/components/TitanIconButton'
 import AudioProgressBar from '@/ui/components/common/audio/AudioProgressBar'
 import TrackList from '@/ui/components/common/audio/TrackList'
@@ -24,6 +24,8 @@ import { audioPlayerStore } from '@/ui/mobx/AudioPlayerStore'
 import { notificationStore } from '@/ui/mobx/NotificationStore'
 import { hasNextTrack, trackLabel } from '@/ui/components/common/audio/trackHelpers'
 
+const trackTypes = ['audio/mpeg', 'audio/wav', 'audio/ogg']
+
 const startPlayback = (audio: HTMLAudioElement): void => {
   // Autoplay policies and interrupted requests can reject; media events own UI state.
   void audio.play().catch(() => {})
@@ -35,7 +37,6 @@ const AudioPlayer = observer((props: AudioPlayerProps) => {
   const tracks: ITrack[] = audioPlayerStore.tracks
 
   const audioRef = useRef<HTMLAudioElement | null>(null)
-  const fileRef = useRef<HTMLInputElement>(null)
 
   const [duration, setDuration] = useState(0)
   const [currentProgress, setCurrentProgress] = useState(0)
@@ -153,31 +154,13 @@ const AudioPlayer = observer((props: AudioPlayerProps) => {
     }
   }
 
-  const handleAddTrack = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
-    const files: FileList | null = event.target.files
-    const allowedTypes: string[] = ['audio/mpeg', 'audio/wav', 'audio/ogg']
-    if (files?.length) {
-      const file: File = files[0]
-
-      if (!allowedTypes.includes(file.type)) {
-        notificationStore.dispatch({ type: 'error', message: 'Unsupported file type (Supports MP3, WAV, OGG)' })
-
-        return
-      }
-
-      const title: string = file.name
-      const src: string = URL.createObjectURL(file)
-
-      const newTrack: { title: string; src: string } = { title, src }
-
-      await audioPlayerStore.add(newTrack)
+  const handleAddTrack = async (file: File): Promise<void> => {
+    if (!trackTypes.includes(file.type)) {
+      notificationStore.dispatch({ type: 'error', message: 'Unsupported file type (Supports MP3, WAV, OGG)' })
+      return
     }
-  }
 
-  const handleClickAdd = (): void => {
-    if (fileRef.current) {
-      fileRef.current.click()
-    }
+    await audioPlayerStore.add({ title: file.name, src: URL.createObjectURL(file) })
   }
 
   return (
@@ -239,8 +222,8 @@ const AudioPlayer = observer((props: AudioPlayerProps) => {
         <TitanIconButton title="Next track" disabled={!isReady || trackIndex === trackCount - 1} onClick={handleNext}>
           <SkipForwardIcon size={20} />
         </TitanIconButton>
-        <TitanIconButton title="Repeat" disabled={!isReady || trackIndex === -1} onClick={handleLoop}>
-          <ArrowsClockwiseIcon color={loop ? '#f0f0f0' : '#888888'} size={20} />
+        <TitanIconButton title="Repeat" ariaPressed={loop} disabled={!isReady || trackIndex === -1} onClick={handleLoop}>
+          <ArrowsClockwiseIcon size={20} />
         </TitanIconButton>
       </TitanFlex>
       <TitanFlex justify="center" align="center" width="100%" style={{ margin: '0 0 10px' }}>
@@ -248,6 +231,8 @@ const AudioPlayer = observer((props: AudioPlayerProps) => {
           <SpeakerSimpleLowIcon size={20} />
         </TitanIconButton>
         <TitanSlider
+          ariaLabel="Volume"
+          ariaValueText={`${Math.round(volume * 100)}%`}
           value={volume}
           step={0.01}
           min={0}
@@ -271,16 +256,9 @@ const AudioPlayer = observer((props: AudioPlayerProps) => {
       </TitanFlex>
       <TitanDivider />
       <TitanFlex justify="center" width="100%">
-        <input
-          ref={fileRef}
-          type="file"
-          accept="audio/mpeg,audio/wav,audio/ogg"
-          style={{ display: 'none' }}
-          onChange={(event: ChangeEvent<HTMLInputElement>) => handleAddTrack(event)}
-        />
-        <TitanButton onClick={handleClickAdd}>
+        <TitanFileButton accept={trackTypes.join(',')} onSelect={handleAddTrack}>
           <PlusIcon size={20} /> Add a track
-        </TitanButton>
+        </TitanFileButton>
       </TitanFlex>
     </div>
   )

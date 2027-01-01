@@ -1,6 +1,5 @@
 import { FC, ReactNode } from 'react'
-import TitanLabel from '@titanui/components/TitanLabel'
-import TitanDivider from '@titanui/components/TitanDivider'
+import TitanSection from '@titanui/components/TitanSection'
 import {
   ArrowsClockwiseIcon,
   ClockClockwiseIcon,
@@ -26,11 +25,9 @@ const Glyph: FC<{ children: ReactNode }> = ({ children }) => (
 )
 
 const Section: FC<{ title: string; children: ReactNode }> = ({ title, children }) => (
-  <div>
-    <TitanLabel>{title}</TitanLabel>
-    <TitanDivider offsetTop={6} offsetBottom={6} />
-    <ul style={{ margin: 0, paddingLeft: 20, lineHeight: 1.6 }}>{children}</ul>
-  </div>
+  <TitanSection title={title}>
+    <ul>{children}</ul>
+  </TitanSection>
 )
 
 const ICON_SIZE: number = 16
@@ -38,7 +35,7 @@ const ICON_SIZE: number = 16
 /** Справка по управлению — сверена с текущим интерфейсом (AstroControls, ObjectList, TimeSpeed, MainAppBar) */
 const TutorialContent = () => {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 560 }}>
+    <div className="tutorial-panel">
       <Section title="Camera">
         <li>
           <b>W</b> / <b>S</b> — forward / back, <b>A</b> / <b>D</b> — left / right, <b>R</b> / <b>F</b> — up / down

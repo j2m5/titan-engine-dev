@@ -90,7 +90,7 @@ it.each(['conflict', 'success'])('retains the draft and a late %s through scenar
     selectActor()
     expect(description().value).toBe('Pending draft')
     if (outcome === 'conflict') {
-      expect(container.querySelector('[role="alert"]')?.textContent).toContain('actors.ts')
+      expect(container.querySelector('.titan-hint[role="alert"]')?.textContent).toContain('actors.ts')
     } else {
       expect(container.textContent).toContain('Saved 1 file')
       post.mockResolvedValueOnce(Response.json({ ok: true, written: [path] }))

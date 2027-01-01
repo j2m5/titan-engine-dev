@@ -32,10 +32,10 @@ export interface Customizable {
 export interface TitanContainerProps extends HasChildren, Resizable, Customizable {}
 
 export interface TitanLabelProps extends HasChildren {
-  size?: number
+  size?: React.CSSProperties['fontSize']
 }
 
-export interface TitanButtonProps extends HasChildren, Resizable, Clickable {
+export interface TitanIconButtonProps extends HasChildren, Resizable, Clickable {
   disabled?: boolean
   /** Всплывающая подсказка; у кнопки-иконки это и её имя для экранного диктора */
   title?: string
@@ -43,6 +43,11 @@ export interface TitanButtonProps extends HasChildren, Resizable, Clickable {
   ariaLabel?: string
   ariaExpanded?: boolean
   ariaControls?: string
+  ariaPressed?: boolean
+}
+
+export interface TitanButtonProps extends TitanIconButtonProps {
+  compact?: boolean
 }
 
 export interface TitanTopbarProps extends HasChildren, Customizable {
@@ -81,9 +86,13 @@ export interface TitanDividerProps {
   offsetBottom?: number
 }
 
-export interface TitanListItemProps extends HasChildren, Customizable, Clickable<HTMLDivElement> {
+export type TitanListItemProps = HasChildren & Customizable & {
   icon?: React.ReactNode
-}
+  className?: string
+} & (
+  | ({ as?: 'div' } & Clickable<HTMLDivElement>)
+  | ({ as: 'button'; pressed?: boolean } & Clickable)
+)
 
 export interface TitanFlexProps extends HasChildren, Resizable, Customizable {
   align?: FlexAlignValues
@@ -95,7 +104,13 @@ export interface TitanGridProps extends HasChildren {
   gap?: number
 }
 
-export interface TitanSliderProps extends Customizable {
+export interface TitanSliderProps extends Customizable,
+  Pick<React.InputHTMLAttributes<HTMLInputElement>, 'onPointerDown' | 'onPointerUp' | 'onPointerCancel' | 'onKeyDown'> {
+  label?: string
+  ariaLabel?: string
+  ariaValueText?: string
+  /** Positions in the same units as value, min and max. */
+  marks?: readonly number[]
   value: number
   min?: number
   max?: number
@@ -115,10 +130,15 @@ export interface TitanAlertProps {
   type: AlertType
   message: string
   showIcon?: boolean
+  compact?: boolean
+  role?: 'alert' | 'status'
 }
 
 export interface TitanFieldProps extends Customizable {
   label?: string
+  /** Имя поля для экранного диктора, когда видимой подписи нет */
+  ariaLabel?: string
+  ariaDescribedBy?: string
   invalid?: boolean
   disabled?: boolean
 }
@@ -132,8 +152,6 @@ export interface TitanInputProps extends TitanFieldProps {
   step?: number | 'any'
   /** Ссылка на сам input — фокус по горячей клавише */
   inputRef?: React.Ref<HTMLInputElement>
-  /** Имя поля для экранного диктора, когда видимой подписи нет */
-  ariaLabel?: string
   onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>
   onChange(value: string): void
 }

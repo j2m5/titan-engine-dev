@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
+import TitanButton from '@titanui/components/TitanButton'
+import TitanDetails from '@titanui/components/TitanDetails'
+import TitanHint from '@titanui/components/TitanHint'
 import TitanInput from '@titanui/components/TitanInput'
 import TitanSelect from '@titanui/components/TitanSelect'
 import JsonField, { type JsonFieldProps, type JsonInputState } from '@/ui/editor/forms/JsonField'
@@ -89,31 +92,30 @@ export default function NebulaDataField({ value, inputState, onInputChange, cont
         invalid={!!problem} options={field.options ?? [{ value: 'true', label: 'Enabled' }, { value: 'false', label: 'Disabled' }]}
         onChange={(choice) => commit(field, field.kind === 'boolean' ? choice === 'true' : choice === '' ? undefined : choice)} />}
       <div className="nebula-editor-field-footer">
-        <span className={problem ? 'nebula-editor-error' : 'nebula-editor-hint'}>{problem ?? field.help ?? field.nullable}</span>
-        <button className="nebula-editor-reset" type="button" aria-label={`Reset ${field.label}`} onClick={() => reset(field)}>Reset</button>
+        <TitanHint type={problem ? 'error' : 'info'}>{problem ?? field.help ?? field.nullable}</TitanHint>
+        <TitanButton compact ariaLabel={`Reset ${field.label}`} onClick={() => reset(field)}>Reset</TitanButton>
       </div>
     </div>
   }
 
   return <div className="nebula-editor">
     <NebulaPreview data={json.error || error ? null : value as NebulaRenderingData} />
-    <p className="nebula-editor-hint">Live draft · Isolated object, fitted to view, up to 96³ voxels. Scene effects and adaptive quality apply in the simulation. Reset restores the inherited value.</p>
-    {json.error && <p className="nebula-editor-error" role="alert">Correct Advanced JSON before editing parameters.</p>}
-    {error && <p className="nebula-editor-error" role="alert">{error}</p>}
+    <TitanHint>Live draft · Isolated object, fitted to view, up to 96³ voxels. Scene effects and adaptive quality apply in the simulation. Reset restores the inherited value.</TitanHint>
+    {json.error && <TitanHint type="error" role="alert">Correct Advanced JSON before editing parameters.</TitanHint>}
+    {error && <TitanHint type="error" role="alert">{error}</TitanHint>}
     {!malformed && <fieldset className="nebula-editor-fields" disabled={!!json.error}>
       <legend className="nebula-editor-legend">Nebula parameters</legend>
-      {NEBULA_EDITOR_GROUPS.map((group) => <details className="nebula-editor-section" key={group.title} open={group.open}>
-        <summary>{group.title}</summary><p className="nebula-editor-hint">{group.help}</p>
+      {NEBULA_EDITOR_GROUPS.map((group) => <TitanDetails key={group.title} title={group.title} open={group.open}>
+        <TitanHint>{group.help}</TitanHint>
         <div className="titan-form-grid">{group.fields.map(renderField)}</div>
-      </details>)}
+      </TitanDetails>)}
     </fieldset>}
-    <details className="nebula-editor-section" open={!!json.error || !!malformed || undefined}>
-      <summary>Advanced JSON</summary>
-      <p className="nebula-editor-hint">Full data, color stops, lobes and cavities. Templates and cloning replace the entire data object.</p>
+    <TitanDetails title="Advanced JSON" open={!!json.error || !!malformed || undefined}>
+      <TitanHint>Full data, color stops, lobes and cavities. Templates and cloning replace the entire data object.</TitanHint>
       <JsonField {...jsonProps} value={value} inputState={json} onInputChange={setJson} onChange={(data) => {
         setControls({ text: '{}', error: controlError(data, {}) })
         onChange(data)
       }} />
-    </details>
+    </TitanDetails>
   </div>
 }

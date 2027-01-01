@@ -16,9 +16,9 @@ const icon = (type: AlertType) => {
   }
 }
 
-const TitanAlert: FC<TitanAlertProps> = ({ type = 'info', message = '', showIcon = false }) => {
+const TitanAlert: FC<TitanAlertProps> = ({ type = 'info', message = '', showIcon = false, compact, role }) => {
   return (
-    <div className={`titan-alert ${type}`}>
+    <div role={role} className={`titan-alert ${type}${compact ? ' titan-issue' : ''}`}>
       {showIcon && <div className={`titan-alert-icon ${type}`}>{icon(type)}</div>}
       <span className="titan-alert-message">{message}</span>
     </div>

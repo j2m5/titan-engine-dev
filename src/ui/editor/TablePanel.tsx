@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react'
+import TitanListItem from '@titanui/components/TitanListItem'
+import TitanLabel from '@titanui/components/TitanLabel'
 import TitanSimpleList from '@titanui/components/TitanSimpleList'
 import TitanButton from '@titanui/components/TitanButton'
 import TitanFlex from '@titanui/components/TitanFlex'
@@ -63,21 +65,20 @@ export function TablePanel({ spec, editor }: { spec: TableSpec; editor: UseEdito
     <div className="titan-editor-body">
       <div className="titan-editor-list">
         <TitanFlex justify="between" align="center" style={{ marginBottom: '10px' }}>
-          <span className="titan-field-label">{spec.title}</span>
+          <TitanLabel>{spec.title}</TitanLabel>
           {spec.canCreate !== false && <TitanButton onClick={handleCreate}>+ New</TitanButton>}
         </TitanFlex>
         <TitanSimpleList style={{ maxHeight: '420px' }}>
           {rows.map((r) => (
-            <button
+            <TitanListItem
               key={r.id}
-              type="button"
-              className="titan-list-item titan-editor-row"
-              aria-pressed={r.id === selectedId}
-              style={r.id === selectedId ? { background: 'rgba(255,255,255,0.12)' } : {}}
+              as="button"
+              className="titan-editor-row"
+              pressed={r.id === selectedId}
               onClick={() => setSelectedId(r.id)}
             >
               {spec.listLabel(r, ctx)}
-            </button>
+            </TitanListItem>
           ))}
         </TitanSimpleList>
       </div>

@@ -1,3 +1,6 @@
+@forward "theme";
+@use "theme";
+
 @font-face {
   font-family: "Google Sans";
   src: url("@titanui/assets/fonts/GoogleSans-Regular.woff2") format("woff2");
@@ -7,30 +10,26 @@
   font-display: swap;
 }
 
-// Общая рамка фокуса с клавиатуры: :focus-visible не срабатывает на клик мышью
-@mixin titan-focus-ring {
-  outline: 1px solid #f0f0f0;
-  outline-offset: 2px;
-}
-
 // border-box: заданные width/height — внешний размер, а не «+ паддинг и рамка».
 // Глобальный сброс не делается намеренно: он задел бы DOM вне библиотеки
 // (подписи и маркеры CSS2D, прицел, панель статистики)
 .titan-container {
   box-sizing: border-box;
-  background: rgba(0, 0, 0, 0.2);
+  background: theme.$surface;
   backdrop-filter: blur(2px);
-  border: 1px solid #444444;
-  color: #f0f0f0;
+  border: 1px solid theme.$border;
+  color: theme.$text;
   display: block;
   padding: 10px;
   position: relative;
+
+  &.overlay { background-color: theme.$overlay; }
 
   .corner {
     position: absolute;
     width: 10px;
     height: 10px;
-    border: 1px solid #f0f0f0;
+    border: 1px solid theme.$text;
 
     &.tl {
       top: -1px;
@@ -62,39 +61,65 @@
   }
 }
 
-.titan-label {
+.titan-label, .titan-toggle-label, .titan-field-label {
+  font-size: 12px;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: #f0f0f0;
+  color: theme.$text;
+}
+
+.titan-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+
+  h3.titan-label {
+    font-weight: normal;
+    margin: 0;
+  }
 }
 
 .titan-button {
   align-items: center;
-  background: rgba(0, 0, 0, 0.2);
+  justify-content: center;
+  box-sizing: border-box;
+  background: theme.$surface;
   backdrop-filter: blur(2px);
-  border: 1px solid #f0f0f0;
-  color: #f0f0f0;
+  border: 1px solid theme.$text;
+  color: theme.$text;
   cursor: pointer;
   display: inline-flex;
-  font-family: "Google Sans", sans-serif;
+  font-family: theme.$font-family;
   gap: 10px;
   padding: 10px;
   outline: none;
   text-transform: uppercase;
 
+  &.compact {
+    flex-shrink: 0;
+    font-size: 11px;
+    padding: 5px 8px;
+  }
+
+  &[aria-pressed="true"]:not(:disabled) {
+    background-color: theme.$text;
+    color: theme.$track;
+  }
+
   &:hover:not(:disabled) {
-    border: 1px solid #bbbbbb;
-    background-color: #bbbbbb;
-    color: #444444;
+    border-color: theme.$secondary;
+    background-color: theme.$secondary;
+    color: theme.$border;
   }
 
   &:focus-visible {
-    @include titan-focus-ring;
+    @include theme.titan-focus-ring;
   }
 
   &:disabled {
-    border-color: #444444;
-    color: #888888;
+    border-color: theme.$border;
+    color: theme.$muted;
     cursor: default;
   }
 }
@@ -103,7 +128,7 @@
   background: none;
   outline: none;
   border: none;
-  color: #f0f0f0;
+  color: theme.$text;
   cursor: pointer;
   // Иконка ровно по центру кнопки: у строчной иконки в inline-block её
   // сдвигала базовая линия
@@ -111,16 +136,18 @@
   display: inline-flex;
   justify-content: center;
 
+  &[aria-pressed="false"] { color: theme.$muted; }
+
   &:hover {
-    color: #bbbbbb;
+    color: theme.$secondary;
   }
 
   &:focus-visible {
-    @include titan-focus-ring;
+    @include theme.titan-focus-ring;
   }
 
   &:disabled {
-    color: #888888;
+    color: theme.$muted;
     cursor: default;
   }
 }
@@ -157,27 +184,7 @@
   overflow-x: hidden;
   padding-right: 6px;
 
-  &::-webkit-scrollbar {
-    width: 10px;
-  }
-
-  &::-webkit-scrollbar-track {
-    background: rgba(255, 255, 255, 0.05);
-  }
-
-  &::-webkit-scrollbar-button {
-    display: none;
-    width: 0;
-    height: 0;
-  }
-
-  &::-webkit-scrollbar-thumb {
-    background-color: #888888;
-  }
-
-  &::-webkit-scrollbar-thumb:hover {
-    background-color: #bbbbbb;
-  }
+  @include theme.titan-scrollbar;
 
   .titan-list-item {
     align-items: center;
@@ -189,7 +196,7 @@
     gap: 10px;
 
     &:hover {
-      color: #bbbbbb;
+      color: theme.$secondary;
     }
 
     &:first-child {
@@ -201,7 +208,7 @@
     }
   }
 
-  button.titan-editor-row {
+  button.titan-list-item {
     border: 0;
     border-radius: 0;
     box-sizing: border-box;
@@ -209,9 +216,16 @@
     font: inherit;
     text-align: left;
     width: 100%;
+    overflow-wrap: anywhere;
+
+    &[aria-pressed="true"] {
+      background: rgba(255, 255, 255, 0.12);
+      color: theme.$text;
+    }
 
     &:focus-visible {
-      @include titan-focus-ring;
+      @include theme.titan-focus-ring;
+      outline-offset: -1px;
     }
   }
 }
@@ -274,7 +288,7 @@
 
 .titan-divider {
   height: 1px;
-  background-color: #bbbbbb;
+  background-color: theme.$secondary;
 }
 
 // Обёртка на весь экран центрует окно флексом: прежние absolute + left:50% +
@@ -315,6 +329,7 @@
 
   // Прокручивается только содержимое: заголовок и кнопки всегда на экране
   .titan-modal-content {
+    @include theme.titan-scrollbar;
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
@@ -333,6 +348,38 @@
   }
 }
 
+.titan-scene-dim {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(3px);
+  z-index: 999998;
+}
+
+.titan-modal-solid {
+  .titan-container {
+    backdrop-filter: blur(12px);
+    border-color: #555555;
+  }
+
+  .titan-input {
+    background-color: rgba(0, 0, 0, 0.45);
+
+    &:focus {
+      background-color: rgba(0, 0, 0, 0.6);
+    }
+  }
+
+  .titan-list-item:not([aria-pressed="true"]) {
+    background: rgba(255, 255, 255, 0.04);
+
+    &:hover {
+      background: rgba(255, 255, 255, 0.08);
+      color: #ffffff;
+    }
+  }
+}
+
 .titan-popup {
   background: rgba(0, 0, 0, 0.5);
   backdrop-filter: blur(10px);
@@ -340,7 +387,7 @@
   width: 400px;
 
   .titan-popup-divider {
-    background-color: #bbbbbb;
+    background-color: theme.$secondary;
     margin: 0;
     height: 1px;
   }
@@ -355,34 +402,14 @@
   }
 
   .titan-popup-content {
-    color: #f0f0f0;
+    color: theme.$text;
     font-size: 16px;
     padding: 20px;
     max-height: 500px;
     overflow-y: auto;
     overflow-x: hidden;
 
-    &::-webkit-scrollbar {
-      width: 10px;
-    }
-
-    &::-webkit-scrollbar-track {
-      background: rgba(255, 255, 255, 0.05);
-    }
-
-    &::-webkit-scrollbar-button {
-      display: none;
-      width: 0;
-      height: 0;
-    }
-
-    &::-webkit-scrollbar-thumb {
-      background-color: #888888;
-    }
-
-    &::-webkit-scrollbar-thumb:hover {
-      background-color: #bbbbbb;
-    }
+    @include theme.titan-scrollbar;
   }
 }
 
@@ -423,18 +450,78 @@
   }
 }
 
+.titan-progress {
+  display: block;
+  appearance: none;
+  border: 0;
+  width: 100%;
+  height: 6px;
+  color: theme.$text;
+  background: theme.$border;
+
+  &::-webkit-progress-bar { background: theme.$border; }
+  &::-webkit-progress-value { background: theme.$text; }
+  &::-moz-progress-bar { background: theme.$text; }
+}
+
+.titan-details {
+  border: 1px solid theme.$border;
+  padding: 10px;
+
+  > summary {
+    cursor: pointer;
+    line-height: 1.6;
+
+    &:hover { color: theme.$secondary; }
+    &:focus-visible { @include theme.titan-focus-ring; }
+  }
+}
+
+.titan-slider-control {
+  display: flex;
+  align-items: center;
+  position: relative;
+  min-width: 0;
+  flex: 1;
+}
+
+.titan-slider-marks {
+  // A range thumb travels between half a thumb's width and the opposite inset.
+  position: absolute;
+  inset: calc(50% - 3px) 2.5px;
+  pointer-events: none;
+  z-index: 3;
+
+  > span {
+    position: absolute;
+    height: 100%;
+    width: 1px;
+    background: #ffffff66;
+  }
+}
+
 .titan-slider {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
   cursor: pointer;
   outline: none;
-  height: 6px;
+  // Keep the 6px track inside a comfortable pointer and touch target.
+  height: 36px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  touch-action: none;
+  background: linear-gradient(to right,
+    theme.$track 0 var(--titan-value, 0%),
+    theme.$muted var(--titan-value, 0%) var(--titan-buffer, 0%),
+    theme.$border var(--titan-buffer, 0%) 100%
+  ) center / 100% 6px no-repeat;
   position: relative;
   z-index: 2;
 
   &:focus-visible {
-    @include titan-focus-ring;
+    @include theme.titan-focus-ring;
   }
 
   &:disabled {
@@ -446,17 +533,20 @@
     appearance: none;
     height: 15px;
     width: 5px;
-    background-color: #bbbbbb;
+    background-color: theme.$secondary;
     border: none;
     transition: .2s ease-in-out;
     position: relative;
     z-index: 3;
   }
 
+  &::-moz-range-track { background: transparent; }
+
   &::-moz-range-thumb {
+    border-radius: 0;
     height: 15px;
     width: 5px;
-    background-color: #bbbbbb;
+    background-color: theme.$secondary;
     border: none;
     transition: .2s ease-in-out;
     position: relative;
@@ -502,9 +592,22 @@
   }
 }
 
+.titan-hint, .titan-alert.titan-issue {
+  color: theme.$secondary;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+
+  &.success { color: theme.$success; }
+  &.warning { color: theme.$warning; }
+  &.error { color: theme.$error; }
+}
+
+.titan-hint { display: block; }
+
 .titan-alert {
   align-items: center;
-  background: rgba(0, 0, 0, 0.2);
+  background: theme.$surface;
   backdrop-filter: blur(2px);
   border: 1px solid;
   display: flex;
@@ -518,6 +621,16 @@
   max-width: 100%;
   width: 426px;
 
+  &.titan-issue {
+    background: theme.$surface;
+    backdrop-filter: none;
+    border-width: 0 0 0 2px;
+    flex-shrink: 0;
+    margin: 0;
+    padding: 4px 8px;
+    width: 100%;
+  }
+
   // Текст — свой флекс-элемент с min-width 0: длинный URL в ошибке
   // переносится, а не режется overflow: hidden
   .titan-alert-message {
@@ -525,41 +638,16 @@
     overflow-wrap: anywhere;
   }
 
-  &.info {
-    border-color: #7a7a7a;
-  }
-
-  &.success {
-    border-color: #7fbf7f;
-  }
-
-  &.warning {
-    border-color: #c9a44c;
-  }
-
-  &.error {
-    border-color: #c96a6a;
+  @each $type, $color in (info: #7a7a7a, success: theme.$success, warning: #c9a44c, error: #c96a6a) {
+    &.#{$type} {
+      border-color: $color;
+      .titan-alert-icon { color: $color; }
+    }
   }
 
   .titan-alert-icon {
     align-items: center;
     display: flex;
-
-    &.info {
-      color: #7a7a7a;
-    }
-
-    &.success {
-      color: #7fbf7f;
-    }
-
-    &.warning {
-      color: #c9a44c;
-    }
-
-    &.error {
-      color: #c96a6a;
-    }
   }
 }
 
@@ -569,11 +657,10 @@
   gap: 6px;
   width: 100%;
 
-  .titan-field-label {
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: #f0f0f0;
-    font-size: 12px;
+  .titan-field-value {
+    float: right;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: normal;
   }
 
   &.invalid {
@@ -581,39 +668,40 @@
       border-color: #c0392b;
     }
     .titan-field-label {
-      color: #c0392b;
+      color: theme.$error;
     }
   }
 }
 
 .titan-input {
-  background: rgba(0, 0, 0, 0.2);
+  min-width: 0;
+  background: theme.$surface;
   backdrop-filter: blur(2px);
-  border: 1px solid #f0f0f0;
-  color: #f0f0f0;
-  font-family: "Google Sans", sans-serif;
+  border: 1px solid theme.$text;
+  color: theme.$text;
+  font-family: theme.$font-family;
   padding: 10px;
   outline: none;
   width: 100%;
   box-sizing: border-box;
 
   &::placeholder {
-    color: #888888;
+    color: theme.$muted;
     text-transform: none;
   }
 
   &:hover:not(:disabled) {
-    border-color: #bbbbbb;
+    border-color: theme.$secondary;
   }
 
   &:focus {
-    border-color: #bbbbbb;
-    background: rgba(0, 0, 0, 0.35);
+    border-color: theme.$secondary;
+    background-color: rgba(0, 0, 0, 0.35);
   }
 
   &:disabled {
-    color: #888888;
-    border-color: #444444;
+    color: theme.$muted;
+    border-color: theme.$border;
     cursor: not-allowed;
   }
 
@@ -640,8 +728,8 @@
   text-transform: uppercase;
   appearance: none;
   -webkit-appearance: none;
-  background-image: linear-gradient(45deg, transparent 50%, #f0f0f0 50%),
-  linear-gradient(135deg, #f0f0f0 50%, transparent 50%);
+  background-image: linear-gradient(45deg, transparent 50%, theme.$text 50%),
+  linear-gradient(135deg, theme.$text 50%, transparent 50%);
   background-position: calc(100% - 16px) center, calc(100% - 11px) center;
   background-size: 5px 5px, 5px 5px;
   background-repeat: no-repeat;
@@ -649,7 +737,7 @@
 
   option {
     background: #1a1a1a;
-    color: #f0f0f0;
+    color: theme.$text;
     text-transform: uppercase;
   }
 }
@@ -681,18 +769,36 @@
 }
 
 .titan-tabs {
+  &:has(.titan-tab-short) {
+    container: titan-tabs / inline-size;
+  }
+
+  .titan-tab-short { display: none; }
+
+  @container titan-tabs (max-width: 600px) {
+    .titan-tab-full { display: none; }
+    .titan-tab-short { display: inline; }
+    .titan-tab:has(.titan-tab-short) {
+      justify-content: center;
+      padding-inline: 0;
+      width: min(13%, 40px);
+      min-height: 36px;
+    }
+  }
+
   display: flex;
   flex-wrap: wrap;
   gap: 2px;
-  border-bottom: 1px solid #444444;
+  border-bottom: 1px solid theme.$border;
 
   .titan-tab {
     background: none;
     border: none;
     border-bottom: 2px solid transparent;
-    color: #888888;
+    color: theme.$secondary;
+    text-shadow: inherit;
     cursor: pointer;
-    font-family: "Google Sans", sans-serif;
+    font-family: theme.$font-family;
     letter-spacing: 0.1em;
     padding: 8px 14px;
     text-transform: uppercase;
@@ -703,22 +809,22 @@
     gap: 6px;
 
     &:hover {
-      color: #bbbbbb;
+      color: theme.$text;
     }
 
     &:focus-visible {
-      @include titan-focus-ring;
+      @include theme.titan-focus-ring;
     }
 
     &.active {
-      color: #f0f0f0;
-      border-bottom-color: #f0f0f0;
+      color: theme.$text;
+      border-bottom-color: theme.$text;
     }
 
     .titan-tab-badge {
       font-size: 10px;
-      color: #888888;
-      border: 1px solid #444444;
+      color: theme.$muted;
+      border: 1px solid theme.$border;
       padding: 0 5px;
       min-width: 16px;
       text-align: center;
@@ -729,7 +835,7 @@
 .hex {
   --b: 2px;
   aspect-ratio: cos(30deg);
-  background: #f0f0f0;
+  background: theme.$text;
   clip-path: polygon(
       50% 0,
       -50% 50%,
@@ -748,14 +854,14 @@
 }
 
 .diamond {
-  border: 2px solid #f0f0f0;
+  border: 2px solid theme.$text;
   height: 18px;
   width: 18px;
   transform: rotate(45deg);
 }
 
 .circle {
-  border: 2px solid #f0f0f0;
+  border: 2px solid theme.$text;
   border-radius: 50%;
   height: 20px;
   width: 20px;
@@ -780,13 +886,14 @@
 
   // Инпут невидим — фокус с клавиатуры показывает дорожка
   .titan-toggle-input:focus-visible + .titan-toggle-track {
-    @include titan-focus-ring;
+    @include theme.titan-focus-ring;
   }
 
   .titan-toggle-track {
-    background: rgba(0, 0, 0, 0.2);
+    flex-shrink: 0;
+    background: theme.$surface;
     backdrop-filter: blur(2px);
-    border: 1px solid #f0f0f0;
+    border: 1px solid theme.$text;
     box-sizing: border-box;
     display: inline-block;
     height: 18px;
@@ -796,45 +903,38 @@
   }
 
   .titan-toggle-thumb {
-    background-color: #888888;
+    background-color: theme.$muted;
     display: block;
     height: 12px;
     width: 12px;
     transition: transform 0.2s ease-in-out, background-color 0.2s ease-in-out;
   }
 
-  .titan-toggle-label {
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: #f0f0f0;
-    font-size: 12px;
-  }
-
   .titan-toggle-input:checked + .titan-toggle-track {
-    border-color: #bbbbbb;
+    border-color: theme.$secondary;
 
     .titan-toggle-thumb {
-      background-color: #bbbbbb;
+      background-color: theme.$secondary;
       transform: translateX(22px);
     }
   }
 
   &:hover .titan-toggle-track {
-    border-color: #bbbbbb;
+    border-color: theme.$secondary;
   }
 
-  &.disabled {
+  &.disabled, &:has(.titan-toggle-input:disabled) {
     cursor: not-allowed;
 
     .titan-toggle-label {
-      color: #888888;
+      color: theme.$muted;
     }
 
     .titan-toggle-input:disabled + .titan-toggle-track {
-      border-color: #444444;
+      border-color: theme.$border;
 
       .titan-toggle-thumb {
-        background-color: #444444;
+        background-color: theme.$border;
       }
     }
   }

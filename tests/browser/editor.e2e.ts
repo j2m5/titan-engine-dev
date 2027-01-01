@@ -131,3 +131,23 @@ test('editor import failure leaves the menu usable and retries in the same page'
   expect(documents).toBe(1)
   expect(errors).toEqual([])
 })
+
+test('editor keeps JSON actions and select arrows visible in narrow forms', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Data Editor', exact: true }).click()
+  await page.getByRole('button', { name: /^Rendering/i }).click()
+  await page.locator('.titan-editor-row').first().click()
+  const actions = page.locator('.json-field-actions')
+  const content = page.locator('.titan-modal.open .titan-modal-content')
+  for (const width of [768, 701, 390, 320]) {
+    await page.setViewportSize({ width, height: 660 })
+    await actions.scrollIntoViewIfNeeded()
+    expect(await content.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    for (const name of ['Template', 'Clone from']) {
+      const field = actions.getByRole('combobox', { name, exact: true })
+      await field.focus()
+      await expect(field).toBeInViewport({ ratio: 1 })
+      expect(await field.evaluate(el => getComputedStyle(el).backgroundImage)).not.toBe('none')
+    }
+  }
+})
