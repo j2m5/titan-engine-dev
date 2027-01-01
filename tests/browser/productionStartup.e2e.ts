@@ -110,6 +110,8 @@ test('production home loads without the simulation and requests it only on Run',
     const gzipBytes = runtime.reduce((sum, script) => sum + script.gzipBytes, 0)
     await attachJson(testInfo, 'production-simulation-start', { gzipBytes, scripts: runtime })
     expect(runtime.some(script => /simulationRuntime-/.test(script.url))).toBe(true)
+    const galaxyScripts = [...initial, ...runtime].filter(script => /\/galaxy(Runtime|Panels)-/.test(script.url))
+    expect(galaxyScripts, 'Milky Way should only load on its own Run button').toEqual([])
     expect(runtime.length, 'Additional script requests on Run').toBeLessThanOrEqual(11)
     expect(gzipBytes, 'Additional JavaScript on Run (gzip)').toBeLessThan(950_000)
     expect(errors, 'Production startup browser errors').toEqual([])

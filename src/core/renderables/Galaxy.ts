@@ -3,13 +3,11 @@ import type { Acceptable } from '@/core/services/visitors/Acceptable'
 import type { IObject3DVisitor } from '@/core/services/visitors/IObject3DVisitor'
 import type { Actor } from '@/core/models/Actor'
 import type { LoadingProgressReporter } from '@/core/ports/LoadingProgressReporter'
-import { GalaxyFlight } from './galaxy/GalaxyFlight'
-import { GalaxyControls } from './galaxy/GalaxyControls'
-import type { GalaxyRenderer } from './galaxy/GalaxyRenderer'
+import type { GalaxyFlight, GalaxyControls, GalaxyRenderer } from './galaxy/galaxyRuntime'
 
 /** One galactic coordinate frame, borrowed canvas and session-scoped GPU resources. */
 export class Galaxy extends Object3D implements Acceptable<IObject3DVisitor> {
-  readonly flight = new GalaxyFlight()
+  private activeFlight?: GalaxyFlight
   private readonly lifetime = new AbortController()
   private pipeline?: GalaxyRenderer
   private controls?: GalaxyControls
@@ -23,12 +21,23 @@ export class Galaxy extends Object3D implements Acceptable<IObject3DVisitor> {
     this.name = model.getAttribute('name', '')
   }
 
+  get flight(): GalaxyFlight {
+    if (!this.activeFlight) throw new Error('Galaxy flight is not ready')
+    return this.activeFlight
+  }
+
   accept(visitor: IObject3DVisitor): void {
     visitor.visitRoot(this)
   }
 
   async prepare(renderer: WebGLRenderer, progress?: LoadingProgressReporter): Promise<void> {
     const { signal } = this.lifetime
+    progress?.setTotal(3)
+    progress?.setAsset('Milky Way · loading shaders')
+    const { GalaxyFlight, GalaxyControls, GalaxyRenderer } = await import('./galaxy/galaxyRuntime')
+    if (signal.aborted) return
+    this.activeFlight = new GalaxyFlight()
+
     const canvas = renderer.domElement
     const gl = renderer.getContext()
     canvas.addEventListener('webglcontextlost', event => {
@@ -43,10 +52,6 @@ export class Galaxy extends Object3D implements Acceptable<IObject3DVisitor> {
       this.requestFrame()
     }, { signal })
     document.addEventListener('visibilitychange', this.requestFrame, { signal })
-    progress?.setTotal(3)
-    progress?.setAsset('Milky Way · loading shaders')
-    const { GalaxyRenderer } = await import('./galaxy/GalaxyRenderer')
-    if (signal.aborted) return
     progress?.setProgress(1)
     progress?.setAsset('Milky Way · building the disk')
     do {

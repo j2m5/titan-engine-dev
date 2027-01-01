@@ -14,6 +14,8 @@ export interface GalaxySettings {
 const overviewTime = tourStops[1].time
 
 export class GalaxyFlight {
+  readonly tourDuration = tourDuration
+  readonly tourStops = tourStops
   readonly view = sampleTour(overviewTime)
   settings: Readonly<GalaxySettings> = {
     quality: 'balanced', stars: true, localStars: true, clouds: true, dust: true, ev: 0

@@ -38,7 +38,8 @@ function groupModules({ getModuleIds, getModuleInfo }: ModuleGraph): Map<string,
   const shared = dependencies(
     ids.filter((id) => {
       const info = getModuleInfo(id)
-      return id !== simulation && (info?.isEntry || info?.dynamicImporters.length)
+      // Вложенный импорт не должен выносить общие части симуляции в новые запросы.
+      return id !== simulation && (info?.isEntry || info?.dynamicImporters.some(parent => !runtime.has(parent)))
     })
   )
   const page = (file: string) => dependencies(ids.filter((id) => id.endsWith('/' + file) && getModuleInfo(id)?.isEntry))
@@ -70,6 +71,9 @@ function groupModules({ getModuleIds, getModuleInfo }: ModuleGraph): Map<string,
 const byGraph = new WeakMap<ModuleGraph, Map<string, string>>()
 
 export const runtimeChunk: Rollup.GetManualChunk = (id, graph) => {
+  // Vite использует один помощник для отложенных импортов главной и сценариев.
+  if (id === '\0vite/preload-helper.js') return 'shared'
+
   if (id.endsWith('/node_modules/three/build/three.core.js')) return 'three-core'
   if (id.endsWith('/node_modules/three/build/three.module.js')) return 'three-renderer'
   if (id.includes('/node_modules/@takram/') || id.includes('/node_modules/postprocessing/')) return 'graphics-effects'

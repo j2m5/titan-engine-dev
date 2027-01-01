@@ -1,9 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import { observer } from 'mobx-react-lite'
 import { Tokens } from '@/core/providers/tokens'
-import GalaxyNavigation from '@/ui/components/galaxy/GalaxyNavigation'
-import GalaxySettings from '@/ui/components/galaxy/GalaxySettings'
-import GalaxyTutorial from '@/ui/components/galaxy/GalaxyTutorial'
 import MainAppBar from '@/ui/components/layout/MainAppBar'
 import AudioPlayer from '@/ui/components/common/audio/AudioPlayer'
 import TutorialContent from '@/ui/components/common/TutorialContent'
@@ -14,6 +11,7 @@ import CameraSpeed from '@/ui/components/common/CameraSpeed'
 import ModalWindow from '@/ui/components/common/ModalWindow'
 import { ITrack } from '@/ui/types'
 import { engineStore } from '@/ui/mobx/EngineStore'
+import { notificationStore } from '@/ui/mobx/NotificationStore'
 import { audioPlayerStore } from '@/ui/mobx/AudioPlayerStore'
 import { bodyInfoStore } from '@/ui/mobx/BodyInfoStore'
 import { modalWindowStore } from '@/ui/mobx/ModalWindowStore'
@@ -51,6 +49,23 @@ const SceneNavigation = observer(() => {
   )
 })
 
+function useGalaxyPanels(active: boolean) {
+  const [panels, setPanels] = useState<typeof import('@/ui/components/galaxy/galaxyPanels')>()
+  useEffect(() => {
+    if (!active || panels) return
+    let cancelled = false
+    import('@/ui/components/galaxy/galaxyPanels').then(module => {
+      if (!cancelled) setPanels(module)
+    }, () => {
+      if (cancelled) return
+      notificationStore.dispatch({ type: 'error', message: 'Failed to load Milky Way controls' })
+      void engineStore.setScenario(null)
+    })
+    return () => { cancelled = true }
+  }, [active, panels])
+  return panels
+}
+
 const SimulationUI = observer(() => {
   const [currentTrackIndex, setCurrentTrackIndex] = useState(-1)
   const currentTrack: ITrack = audioPlayerStore.tracks[currentTrackIndex]
@@ -63,15 +78,16 @@ const SimulationUI = observer(() => {
 
   const ready = !!engineStore.scenario && !engineStore.appLoadingStatus
   const galaxy = ready ? engineStore.runtime?.container.get(Tokens.SceneManager).galaxy : null
+  const panels = useGalaxyPanels(!!galaxy)
   const modalOpen = modalWindowStore.tutorialWindowState || modalWindowStore.settingsWindowState || audioWindowVisible
   useLayoutEffect(() => {
     galaxy?.setModalOpen(modalOpen)
   }, [galaxy, modalOpen])
 
-  if (!ready) return null
+  if (!ready || (galaxy && !panels)) return null
   return (
     <div className={galaxy ? 'simulation-ui galaxy-ui' : 'simulation-ui'}>
-      {galaxy ? <GalaxyNavigation flight={galaxy.flight} /> : (
+      {galaxy && panels ? <panels.Navigation flight={galaxy.flight} /> : (
         <>
           <SceneNavigation />
           <BodyInfoPanel />
@@ -83,7 +99,7 @@ const SimulationUI = observer(() => {
         visible={modalWindowStore.tutorialWindowState}
         onClose={() => modalWindowStore.setTutorialWindowState(false)}
       >
-        {galaxy ? <GalaxyTutorial /> : <TutorialContent />}
+        {galaxy && panels ? <panels.Tutorial /> : <TutorialContent />}
       </ModalWindow>
       <ModalWindow
         title="Audio player"
@@ -107,7 +123,7 @@ const SimulationUI = observer(() => {
         visible={modalWindowStore.settingsWindowState}
         onClose={() => modalWindowStore.setSettingsWindowState(false)}
       >
-        {galaxy ? <GalaxySettings flight={galaxy.flight} /> : <SettingsContent />}
+        {galaxy && panels ? <panels.Settings flight={galaxy.flight} /> : <SettingsContent />}
       </ModalWindow>
     </div>
   )

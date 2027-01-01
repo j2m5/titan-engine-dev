@@ -5,7 +5,6 @@ import {
 import TitanIconButton from '@titanui/components/TitanIconButton'
 import MainAppBar from '@/ui/components/layout/MainAppBar'
 import type { GalaxyFlight } from '@/core/renderables/galaxy/GalaxyFlight'
-import { tourDuration, tourStops } from '@/core/renderables/galaxy/route'
 import './galaxy.scss'
 
 function clock(seconds: number): string {
@@ -40,7 +39,7 @@ function FullscreenButton() {
 
 export default function GalaxyNavigation({ flight }: { flight: GalaxyFlight }) {
   useSyncExternalStore(flight.subscribe, flight.getSnapshot)
-  const { time, view, manual, playing } = flight
+  const { time, view, manual, playing, tourDuration, tourStops } = flight
   if (flight.contextLost) return <div className="galaxy-recovery" role="status">Restoring the Milky Way…</div>
   if (flight.hidden) return <div className="galaxy-hidden" />
   const current = flight.overview ? tourStops[1] : tourStops.reduce<typeof tourStops[number]>((nearest, stop) =>
@@ -99,7 +98,11 @@ export default function GalaxyNavigation({ flight }: { flight: GalaxyFlight }) {
         <nav className="galaxy-stops" aria-label="Tour views">
           {tourStops.map((stop, index) => (
             <button type="button" key={stop.time} aria-label={stop.name} title={stop.caption + ' (' + (index + 1) + ')'}
-              aria-current={!manual && current === stop} onClick={() => flight.seek(stop.time)}>
+              aria-current={!manual && current === stop} onClick={event => {
+                // A pointer selection should return Space to the tour. Keep focus for keyboard users.
+                if (event.detail > 0) event.currentTarget.blur()
+                flight.seek(stop.time)
+              }}>
               <span>{stop.name}</span><span>{index + 1}</span>
             </button>
           ))}
