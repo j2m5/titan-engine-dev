@@ -101,8 +101,10 @@ export class GalaxyFlight {
 
   advance(seconds: number): void {
     if (!this.playing || seconds <= 0) return
-    this.time = Math.min(this.time + seconds, tourDuration)
-    this.playing = this.time < tourDuration
+    const next = this.time + seconds
+    // Summing fractional frame times can leave a sub-nanosecond remainder.
+    this.playing = next < tourDuration - 1e-9
+    this.time = this.playing ? next : tourDuration
     sampleTour(this.time, this.view)
     this.changed(this.playing)
   }

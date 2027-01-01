@@ -148,6 +148,44 @@ describe('galaxy input on the shared canvas', () => {
     expect(controls.moving).toBe(false)
   })
 
+  it.each([10, 60, 144])('plays the full tour in 90 seconds at %i fps', fps => {
+    const { controls, flight } = setup()
+    flight.togglePlay()
+    for (let frame = 0; frame < 50 * fps; frame++) controls.update(1 / fps)
+    expect(flight.time).toBeCloseTo(50, 9)
+    expect(flight.view.eye.y).toBeCloseTo(8.15, 9)
+    for (let frame = 50 * fps; frame < 90 * fps; frame++) controls.update(1 / fps)
+    expect(flight.time).toBe(90)
+    expect(flight.playing).toBe(false)
+  })
+
+  it('keeps manual motion bounded after a stall', () => {
+    const { controls, flight } = setup()
+    const start = flight.view.eye.clone()
+    const speed = flight.speed
+    key('KeyW')
+    controls.update(2)
+    expect(flight.view.eye.distanceTo(start)).toBeCloseTo(0.065 * speed, 8)
+  })
+
+  it('excludes the interval spent in a hidden tab or suspended by the host', () => {
+    const { controls, flight } = setup()
+    flight.togglePlay()
+    controls.update(0.25)
+    const time = flight.time
+    document.dispatchEvent(new Event('visibilitychange'))
+    controls.update(30)
+    expect(flight.time).toBe(time)
+    controls.update(0.125)
+    expect(flight.time).toBe(time + 0.125)
+    controls.enabled = false
+    controls.enabled = true
+    controls.update(15)
+    expect(flight.time).toBe(time + 0.125)
+    controls.update(0.25)
+    expect(flight.time).toBe(time + 0.375)
+  })
+
   it('updates the displayed speed immediately on boost and publishes the last short movement', () => {
     const { controls, flight } = setup()
     flight.seek(50)

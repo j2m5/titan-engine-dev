@@ -12,13 +12,14 @@ export class GalaxyControls {
   private readonly held = new Set<string>()
   private drag?: { id: number; x: number; y: number; moved: boolean }
   private active = true
+  private discardElapsed = false
 
   constructor(private readonly canvas: HTMLCanvasElement, private readonly flight: GalaxyFlight) {
     const { signal } = this.events
     window.addEventListener('keydown', this.keyDown, { signal })
     window.addEventListener('keyup', this.keyUp, { signal })
     window.addEventListener('blur', this.reset, { signal })
-    document.addEventListener('visibilitychange', this.reset, { signal })
+    document.addEventListener('visibilitychange', this.suspend, { signal })
     canvas.addEventListener('pointerdown', this.pointerDown, { signal })
     canvas.addEventListener('pointermove', this.pointerMove, { signal })
     canvas.addEventListener('lostpointercapture', this.releasePointer, { signal })
@@ -30,7 +31,7 @@ export class GalaxyControls {
 
   set enabled(value: boolean) {
     this.active = value
-    if (!value) this.reset()
+    if (!value) this.suspend()
   }
 
   get moving(): boolean {
@@ -39,11 +40,16 @@ export class GalaxyControls {
 
   update(delta: number): void {
     if (!this.active || document.hidden) return
-    const dt = Math.min(delta, 0.065)
-    if (this.held.size === 0) {
-      this.flight.advance(dt)
+    // The first frame after a hidden tab or suspension can include the entire gap.
+    if (this.discardElapsed) {
+      this.discardElapsed = false
       return
     }
+    if (this.held.size === 0) {
+      this.flight.advance(delta)
+      return
+    }
+    const dt = Math.min(delta, 0.065)
     const axis = (plus: string, minus: string): number => Number(this.held.has(plus)) - Number(this.held.has(minus))
     const yaw = axis('ArrowRight', 'ArrowLeft')
     const pitch = axis('ArrowUp', 'ArrowDown')
@@ -126,6 +132,11 @@ export class GalaxyControls {
     const id = this.drag?.id
     this.drag = undefined
     if (id !== undefined && this.canvas.hasPointerCapture(id)) this.canvas.releasePointerCapture(id)
+  }
+
+  private suspend = (): void => {
+    this.discardElapsed = true
+    this.reset()
   }
 
   private reset = (): void => {
