@@ -230,6 +230,11 @@ class ResourceObserver {
     return this._map
   }
 
+  public get isGalaxy(): boolean {
+    const root = this.scenario && this.map.get(this.scenario.rootId)
+    return root?.getAttribute('categoryId') === AllowedCategories.galaxy
+  }
+
   /**
    * Загружает основные текстуры, необходимые для работы сценария.
    *

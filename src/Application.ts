@@ -17,6 +17,7 @@ import { SkyboxBackground } from '@/core/renderables/SkyboxBackground'
 import { CameraToObjectTransition } from '@/core/transitions/CameraToObjectTransition'
 import type { AsteroidImpostorLibrary } from '@/core/renderables/DetailedRingStreamingSystem/impostors/AsteroidImpostorLibrary'
 import type { NebulaBakeQueue } from '@/core/renderables/Nebula/volume/NebulaBakeQueue'
+import type { LoadingProgressReporter } from '@/core/ports/LoadingProgressReporter'
 
 class Application {
   private everLoaded: boolean = false
@@ -46,7 +47,8 @@ class Application {
      */
     private gaiaSky?: Pick<GaiaSky, 'start'>,
     private asteroidImpostors?: Pick<AsteroidImpostorLibrary, 'prepareInitial' | 'clear'>,
-    private nebulaBakes?: Pick<NebulaBakeQueue, 'prepareInitial'>
+    private nebulaBakes?: Pick<NebulaBakeQueue, 'prepareInitial'>,
+    private loadingProgress?: LoadingProgressReporter
   ) {}
 
   /**
@@ -105,6 +107,15 @@ class Application {
     const generation = this.runGeneration
 
     this.resourceObserver.scenario = scenario
+
+    // The galaxy synthesizes its own sky and has no system textures or bodies.
+    if (this.resourceObserver.isGalaxy) {
+      this.everLoaded = true
+      this.engine.initialize()
+      await this.engine.prepareGalaxy(this.loadingProgress)
+      if (generation === this.runGeneration) this.engine.start()
+      return
+    }
     this.proceduralSurfaceGenerator?.prepare(this.resourceObserver.map.values())
     await this.resourceObserver.loadPrimaryTextures()
     if (generation !== this.runGeneration) return

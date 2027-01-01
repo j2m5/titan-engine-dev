@@ -19,8 +19,11 @@ import type { AsteroidImpostorLibrary } from '@/core/renderables/DetailedRingStr
 import { bindResourceStorageContext } from '@/core/services/ResourceStorage'
 import { releaseSceneGeometryGpuHandles } from '@/core/lifecycle/retainedSceneGeometry'
 import type { NebulaBakeQueue } from '@/core/renderables/Nebula/volume/NebulaBakeQueue'
+import type { Galaxy } from '@/core/renderables/Galaxy'
+import type { LoadingProgressReporter } from '@/core/ports/LoadingProgressReporter'
 
 class Engine {
+  private previousControlsEnabled = true
   private initialView?: InitialCameraView
   private readonly canvas: HTMLCanvasElement
   private readonly overlay: HTMLElement
@@ -107,12 +110,31 @@ class Engine {
     }
 
     this.initialView = this.sceneManager.initialize()
+    if (this.galaxy) {
+      this.previousControlsEnabled = this.astroControls.enabled
+      this.astroControls.enabled = false
+      this.astroControls.resetInput()
+      return
+    }
     this.postprocessing.initialize()
 
     this.sceneObserver.observable = this.astroControls
     this.sceneObserver.scene = this.scene
 
     this.onStart()
+  }
+
+  public get galaxy(): Galaxy | null {
+    return this.sceneManager.galaxy
+  }
+
+  public async prepareGalaxy(progress?: LoadingProgressReporter): Promise<void> {
+    if (!this.galaxy) throw new Error('Missing galaxy root')
+    await this.galaxy.prepare(this.renderer, progress)
+  }
+
+  public captureScreenshot(): Promise<Blob | null> {
+    return this.galaxy ? this.galaxy.captureScreenshot() : this.postprocessing.captureScreenshot()
   }
 
   public start(): void {
@@ -122,12 +144,14 @@ class Engine {
       this.renderClock.elapsedTime = elapsed
       this.running = true
       if (!this.initialized) this.initialize()
+      this.galaxy?.setRunning(true)
 
       this.update()
     }
   }
 
   public stop(): void {
+    this.galaxy?.setRunning(false)
     this.renderer.setAnimationLoop(null)
 
     if (this.running) {
@@ -166,6 +190,7 @@ class Engine {
     this.initialView = undefined
     this.refraction = undefined
     this.camera.stopFollowing()
+    if (this.galaxy) this.astroControls.enabled = this.previousControlsEnabled
     this.sceneManager.dispose()
     this.postprocessing.dispose()
     this.sceneObserver.dispose()
@@ -237,6 +262,10 @@ class Engine {
     const delta: number = this.renderClock.getDelta()
 
     this.stats?.update()
+    if (this.galaxy) {
+      this.galaxy.frame(delta)
+      return
+    }
     this.clock.advance(delta)
     this.astroControls.movementSpeed = toThreeJSUnits(this.camera.speed)
     this.astroControls.update(delta)
@@ -294,12 +323,14 @@ class Engine {
     this.renderer.setPixelRatio(clampPixelRatio(window.devicePixelRatio, 2))
     this.renderer.setSize(innerWidth, innerHeight)
     this.labelRenderer.setSize(innerWidth, innerHeight)
-    this.postprocessing.setSize(innerWidth, innerHeight)
+    if (this.galaxy) this.galaxy.requestFrame()
+    else this.postprocessing.setSize(innerWidth, innerHeight)
     this.renderCamera.aspect = innerWidth / innerHeight
     this.renderCamera.updateProjectionMatrix()
   }
 
   private onClick(event: MouseEvent): void {
+    if (this.galaxy) return
     const mouse = new Vector2()
 
     event.preventDefault()

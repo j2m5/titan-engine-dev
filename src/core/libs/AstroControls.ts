@@ -146,7 +146,7 @@ class AstroControls extends EventDispatcher<AstroControlsEventMap> {
   }
 
   /** Сброс всего зажатого: окно потеряло фокус, отпусканий уже не будет */
-  private resetInput(): void {
+  public resetInput(): void {
     for (const key of Object.keys(this.moveState) as (keyof MoveState)[]) this.moveState[key] = 0
 
     this.isRotating = false

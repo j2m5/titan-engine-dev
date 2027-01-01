@@ -219,7 +219,8 @@ class AppServiceProvider extends ServiceProvider {
           c.get(Tokens.BodyInfoService),
           c.get(Tokens.GaiaSky),
           c.get(Tokens.AsteroidImpostorLibrary),
-          c.get(Tokens.NebulaBakeQueue)
+          c.get(Tokens.NebulaBakeQueue),
+          c.get(Tokens.LoadingProgressReporter)
         )
     )
 
@@ -240,7 +241,7 @@ class AppServiceProvider extends ServiceProvider {
 
     this.app.bind(
       TakeScreenshot,
-      (c: Container) => new TakeScreenshot(c.get(Tokens.Postprocessing), c.get(Tokens.NotificationSink))
+      (c: Container) => new TakeScreenshot(c.get(Tokens.Engine), c.get(Tokens.NotificationSink))
     )
   }
 }

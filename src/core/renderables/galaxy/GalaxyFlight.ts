@@ -23,6 +23,7 @@ export class GalaxyFlight {
   overview = true
   manual = false
   hidden = false
+  contextLost = false
   scrubbing = false
   boosted = false
   frameVersion = 0
@@ -57,6 +58,11 @@ export class GalaxyFlight {
 
   toggleUI(): void {
     this.hidden = !this.hidden
+    this.changed()
+  }
+
+  setContextLost(lost: boolean): void {
+    this.contextLost = lost
     this.changed()
   }
 

@@ -1,5 +1,5 @@
 import { Command } from '@/core/framework/commands/Command'
-import type { Postprocessing } from '@/core/graphic/Postprocessing'
+import type { Engine } from '@/core/Engine'
 import type { NotificationSink } from '@/core/ports/NotificationSink'
 import { screenshotFilename } from '@/core/graphic/screenshot'
 import { downloadBlob } from '@/core/helpers/downloadBlob'
@@ -16,7 +16,7 @@ class TakeScreenshot extends Command {
   private static busy: boolean = false
 
   public constructor(
-    private readonly postprocessing: Pick<Postprocessing, 'captureScreenshot'>,
+    private readonly engine: Pick<Engine, 'captureScreenshot'>,
     private readonly notifications: NotificationSink,
     private readonly now: () => Date = (): Date => new Date()
   ) {
@@ -29,7 +29,7 @@ class TakeScreenshot extends Command {
     TakeScreenshot.busy = true
 
     try {
-      const blob: Blob | null = await this.postprocessing.captureScreenshot()
+      const blob: Blob | null = await this.engine.captureScreenshot()
 
       if (!blob) {
         this.notifications.dispatch({ type: 'error', message: 'Screenshot failed' })

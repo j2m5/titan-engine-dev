@@ -3,7 +3,7 @@ import {
 } from 'three'
 import type { GalaxySettings } from './GalaxyFlight'
 import type { GalaxyView } from './route'
-import { profile } from './quality'
+import { captureSize, profile } from './quality'
 import { GalaxyTargets, noiseTexture, pass } from './resources'
 import { fieldFragment } from './shaders/field'
 import { volumeFragment } from './shaders/volume'
@@ -58,6 +58,50 @@ export class GalaxyRenderer {
   invalidate(): void {
     this.baked = false
     this.lattice.needsUpdate = true
+  }
+
+  /** Do not dismiss the loading screen while the GPU is still baking the disk. */
+  present(signal: AbortSignal): Promise<void> {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext
+    if (signal.aborted || gl.isContextLost()) return Promise.resolve()
+    const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+    if (!fence) return Promise.resolve()
+    gl.flush()
+    return new Promise(resolve => {
+      let frame: number
+      const finish = (): void => {
+        cancelAnimationFrame(frame)
+        signal.removeEventListener('abort', finish)
+        this.renderer.domElement.removeEventListener('webglcontextlost', finish)
+        if (!gl.isContextLost()) gl.deleteSync(fence)
+        resolve()
+      }
+      const poll = (): void => {
+        if (!gl.isContextLost() && gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED) {
+          frame = requestAnimationFrame(poll)
+        } else finish()
+      }
+      signal.addEventListener('abort', finish, { once: true })
+      this.renderer.domElement.addEventListener('webglcontextlost', finish)
+      frame = requestAnimationFrame(poll)
+    })
+  }
+
+  captureScreenshot(view: GalaxyView, settings: GalaxySettings): Promise<Blob | null> {
+    const { renderer } = this
+    const gl = renderer.getContext()
+    const limit = Math.min(renderer.capabilities.maxTextureSize, gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) as number)
+    const { x, y } = renderer.getSize(this.size)
+    const ratio = renderer.getPixelRatio()
+    const { width, height } = captureSize(x, y, limit)
+    try {
+      // Only the backing store changes. Keep the viewport, camera and timeline intact.
+      renderer.setDrawingBufferSize(width, height, 1)
+      this.render(view, { ...settings, quality: 'high' }, false, true)
+      return new Promise(resolve => renderer.domElement.toBlob(resolve, 'image/png'))
+    } finally {
+      renderer.setDrawingBufferSize(x, y, ratio)
+    }
   }
 
   render(view: GalaxyView, settings: GalaxySettings, moving: boolean, capture = false): void {

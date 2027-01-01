@@ -9,6 +9,7 @@ import { Acceptable } from '@/core/services/visitors/Acceptable'
 import { IObject3DVisitor } from '@/core/services/visitors/IObject3DVisitor'
 import { Object3DVisitor } from '@/core/services/visitors/Object3DVisitor'
 import { Actor } from '@/core/models/Actor'
+import { Galaxy } from '@/core/renderables/Galaxy'
 import { resolveLightSource } from '@/core/helpers/lightSource'
 import { BrownDwarf } from '@/core/renderables/BrownDwarf/BrownDwarf'
 import { Crosshair } from '@/core/renderables/utils/Crosshair'
@@ -39,6 +40,7 @@ export interface InitialCameraView {
 }
 
 class SceneManager {
+  public galaxy: Galaxy | null = null
   public crosshair: CSS2DObject = new Crosshair()
   private buffer: Map<number, Object3D> = new Map()
   private orbitNodes: DynamicNode[] = []
@@ -69,6 +71,10 @@ class SceneManager {
     const rootObject3D = this.factory.make(root)
 
     if (isAcceptable(rootObject3D)) rootObject3D.accept(visitor)
+    if (rootObject3D instanceof Galaxy) {
+      this.galaxy = rootObject3D
+      return
+    }
 
     root.children.eachRecursive((child: Actor, depth: number): void => {
       const object3D = this.factory.make(child)
@@ -127,6 +133,7 @@ class SceneManager {
    * переключения сценария.
    */
   public dispose(): void {
+    this.galaxy = null
     this.crosshair.removeFromParent()
     this.factory.cloudRegistry?.clear()
 
