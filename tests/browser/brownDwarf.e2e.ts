@@ -28,7 +28,9 @@ test('scenario actions remain reachable in narrow windows at full time speed', a
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   const run = button('Run Luhman 16 system')
   const back = button('Back to scenarios')
+  const topbar = page.locator('.simulation-ui .titan-topbar')
   const search = page.getByRole('textbox', { name: 'Search objects' })
+  const objects = button('Object list')
   // Missing textures otherwise produce a stack of transient alerts above the controls.
   await page.route('**/images/browser-test/**/*.{png,jpg,webp}', route =>
     route.fulfill({ path: 'public/images/logo_white.png', contentType: 'image/png' }))
@@ -41,6 +43,14 @@ test('scenario actions remain reachable in narrow windows at full time speed', a
 
   for (const width of [1280, 901, 768, 640, 601, 390, 320]) {
     await page.setViewportSize({ width, height: 480 })
+    await expect(topbar).toHaveCSS('background-image', 'none')
+    await expect(topbar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    if (width <= 620) {
+      await expect(search).toBeHidden()
+      await expect(objects).toHaveAttribute('aria-expanded', 'false')
+      await objects.click()
+    }
+    await expect(objects).toHaveAttribute('aria-expanded', 'true')
     // Sample the dates synchronously so the test is independent of the current
     // month and frame rate. Restore the text before React renders the next tick.
     const positions = await faster.evaluate(button => {
@@ -56,7 +66,7 @@ test('scenario actions remain reachable in narrow windows at full time speed', a
       }
     })
     expect(new Set(positions).size, `Faster moved at ${width}px: ${positions.join(', ')}`).toBe(1)
-    const blocked = await page.locator('.titan-topbar button').evaluateAll(buttons => buttons.filter(button => {
+    const blocked = await topbar.locator('button').evaluateAll(buttons => buttons.filter(button => {
       const { x, y, width, height } = button.getBoundingClientRect()
       const hit = document.elementFromPoint(x + width / 2, y + height / 2)
       return x < 0 || x + width > innerWidth || !button.contains(hit)
@@ -64,21 +74,33 @@ test('scenario actions remain reachable in narrow windows at full time speed', a
     expect(blocked, `Off-screen or covered at ${width}px`).toEqual([])
     const box = (await back.boundingBox())!
     expect(box.x + box.width).toBeLessThanOrEqual(width)
-    const panel = (await page.locator('.titan-topbar').boundingBox())!
+    const panel = (await topbar.boundingBox())!
     expect((await search.boundingBox())!.y).toBeGreaterThanOrEqual(panel.y + panel.height)
     await expect(search).toBeInViewport({ ratio: 1 })
     await expect(page.getByText('10000000x', { exact: true })).toBeInViewport({ ratio: 1 })
+    if (width <= 620) await objects.click()
   }
 
+  await expect(search).toBeHidden()
+  await page.keyboard.press('/')
+  await expect(search).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(search).toBeHidden()
   await button('Pause').click()
   await button('Resume').press('Enter')
   await expect(button('Pause')).toBeVisible()
   await button('Settings').click()
-  await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible()
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  await expect(settings).toBeVisible()
+  await expect(settings.getByText('Clouds', { exact: true })).toBeVisible()
+  await expect(settings.getByText('Cloud quality', { exact: true })).toBeVisible()
+  expect(await settings.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   await page.keyboard.press('Escape')
+  await objects.click()
   await search.fill('Luhman')
   await button('Info').first().click()
   await expect(search).toBeHidden()
+  await expect(objects).toHaveAttribute('aria-expanded', 'false')
   await button('Close object info').click()
   await expect(search).toBeVisible()
   await button('Info').first().click()
@@ -86,6 +108,15 @@ test('scenario actions remain reachable in narrow windows at full time speed', a
   await expect(search).toBeFocused()
   await expect(search).toHaveValue('Luhman')
   await expect(button('Close object info')).toBeHidden()
+  await objects.click()
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await expect(search).toBeVisible()
+  await expect(search).toHaveValue('Luhman')
+  await objects.click()
+  await expect(search).toBeHidden()
+  await page.keyboard.press('Control+k')
+  await expect(search).toBeFocused()
+  await expect(search).toHaveValue('Luhman')
   await back.click()
   await expect(run).toBeVisible()
 })

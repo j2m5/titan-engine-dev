@@ -9,15 +9,15 @@ export interface ToggleSetting {
 export const toggleSettings: ToggleSetting[] = [
   { key: 'showOrbitLines', label: 'Orbital lines', group: 'Display' },
   { key: 'showMarkers', label: 'Object markers', group: 'Display' },
-  { key: 'showClouds', label: 'Облака', group: 'Display' }
+  { key: 'showClouds', label: 'Clouds', group: 'Display' }
 ]
 
 export const cloudQualitySetting = {
-  label: 'Качество облаков',
+  label: 'Cloud quality',
   group: 'Display',
   options: [
-    { value: 'low', label: 'Низкое' },
-    { value: 'medium', label: 'Среднее' },
-    { value: 'high', label: 'Высокое' }
+    { value: 'low', label: 'Low' },
+    { value: 'medium', label: 'Medium' },
+    { value: 'high', label: 'High' }
   ]
 }

@@ -9,6 +9,8 @@ const TitanIconButton: FC<TitanButtonProps> = ({
   disabled = false,
   title,
   ariaLabel,
+  ariaExpanded,
+  ariaControls,
   onClick
 }) => {
   return (
@@ -17,6 +19,8 @@ const TitanIconButton: FC<TitanButtonProps> = ({
       disabled={disabled}
       title={title}
       aria-label={ariaLabel}
+      aria-expanded={ariaExpanded}
+      aria-controls={ariaControls}
       className="titan-icon-button"
       style={{ height: fcv(height), width: fcv(width) }}
       onClick={onClick}

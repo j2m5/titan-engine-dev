@@ -8,6 +8,7 @@ import {
   FastForwardIcon,
   GearIcon,
   ImageIcon,
+  ListMagnifyingGlassIcon,
   PauseIcon,
   PlayIcon,
   QuestionIcon,
@@ -62,6 +63,14 @@ const TutorialContent = () => {
       </Section>
 
       <Section title="Objects">
+        <li>
+          <Glyph><ListMagnifyingGlassIcon size={ICON_SIZE} /></Glyph>
+          Show or hide the object list. On small screens it starts closed.
+        </li>
+        <li>
+          Press <b>/</b> or <b>Ctrl + K</b> (⌘ K on Mac) to search. Press <b>Enter</b> to fly to
+          the first match or <b>Esc</b> to clear the search.
+        </li>
         <li>
           Click an object in the list on the right, the object itself or its marker in the scene to select it. Click
           empty space to clear the selection

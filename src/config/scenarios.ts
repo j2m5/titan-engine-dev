@@ -13,7 +13,7 @@ export type ScenarioConfig = {
   initialTargetId?: number
   /** Экспозиция отражённого света карликов относительно солнечного потока на 1 а.е. */
   reflectedLightExposure?: number
-  /** Орбита проявляется при отдалении камеры от одного до двух пороговых расстояний в радиусах тела. */
+  /** Свой путь проявляется от одного до двух порогов в радиусах тела. По умолчанию 8, 0 отключает затухание по радиусу. */
   orbitFadeRadii?: number
 }
 
@@ -22,8 +22,8 @@ export const Scenarios: ScenarioConfig[] = [
     id: 1,
     rootId: 1,
     name: 'Solar system',
-    description: 'Solar system',
-    preview: 'SolarSystem.jpg',
+    description: 'Explore the planets and their moons, cross the rings of Saturn or follow Halley’s Comet around the Sun.',
+    preview: 'scenarios/solar-system.webp',
     skybox: [1, 2, 3, 4, 5, 6],
     defaultCameraPosition: [0, fromAstronomicalUnits(2), fromAstronomicalUnits(2)],
     lightSources: [4]
@@ -32,8 +32,8 @@ export const Scenarios: ScenarioConfig[] = [
     id: 2,
     rootId: 42,
     name: 'Sagittarius A* system',
-    description: 'Test demo of Supermassive black hole with some nearest objects',
-    preview: 'SgrASystem.jpg',
+    description: 'See how the black hole at the centre of the Milky Way bends light from a simulated accretion disk and the stars behind it.',
+    preview: 'scenarios/sagittarius-a.webp',
     skybox: [1, 2, 3, 4, 5, 6],
     defaultCameraPosition: [0, fromAstronomicalUnits(1), fromAstronomicalUnits(1)],
     lightSources: [43]
@@ -42,8 +42,8 @@ export const Scenarios: ScenarioConfig[] = [
     id: 3,
     rootId: 55,
     name: 'TOI-519 system',
-    description: 'System with distant red-dwarf star and its satellite as hot-neptune',
-    preview: 'TOI519System.jpg',
+    description: 'Trace the blue cloud bands of TOI-519b as it orbits close to its red dwarf star.',
+    preview: 'scenarios/toi-519.webp',
     skybox: [1, 2, 3, 4, 5, 6],
     defaultCameraPosition: [0, fromAstronomicalUnits(0.02), fromAstronomicalUnits(0.02)],
     lightSources: [56]
@@ -52,8 +52,8 @@ export const Scenarios: ScenarioConfig[] = [
     id: 4,
     rootId: 59,
     name: 'Tatoo system',
-    description: 'Approximate Tatoo system from Star Wars Universe',
-    preview: 'TatooSystem.jpg',
+    description: 'Watch twin suns set over the deserts of Tatooine in this model of the Tatoo system from Star Wars.',
+    preview: 'scenarios/tatoo.webp',
     skybox: [1, 2, 3, 4, 5, 6],
     defaultCameraPosition: [0, fromAstronomicalUnits(1.2), fromAstronomicalUnits(1.2)],
     lightSources: [60, 61]
@@ -62,8 +62,8 @@ export const Scenarios: ScenarioConfig[] = [
     id: 5,
     rootId: 80,
     name: 'Yavin system',
-    description: 'Approximate Yavin system from Star Wars Universe',
-    preview: 'unknown.png',
+    description: 'See Yavin Prime rise above the forests and oceans of Yavin IV in this model of the Star Wars system.',
+    preview: 'scenarios/yavin.webp',
     skybox: [1, 2, 3, 4, 5, 6],
     defaultCameraPosition: [0, fromAstronomicalUnits(1.2), fromAstronomicalUnits(1.2)],
     lightSources: [81]
@@ -72,8 +72,8 @@ export const Scenarios: ScenarioConfig[] = [
     id: 6,
     rootId: 86,
     name: 'Horuset system',
-    description: 'Approximate system with ancient Sith world of Korriban',
-    preview: 'unknown.png',
+    description: 'Visit the ancient Sith world of Korriban and explore the twelve moons of Darkness.',
+    preview: 'scenarios/horuset.webp',
     skybox: [1, 2, 3, 4, 5, 6],
     defaultCameraPosition: [0, fromAstronomicalUnits(1.2), fromAstronomicalUnits(1.2)],
     lightSources: [87]
@@ -83,7 +83,7 @@ export const Scenarios: ScenarioConfig[] = [
     rootId: 101,
     name: 'Luhman 16 system',
     description: 'The nearest brown dwarf binary. Compare the glowing clouds of Luhman 16A (L7.5) and 16B (T0.5).',
-    preview: 'luhman-16.webp',
+    preview: 'scenarios/luhman-16.webp',
     skybox: [1, 2, 3, 4, 5, 6],
     defaultCameraPosition: [0, fromAstronomicalUnits(3), fromAstronomicalUnits(3)],
     lightSources: [102, 103]
@@ -92,8 +92,8 @@ export const Scenarios: ScenarioConfig[] = [
     id: 8,
     rootId: 104,
     name: 'Sirius system',
-    description: 'Brightest star of the night sky and its white dwarf companion: a body the size of Earth beside an A1V giant',
-    preview: 'unknown.png',
+    description: 'Fly from the brilliant blue-white star Sirius A to its Earth-sized white dwarf companion, Sirius B.',
+    preview: 'scenarios/sirius.webp',
     skybox: [1, 2, 3, 4, 5, 6],
     // 25 а.е. охватывают всю орбиту (большая полуось пары — 19.8 а.е.).
     // Диск Сириуса B при этом много мельче пикселя: масштабный контраст
@@ -106,7 +106,7 @@ export const Scenarios: ScenarioConfig[] = [
     rootId: 107,
     name: 'Helix Nebula system',
     description: 'Closest bright planetary nebula and the white dwarf that lit it: a shell 1.7 ly across around a body the size of Earth',
-    preview: 'unknown.png',
+    preview: 'scenarios/helix.webp',
     skybox: [1, 2, 3, 4, 5, 6],
     // Полуразмер туманности — 53 629 а.е.; с 127 000 а.е. оболочка помещается
     // в кадр целиком. Сам карлик оттуда невидим: его диск дорастает до порога
@@ -120,7 +120,7 @@ export const Scenarios: ScenarioConfig[] = [
     rootId: 110,
     name: 'Ring Nebula system',
     description: 'M57: a genuine torus seen almost down its axis, lit by one of the hottest known stellar cores',
-    preview: 'unknown.png',
+    preview: 'scenarios/ring-nebula.webp',
     skybox: [1, 2, 3, 4, 5, 6],
     // Полуразмер кольца — 19 000 а.е.; с 45 000 тор помещается в кадр целиком
     defaultCameraPosition: [0, fromAstronomicalUnits(32000), fromAstronomicalUnits(32000)],
@@ -131,7 +131,7 @@ export const Scenarios: ScenarioConfig[] = [
     rootId: 113,
     name: 'MyCn 18 system',
     description: 'The Engraved Hourglass Nebula: two lobes pinched to a narrow waist, named for the very shape',
-    preview: 'unknown.png',
+    preview: 'scenarios/mycn-18.webp',
     skybox: [1, 2, 3, 4, 5, 6],
     // Талия узкая (0.18 полуразмера), поэтому камера ставится дальше — иначе
     // лепестки уходят за кадр раньше, чем читается сама форма
@@ -144,7 +144,7 @@ export const Scenarios: ScenarioConfig[] = [
     name: 'Westerlund 1-26 system',
     description:
       'Red supergiant W26 inside the cocoon it blew for itself: a star seven astronomical units in radius lighting the inner wall of its own nebula',
-    preview: 'unknown.png',
+    preview: 'scenarios/westerlund-1-26.webp',
     skybox: [1, 2, 3, 4, 5, 6],
     // Полуразмер кокона — 430 а.е.; с ~1000 а.е. он помещается в кадр целиком,
     // а звезда в его сердце видна небольшим диском. Позиция стартовая.
@@ -157,7 +157,7 @@ export const Scenarios: ScenarioConfig[] = [
     name: 'Alkaid system',
     description:
       'B-star Alkaid inside a blue reflection nebula: a ringed gas giant, an icy world and a belt of dark rock and ice in cold light',
-    preview: 'unknown.png',
+    preview: 'scenarios/alkaid.webp',
     skybox: [1, 2, 3, 4, 5, 6],
     // Полуразмер кокона — 190 а.е.; с ~450 а.е. он в кадре целиком. Позиция стартовая.
     defaultCameraPosition: [0, fromAstronomicalUnits(320), fromAstronomicalUnits(320)],
@@ -169,7 +169,7 @@ export const Scenarios: ScenarioConfig[] = [
     name: 'Crab Nebula (M1)',
     description:
       'Supernova remnant compressed to system scale: a torn filamentary shell, the pulsar wind torus with twin jets, and the lighthouse beams of PSR B0531+21',
-    preview: 'unknown.png',
+    preview: 'scenarios/crab-nebula.webp',
     skybox: [1, 2, 3, 4, 5, 6],
     // Оболочка 900 а.е. с ~1810 а.е.; прокси — куб [-2,2] в масштабе оболочки.
     // дистанция·1.3 + 2·900·√3 ≈ 5471 < far 6000: запас 30 % в любом ракурсе.
@@ -182,7 +182,7 @@ export const Scenarios: ScenarioConfig[] = [
     name: 'NGC 1851E system',
     description:
       'Millisecond pulsar PSR J0514-4002E and its mass-gap companion, drawn as a stellar-mass black hole: a 7.44-day eccentric orbit and no accretion disk',
-    preview: 'unknown.png',
+    preview: 'scenarios/ngc-1851e.webp',
     skybox: [1, 2, 3, 4, 5, 6],
     // Апоцентр пульсара 0.124 а.е.; с 0.35 а.е. эллипс в кадре целиком. Горизонт дыры
     // (7 км) отсюда невидим — к нему летят навигацией, как к Сириусу B
@@ -194,7 +194,7 @@ export const Scenarios: ScenarioConfig[] = [
     rootId: 162,
     name: 'Gliese 758 system',
     description: 'Gliese 758 B · T7 ± 1 · 597 K. A late T dwarf reflects the warm light of a Sun-like star on an eccentric orbit.',
-    preview: 'gliese-758.webp',
+    preview: 'scenarios/gliese-758.webp',
     skybox: [1, 2, 3, 4, 5, 6],
     initialTargetId: 163,
     defaultCameraPosition: [toThreeJSUnits(140000), toThreeJSUnits(22000), toThreeJSUnits(135000)],
@@ -207,7 +207,7 @@ export const Scenarios: ScenarioConfig[] = [
     rootId: 164,
     name: 'WD 0806−661 system',
     description: 'WD 0806−661 B · Y · 357 K. A long exposure reveals clouds lit by a distant white dwarf. The 2,500 AU orbit is illustrative.',
-    preview: 'wd-0806-661.webp',
+    preview: 'scenarios/wd-0806-661.webp',
     skybox: [1, 2, 3, 4, 5, 6],
     initialTargetId: 165,
     defaultCameraPosition: [toThreeJSUnits(178000), toThreeJSUnits(41000), toThreeJSUnits(163000)],

@@ -32,14 +32,24 @@ export function checkMarkerVisibility(): { frames: boolean[][]; clicked: string[
     const style = getComputedStyle(object.element)
     return style.display !== 'none' && style.visibility !== 'hidden' && object.element.getBoundingClientRect().width > 0
   }
-  const frame = (expected: boolean[]) => {
+  const frame = (expected: boolean[], expectedLabels = expected) => {
     renderer.render(scene, camera)
     manager.update()
     const actual = [visible(high.marker), visible(low.marker)]
     const labels = [visible(high.label), visible(low.label)]
     frames.push(actual)
-    if (actual.some((value, i) => value !== expected[i]) || labels.some((value, i) => value !== expected[i])) {
-      throw new Error(`Marker visibility at frame ${frames.length}: ${JSON.stringify({ actual, labels, expected })}`)
+    if (actual.some((value, i) => value !== expected[i]) || labels.some((value, i) => value !== expectedLabels[i])) {
+      throw new Error(`Marker visibility at frame ${frames.length}: ${JSON.stringify({ actual, labels, expected, expectedLabels })}`)
+    }
+  }
+  const checkDisjoint = () => {
+    const rects = [high.marker, high.label, low.marker, low.label].filter(visible)
+      .map(object => object.element.getBoundingClientRect())
+    for (const [i, a] of rects.entries()) {
+      for (const b of rects.slice(i + 1)) {
+        if (a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom)
+          throw new Error(`Marker or label overlaps at frame ${frames.length}: ${JSON.stringify([a, b])}`)
+      }
     }
   }
   try {
@@ -57,6 +67,26 @@ export function checkMarkerVisibility(): { frames: boolean[][]; clicked: string[
     frame([true, false])
     low.host.position.x = 1
     frame([true, true])
+    // At this separation the symbols fit but both names cannot sit below.
+    for (let i = 0; i < 3; i++) {
+      frame([true, true])
+      checkDisjoint()
+    }
+    low.host.position.set(0, -0.42, 0)
+    frame([true, true])
+    checkDisjoint()
+    const panel = document.createElement('div')
+    panel.className = 'marker-obstacle'
+    Object.assign(panel.style, { position: 'fixed', left: '150px', top: '145px', width: '100px', height: '42px' })
+    renderer.domElement.appendChild(panel)
+    frame([true, true], [false, true])
+    checkDisjoint()
+    panel.style.top = '189px'
+    frame([false, false])
+    panel.remove()
+    frame([true, true])
+    checkDisjoint()
+    low.host.position.y = 0
     low.host.position.x = 0
     frame([true, false])
     for (let cycle = 0; cycle < 2; cycle++) {

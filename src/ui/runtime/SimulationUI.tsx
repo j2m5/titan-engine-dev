@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { observer } from 'mobx-react-lite'
 import MainAppBar from '@/ui/components/layout/MainAppBar'
 import AudioPlayer from '@/ui/components/common/audio/AudioPlayer'
@@ -11,7 +11,41 @@ import ModalWindow from '@/ui/components/common/ModalWindow'
 import { ITrack } from '@/ui/types'
 import { engineStore } from '@/ui/mobx/EngineStore'
 import { audioPlayerStore } from '@/ui/mobx/AudioPlayerStore'
+import { bodyInfoStore } from '@/ui/mobx/BodyInfoStore'
 import { modalWindowStore } from '@/ui/mobx/ModalWindowStore'
+
+// On narrow screens the info card and the list share the same space. Keep
+// the list mounted so opening a card preserves both search and scroll.
+const isCompact = () => window.innerWidth <= 620
+
+const SceneNavigation = observer(() => {
+  const [compact, setCompact] = useState(isCompact)
+  const [open, setOpen] = useState(!compact)
+  const expanded = open && !(compact && bodyInfoStore.reference)
+
+  useEffect(() => {
+    const resize = () => {
+      const next = isCompact()
+      if (next === compact) return
+      setCompact(next)
+      setOpen(!next)
+    }
+    window.addEventListener('resize', resize)
+    return () => window.removeEventListener('resize', resize)
+  }, [compact])
+
+  const showObjects = useCallback((show: boolean) => {
+    if (show && compact && bodyInfoStore.reference) bodyInfoStore.close()
+    setOpen(show)
+  }, [compact])
+
+  return (
+    <>
+      <MainAppBar objectsOpen={expanded} onToggleObjects={() => showObjects(!expanded)} />
+      <ObjectList expanded={expanded} compact={compact} onExpandedChange={showObjects} />
+    </>
+  )
+})
 
 const SimulationUI = observer(() => {
   const [currentTrackIndex, setCurrentTrackIndex] = useState(-1)
@@ -25,8 +59,7 @@ const SimulationUI = observer(() => {
 
   const whenAppIsLoaded = (
     <div className="simulation-ui">
-      <MainAppBar />
-      <ObjectList />
+      <SceneNavigation />
       <BodyInfoPanel />
       <CameraSpeed />
       <ModalWindow

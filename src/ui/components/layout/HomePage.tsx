@@ -81,7 +81,7 @@ function ScenarioMenu({ editor, onOpenEditor }: ScenarioMenuProps) {
               </TitanButton>
             }
             // alt пустой: название сценария уже есть в заголовке карточки
-            media={<img src={getFullURL(scenario.preview)} alt="" style={{ width: '100%' }} />}
+            media={<img src={getFullURL(scenario.preview)} alt="" width={750} height={369} />}
           />
         ))}
       </TitanGrid>

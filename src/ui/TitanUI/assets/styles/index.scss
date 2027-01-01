@@ -407,7 +407,7 @@
     img {
       // Блок, а не строка: строчная картинка добавляла зазор под базовую линию
       display: block;
-      height: 123px;
+      height: auto;
       object-fit: contain;
       width: 100%;
     }

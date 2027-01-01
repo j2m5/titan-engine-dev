@@ -41,9 +41,13 @@ export interface TitanButtonProps extends HasChildren, Resizable, Clickable {
   title?: string
   /** Имя для экранного диктора, когда видимой надписи мало (десять одинаковых «Run») */
   ariaLabel?: string
+  ariaExpanded?: boolean
+  ariaControls?: string
 }
 
-export interface TitanTopbarProps extends HasChildren, Customizable {}
+export interface TitanTopbarProps extends HasChildren, Customizable {
+  className?: string
+}
 
 export interface TitanCardProps {
   header: React.ReactNode

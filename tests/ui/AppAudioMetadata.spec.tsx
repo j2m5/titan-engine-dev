@@ -10,6 +10,7 @@ import { audioBlob } from '../helpers/audioBlob'
 
 // The engine and unrelated panels require a WebGL simulation, outside this UI boundary.
 vi.mock('@/ui/mobx/EngineStore', () => ({ engineStore: observable({ scenario: null, appLoadingStatus: false }) }))
+vi.mock('@/ui/mobx/BodyInfoStore', () => ({ bodyInfoStore: { reference: null } }))
 vi.mock('@/ui/components/layout/HomePage', () => ({ default: () => null }))
 vi.mock('@/ui/components/layout/LoadingScreen', () => ({ default: () => null }))
 vi.mock('@/ui/components/layout/MainAppBar', () => ({ default: () => null }))

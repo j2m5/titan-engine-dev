@@ -39,7 +39,15 @@ body {
   // Карточки темнее игровых окон: светлый текст читается и поверх
   // освещённого края планеты
   .titan-grid > .titan-container {
-    background: rgba(0, 0, 0, 0.5);
+    background: rgba(0, 0, 0, 0.68);
+  }
+
+  .titan-card { width: 100%; }
+
+  .titan-card-text {
+    margin-top: 10px;
+    font-size: 16px;
+    line-height: 1.35;
   }
 }
 
@@ -96,7 +104,8 @@ body {
 }
 
 .label {
-  top: 25px;
+  white-space: nowrap;
+  text-shadow: 0 1px 3px #000, 0 0 4px #000;
   z-index: 999 !important;
 }
 
@@ -114,12 +123,28 @@ body {
   --panel-top: calc(var(--bar-height) + 15px);
 
   .titan-topbar {
+    text-shadow: 0 1px 3px #000;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
     height: var(--bar-height);
     inset: 0 0 auto;
     position: fixed;
     z-index: 999999;
+  }
+
+  #object-list {
+    position: fixed;
+    right: 10px;
+    top: var(--panel-top);
+    z-index: 9999;
+  }
+
+  .marker-obstacle > .titan-container {
+    background: rgba(0, 0, 0, 0.55);
+  }
+
+  .titan-modal > .titan-container {
+    background: rgba(0, 0, 0, 0.82);
   }
 
   .titan-list-header ~ .titan-list {
@@ -156,7 +181,7 @@ body {
   .simulation-time { min-width: 75px; }
   .time-rate { min-width: 125px; }
 
-  @media (max-width: 900px) {
+  @media (max-width: 1100px) {
     --bar-height: 88px;
     .titan-topbar { grid-template-columns: minmax(0, 1fr) auto; }
     .scenario-title img { height: 40px; width: 40px; }
@@ -167,9 +192,10 @@ body {
     }
   }
 
-  // Карточка и поиск занимают одно место. Сам список остаётся смонтированным.
   @media (max-width: 620px) {
-    --list-with-info: none;
+    .scenario-title img { display: none; }
+    .scenario-title { font-size: 15px; }
+    .scenario-actions button { max-width: 10.5vw; }
   }
 
   @media (max-width: 600px) {

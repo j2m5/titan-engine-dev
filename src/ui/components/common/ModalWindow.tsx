@@ -8,6 +8,7 @@ const ModalWindow: FC<Omit<TitanModalProps, 'actions'> & Closable> = observer(
   ({ children, visible, title, keepMounted = false, height = 'auto', width = 'auto', onClose }) => {
     return (
       <TitanModal
+        className="marker-obstacle"
         visible={visible}
         title={title}
         actions={<TitanButton onClick={onClose}>Close</TitanButton>}

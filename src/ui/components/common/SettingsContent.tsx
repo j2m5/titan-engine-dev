@@ -12,7 +12,7 @@ const SettingsContent = observer(() => {
   const groups: string[] = [...new Set(toggleSettings.map((setting) => setting.group))]
 
   return (
-    <TitanFlex style={{ flexDirection: 'column', gap: 16, minWidth: 320 }}>
+    <TitanFlex style={{ flexDirection: 'column', gap: 16, width: 'min(320px, 100vw - 64px)' }}>
       {groups.map((group) => (
         <div key={group}>
           <TitanLabel>{group}</TitanLabel>

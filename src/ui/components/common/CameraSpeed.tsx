@@ -57,7 +57,7 @@ const CameraSpeed = observer(() => {
   const formattedSpeed = `${formatter(precision).format(speed)} ${unit}`
 
   return (
-    <div className={`camera-speed ${hiding ? 'hiding' : ''} ${!visible ? 'hidden' : ''}`}>
+    <div className={`camera-speed marker-obstacle ${hiding ? 'hiding' : ''} ${!visible ? 'hidden' : ''}`}>
       <TitanFlex align="center">
         <TitanIconButton
           title="Minimum speed"

@@ -175,6 +175,7 @@ const BodyInfoPanel = observer(() => {
 
   return (
     <div
+      className="marker-obstacle"
       style={{
         position: 'fixed',
         left: '10px',

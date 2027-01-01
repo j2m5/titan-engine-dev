@@ -20,6 +20,19 @@ export type MarkerOptions<TModel extends ModelLike = Actor> = {
 type MarkerEntry = {
   marker: CSS2DObject
   label: CSS2DObject
+  bounds: DOMRect | null
+  labelOffset: number | null
+}
+
+type Bounds = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>
+const GAP = 3
+
+function intersects(a: Bounds, b: Bounds): boolean {
+  return a.right + GAP > b.left && a.left < b.right + GAP && a.bottom + GAP > b.top && a.top < b.bottom + GAP
+}
+
+function isCulled(element: HTMLElement): boolean {
+  return element.style.display === 'none' || element.style.opacity === '0'
 }
 
 class MarkerManager {
@@ -35,7 +48,7 @@ class MarkerManager {
     const label: CSS2DObject = new ObjectLabel(options, this.sceneObserver)
 
     options.object.add(marker, label)
-    this.markers.push({ marker, label })
+    this.markers.push({ marker, label, bounds: null, labelOffset: null })
   }
 
   /**
@@ -66,37 +79,52 @@ class MarkerManager {
       return
     }
 
-    const visibleRects: DOMRect[] = []
-
-    const sorted = [...this.markers].sort((a, b) => {
-      const pa = a.marker.userData.priority ?? 0
-      const pb = b.marker.userData.priority ?? 0
-      return pb - pa
-    })
-
-    for (const entry of sorted) {
-      const element = entry.marker.element as HTMLElement
-
-      if (!element) continue
-
-      // Zero-opacity markers still have DOM hit targets unless explicitly hidden.
-      if (element.style.display === 'none' || element.style.opacity === '0') {
-        element.style.visibility = 'hidden'
-        entry.label.element.style.visibility = 'hidden'
-        continue
-      }
-
-      const rect = element.getBoundingClientRect()
-      const hasIntersection = visibleRects.some((r) => this.intersects(rect, r))
-
-      element.style.visibility = hasIntersection ? 'hidden' : ''
-      entry.label.element.style.visibility = hasIntersection ? 'hidden' : ''
-      if (!hasIntersection) visibleRects.push(rect)
+    if (!this.markers.length) return
+    // Reserve the live bounds of visible HUD panels, including during resize.
+    const occupied: Bounds[] = []
+    for (const panel of document.getElementsByClassName('marker-obstacle')) {
+      const rect = panel.getBoundingClientRect()
+      if (rect.width && rect.height) occupied.push(rect)
     }
-  }
 
-  private intersects(a: DOMRect, b: DOMRect): boolean {
-    return !(a.right < b.left || a.left > b.right || a.bottom < b.top || a.top > b.bottom)
+    // Give symbols first choice. A long name must not hide another target.
+    const sorted = [...this.markers].sort((a, b) => (b.marker.userData.priority ?? 0) - (a.marker.userData.priority ?? 0))
+    for (const entry of sorted) {
+      entry.bounds = null
+      entry.labelOffset = null
+      const marker = entry.marker.element
+      if (isCulled(marker)) continue
+      const rect = marker.getBoundingClientRect()
+      if (rect.right < 0 || rect.left > window.innerWidth || rect.bottom < 0 || rect.top > window.innerHeight) continue
+      if (occupied.some(other => intersects(rect, other))) continue
+      occupied.push(rect)
+      entry.bounds = rect
+    }
+
+    // Both elements share one projected centre. Rebuild the two candidates
+    // from the symbol so the previous frame's offset cannot feed back.
+    for (const entry of sorted) {
+      const marker = entry.bounds
+      const label = entry.label.element
+      if (!marker || isCulled(label)) continue
+      const { left, right, height } = label.getBoundingClientRect()
+      if (left < 0 || right > window.innerWidth) continue
+      for (const side of [1, -1]) {
+        const top = side > 0 ? marker.bottom + GAP : marker.top - GAP - height
+        const box = { top, bottom: top + height, left, right }
+        if (top < 0 || box.bottom > window.innerHeight || occupied.some(other => intersects(box, other))) continue
+        occupied.push(box)
+        entry.labelOffset = side * ((marker.height + height) / 2 + GAP)
+        break
+      }
+    }
+
+    // Batch the writes after measuring every element to avoid forced layouts.
+    for (const { marker, label, bounds, labelOffset } of sorted) {
+      marker.element.style.visibility = bounds ? '' : 'hidden'
+      label.element.style.visibility = labelOffset === null ? 'hidden' : ''
+      if (labelOffset !== null) label.element.style.top = `${labelOffset}px`
+    }
   }
 }
 

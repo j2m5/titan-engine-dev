@@ -47,7 +47,13 @@ function isSearchHotkey(event: KeyboardEvent): boolean {
   return event.code === 'Slash' || event.key === '/'
 }
 
-const ObjectList = observer(() => {
+interface ObjectListProps {
+  expanded?: boolean
+  compact?: boolean
+  onExpandedChange?: (expanded: boolean) => void
+}
+
+const ObjectList = observer(({ expanded = true, compact, onExpandedChange }: ObjectListProps) => {
   const sceneManager = useInjection(Tokens.SceneManager)
   const scene = useInjection(Tokens.Scene)
 
@@ -57,20 +63,23 @@ const ObjectList = observer(() => {
   // «/» и Ctrl+K ставят фокус в поиск — кроме набора в другом поле и открытого окна
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented || hasOpenModal() || isEditable(event.target) || !isSearchHotkey(event)) return
+      if (event.defaultPrevented || hasOpenModal() || isEditable(event.target)) return
+      if (event.key === 'Escape' && compact && expanded) {
+        event.preventDefault()
+        onExpandedChange?.(false)
+        return
+      }
+      if (!isSearchHotkey(event)) return
 
       event.preventDefault()
-      // На узком экране сначала вернуть скрытый за карточкой поиск в раскладку.
-      if (bodyInfoStore.reference && !searchRef.current?.getClientRects().length) {
-        flushSync(() => bodyInfoStore.close())
-      }
+      if (!expanded) flushSync(() => onExpandedChange?.(true))
       searchRef.current?.focus()
     }
 
     document.addEventListener('keydown', onKeyDown)
 
     return (): void => document.removeEventListener('keydown', onKeyDown)
-  }, [])
+  }, [compact, expanded, onExpandedChange])
 
   // Каталог стабилен в пределах сценария. Узлы сцены, напротив, могут заменяться во время полёта.
   const scenario = engineStore.scenario
@@ -95,6 +104,7 @@ const ObjectList = observer(() => {
   const handleMove = async (actor: Actor): Promise<void> => {
     if (!actor) return
 
+    if (compact) onExpandedChange?.(false)
     await CameraToObjectTransition.execute({ model: actor })
   }
 
@@ -122,13 +132,17 @@ const ObjectList = observer(() => {
     event.preventDefault()
 
     if (query) setQuery('')
-    else searchRef.current?.blur()
+    else {
+      searchRef.current?.blur()
+      if (compact) onExpandedChange?.(false)
+    }
   }
 
   const handleSelect = (actor: Actor): void => {
     const target = findObjectByActorId(scene, actor.getAttribute('id'))
 
     target?.add(sceneManager.crosshair)
+    if (compact) onExpandedChange?.(false)
   }
 
   const handleFollow = (actor: Actor): void => {
@@ -142,15 +156,8 @@ const ObjectList = observer(() => {
   const targetId = target?.model?.getAttribute('id')
   const followedId = target && findObjectByActorId(scene, targetId) === target ? targetId : null
 
-  return (
+  const list = (
     <TitanList
-      style={{
-        position: 'fixed',
-        right: '10px',
-        top: 'var(--panel-top)',
-        zIndex: 9999,
-        display: bodyInfoStore.reference ? 'var(--list-with-info, block)' : undefined
-      }}
       header={
         <TitanInput
           value={query}
@@ -206,6 +213,8 @@ const ObjectList = observer(() => {
       ))}
     </TitanList>
   )
+
+  return <div id="object-list" className="marker-obstacle" hidden={!expanded}>{list}</div>
 })
 
 export default ObjectList
